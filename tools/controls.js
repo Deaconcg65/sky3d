@@ -692,6 +692,9 @@ const { chromium } = require('playwright');
   const hb = await browser.newPage({ viewport: { width: 960, height: 540 } }); hb.on('pageerror', (e) => errs.push('PAGEERROR (hand back): ' + e.message));
   await open(hb, PAGE + '&handBack=60'); await planesIn(hb);
   const townsAtStart = await hb.evaluate(() => window.__sky.towns === null && !window.__sky.follow.want);   // version 3.12.2: the place list is not read until a flight is followed
+  // the hand back happens in the page's next drawn frame. On a busy computer that draws in software a frame can take longer than half a
+  // second, so these checks wait for a few frames to be drawn (at most 20 seconds) instead of a fixed time.
+  await hb.evaluate(() => { window.__frames = (n) => new Promise((res) => { const s = window.__sky, f0 = s.frameN, t0 = performance.now(); const tick = () => (s.frameN - f0 >= n || performance.now() - t0 > 20000 ? res(s.frameN - f0) : setTimeout(tick, 50)); tick(); }); });
   const hbSet = await hb.evaluate(() => ({ S: window.__sky.S.handBack, sel: document.getElementById('f-handback').value, opts: [...document.getElementById('f-handback').options].map((o) => o.value).join(',') }));
   ok('the settings offer a minute, 3 minutes, 5 minutes or never, and show the chosen wait', hbSet.S === 60 && hbSet.sel === '60' && hbSet.opts === '60,180,300,0', JSON.stringify(hbSet));
   // a click on an aircraft while the tour runs holds the tour; once the wait is over (the clock is moved back here) it moves on again
@@ -700,7 +703,7 @@ const { chromium } = require('playwright');
     const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
     const v = p.pos.clone().project(s.camera); s.clickAt((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
     const r = { clicked: s.clicked === p, took: s.tookOver > 0, held: s.hold(), owner: s.cameraOwner() };
-    s.tookOver -= 61; await new Promise((res) => setTimeout(res, 600)); r.after = s.tookOver; return r;
+    s.tookOver -= 61; await window.__frames(3); r.after = s.tookOver; return r;
   });
   ok('a click on an aircraft holds the auto tour, and the hold ends after the chosen wait', hbClick.took && hbClick.owner === 'tour' && hbClick.held && hbClick.after === 0, JSON.stringify(hbClick));
   // Escape after a click on an aircraft starts the tour again at once, also with Never
@@ -716,22 +719,22 @@ const { chromium } = require('playwright');
   // a locked aircraft (double click or search) goes back to the tour after the wait; before 3.12.1 it stayed until the aircraft was gone
   const hbLock = await hb.evaluate(async () => {
     const s = window.__sky; s.setFollow(''); const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
-    s.lockOn(p); await new Promise((res) => setTimeout(res, 600)); const r = { before: s.cameraOwner() };
-    s.tookOver -= 30; await new Promise((res) => setTimeout(res, 600)); r.half = s.cameraOwner();
-    s.tookOver -= 31; await new Promise((res) => setTimeout(res, 600)); r.after = s.cameraOwner(); r.took = s.tookOver; return r;
+    s.lockOn(p); await window.__frames(3); const r = { before: s.cameraOwner() };
+    s.tookOver -= 30; await window.__frames(3); r.half = s.cameraOwner();
+    s.tookOver -= 31; r.frames = await window.__frames(3); r.after = s.cameraOwner(); r.took = s.tookOver; return r;
   });
   ok('a locked aircraft stays for the chosen wait, then the auto tour takes the camera back', hbLock.before === 'lock' && hbLock.half === 'lock' && hbLock.after === 'tour' && hbLock.took === 0, JSON.stringify(hbLock));
   // flying: the wait counts from the last touch of the controls
   const hbFly = await hb.evaluate(async () => {
     const s = window.__sky; s.enterFly(); const r = { before: s.cameraOwner() };
-    s.fly.last -= 59; await new Promise((res) => setTimeout(res, 600)); r.half = s.cameraOwner();
-    s.fly.last -= 2; await new Promise((res) => setTimeout(res, 600)); r.after = s.cameraOwner(); return r;
+    s.fly.last -= 59; await window.__frames(3); r.half = s.cameraOwner();
+    s.fly.last -= 2; await window.__frames(3); r.after = s.cameraOwner(); return r;
   });
   ok('fly mode goes back to the auto tour after the chosen wait with no input', hbFly.before === 'fly' && hbFly.half === 'fly' && hbFly.after === 'tour', JSON.stringify(hbFly));
   // Never: a locked aircraft and a click both keep the camera however long it has been; A hands it back at once
   const hbNever = await hb.evaluate(async () => {
     const s = window.__sky; s.S.handBack = 0; s.setFollow(''); const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
-    s.lockOn(p); s.tookOver -= 3600; await new Promise((res) => setTimeout(res, 600)); const r = { lock: s.cameraOwner(), held: s.hold() };
+    s.lockOn(p); s.tookOver -= 3600; await window.__frames(3); const r = { lock: s.cameraOwner(), held: s.hold() };
     s.autoTour(); r.afterA = s.cameraOwner(); r.took = s.tookOver; r.heldAfterA = s.hold(); s.S.handBack = 60; return r;
   });
   ok('with Never, a locked aircraft keeps the camera, and A starts the tour again at once', hbNever.lock === 'lock' && hbNever.held && hbNever.afterA === 'tour' && hbNever.took === 0, JSON.stringify(hbNever));
