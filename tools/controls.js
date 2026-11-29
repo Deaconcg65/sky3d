@@ -11,6 +11,10 @@ const { chromium } = require('playwright');
   const PAGE = 'http://localhost:8090/net/?routeApi=/mock/routeset&posApi=/mock/v2/&dpr=1&sky=day&wx=clear&netApi=/mock/v2/&placeApi=/mock/place/';
   await page.goto(PAGE);
   const kind = () => page.evaluate(() => window.__sky.shot.kind);
+  // open the page in another tab: by this point two or three copies of the page may already be drawing on this computer's processor
+  // (the browser here draws in software), so a new one can take well over 30 seconds to finish loading. Wait up to 90 seconds,
+  // for the page's own code to be running rather than for every last part of the page to finish.
+  const open = (pg, url) => pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 }).then(() => pg.waitForFunction(() => window.__sky, null, { timeout: 90000 }));
   const ok = (label, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : ''));
   // a newly opened page needs its first aircraft before a check can pick one: wait for them rather than a fixed time, because a
   // slower computer can take longer than five seconds to load the page and hear from the simulated networks
@@ -198,7 +202,7 @@ const { chromium } = require('playwright');
   // ---------- version 3.7.1: My places are kept, also with the page open twice ----------
   // a second copy of the page in the same browser adds a place; the first copy then changes a setting, which used to save its old list over it
   const tab2 = await ctx.newPage(); tab2.on('pageerror', (e) => errs.push('PAGEERROR (second copy): ' + e.message));
-  await tab2.goto(PAGE); await tab2.waitForTimeout(4000);
+  await open(tab2, PAGE); await tab2.waitForTimeout(4000);
   await tab2.keyboard.press('s'); await tab2.waitForTimeout(400); await tab2.fill('#f-pname', 'My House'); await tab2.fill('#f-pll', '40.6892, -74.0445'); await tab2.click('#f-places button[type=submit]'); await tab2.waitForTimeout(400); await tab2.keyboard.press('Escape');
   await page.bringToFront(); await page.waitForTimeout(500);
   const first = await page.evaluate(() => ({ places: window.__sky.S.places.map((p) => p.n), shown: [...document.querySelectorAll('#places .place span')].map((x) => x.firstChild.textContent) }));
@@ -267,7 +271,7 @@ const { chromium } = require('playwright');
   ok('a flight number that flies out and back shows the leg the aircraft is on, and never the same airport at both ends', loops.out === 'KLGA-KXNA' && loops.back === 'KXNA-KLGA' && loops.sideways === 'none' && loops.climbing === 'KLGA-KXNA' && loops.landing === 'KXNA-KLGA' && loops.same === 'none', JSON.stringify(loops));
   // the first route service does not know a flight: the second one is asked, so its origin can still be shown
   const rtab = await browser.newPage({ viewport: { width: 640, height: 360 } }); rtab.on('pageerror', (e) => errs.push('PAGEERROR (two route services): ' + e.message));
-  await rtab.goto(PAGE.replace('routeApi=/mock/routeset', 'routeApi=/mock/routeset-none,/mock/routeset')); await planesIn(rtab, false); await rtab.waitForTimeout(1000);
+  await open(rtab, PAGE.replace('routeApi=/mock/routeset', 'routeApi=/mock/routeset-none,/mock/routeset')); await planesIn(rtab, false); await rtab.waitForTimeout(1000);
   const asked = await rtab.evaluate(async () => {
     const s = window.__sky; await s.prefetchRoutes(); const pre = [...s.routes.values()].filter((c) => c.route).length;
     const p = [...s.planes.values()].find((q) => s.routes.get(q.callsign()) && s.routes.get(q.callsign()).route); s.routes.clear();
@@ -569,7 +573,7 @@ const { chromium } = require('playwright');
   ok('the route line always names both ends, with Departing or Arriving in front when the aircraft is low beside one of them', words.up === 'Departing West Palm Beach PBI to Atlanta ATL' && words.high === 'West Palm Beach PBI to Atlanta ATL' && words.down === 'Arriving West Palm Beach PBI to Atlanta ATL', JSON.stringify(words));
   // ---------- version 3.9: routes are asked of the relay first, which asks the route services from home ----------
   const rel = await browser.newPage({ viewport: { width: 640, height: 360 } }); rel.on('pageerror', (e) => errs.push('PAGEERROR (routes through the relay): ' + e.message));
-  await rel.goto(PAGE.replace('routeApi=/mock/routeset&', '') + '&relay=/mock'); await rel.waitForTimeout(5000);
+  await open(rel, PAGE.replace('routeApi=/mock/routeset&', '') + '&relay=/mock'); await rel.waitForTimeout(5000);
   const viaRelay = await rel.evaluate(async () => {
     const s = window.__sky; await fetch('/ctl/routeasks?reset=1'); s.routes.clear();
     const ps = [...s.planes.values()].filter((q) => q.lat !== null && /^[A-Z]{2,3}\d/.test(q.callsign())).slice(0, 3);
@@ -584,7 +588,7 @@ const { chromium } = require('playwright');
   ok('a regional airline that flies for several partners is named from its flight number where that is known (RPA 4466 LGA to BOS and RPA 4555 are American; Mesa, part of Republic, is always United), then for the one whose hub is on its route, and otherwise flies for a partner', regional.rpaBos === 'DAL' && regional.rpaNone === 'some' && regional.rpaLga === 'some' && regional.rpa4466 === 'AAL' && regional.rpa4466n === 'AAL' && regional.rpa4555 === 'AAL' && regional.ash === 'UAL' && regional.ash4400 === 'UAL' && regional.skwDen === 'UAL' && regional.skwSea === 'some' && regional.edv === 'DAL' && regional.qxe === 'ASA' && regional.dal === 'own' && regional.tail === 'own', JSON.stringify(regional));
   // ---------- version 3.11: a photo of the aircraft in the caption, from Planespotters.net ----------
   const ph = await browser.newPage({ viewport: { width: 960, height: 540 } }); ph.on('pageerror', (e) => errs.push('PAGEERROR (photos): ' + e.message));
-  await ph.goto(PAGE + '&photoApi=/mock/photos/'); await planesIn(ph);
+  await open(ph, PAGE + '&photoApi=/mock/photos/'); await planesIn(ph);
   await lockAny(ph);
   await ph.waitForFunction(() => document.getElementById('cap').classList.contains('on'), null, { timeout: 15000 }).catch(() => {});
   const btnShown = await ph.evaluate(() => !document.getElementById('photobtn').hidden && document.body.classList.contains('hasphoto'));
@@ -638,7 +642,7 @@ const { chromium } = require('playwright');
   // ---------- version 3.8: satellite photos on the ground ----------
   // off by default: no photo is asked for and no credit line shows
   const satPage = await browser.newPage({ viewport: { width: 960, height: 540 } }); satPage.on('pageerror', (e) => errs.push('PAGEERROR (satellite): ' + e.message));
-  await satPage.goto(PAGE + '&satApi=/mock/sat/{z}/{y}/{x}.png'); await satPage.waitForTimeout(4000);
+  await open(satPage, PAGE + '&satApi=/mock/sat/{z}/{y}/{x}.png'); await satPage.waitForTimeout(4000);
   const satOff = await satPage.evaluate(() => ({ on: window.__sky.S.sat, asked: window.__sky.sat.asked, credit: !document.getElementById('satcredit').hidden }));
   ok('satellite photos are off to start, and nothing is asked for', satOff.on === false && satOff.asked === 0 && !satOff.credit, JSON.stringify(satOff));
   await satPage.keyboard.press('s'); await satPage.waitForTimeout(400); await satPage.click('#f-sat'); await satPage.keyboard.press('Escape'); await satPage.waitForTimeout(5000);
@@ -656,7 +660,7 @@ const { chromium } = require('playwright');
   await satPage.close();
   // a photo service that does not answer: the drawn map stays, the page says so, and it stops asking for a while
   const satBad = await browser.newPage({ viewport: { width: 960, height: 540 } }); satBad.on('pageerror', (e) => errs.push('PAGEERROR (satellite down): ' + e.message));
-  const badAt = Date.now(); await satBad.goto(PAGE + '&sat=1&satApi=/mock/satfail/{z}/{y}/{x}.png');
+  const badAt = Date.now(); await open(satBad, PAGE + '&sat=1&satApi=/mock/satfail/{z}/{y}/{x}.png');
   // a slow machine can take a while to collect 12 failures, and the note under the setting is refreshed every 2 seconds
   await satBad.waitForFunction(() => window.__sky && window.__sky.sat.down && /not loading/.test(document.getElementById('sat-note').textContent), null, { timeout: 45000 }).catch(() => {});
   const badSecs = Math.round((Date.now() - badAt) / 1000);
@@ -686,7 +690,7 @@ const { chromium } = require('playwright');
   await satSome.close();
   // ---------- version 3.12.1: the tour waits after the viewer takes over, for the time in the settings ----------
   const hb = await browser.newPage({ viewport: { width: 960, height: 540 } }); hb.on('pageerror', (e) => errs.push('PAGEERROR (hand back): ' + e.message));
-  await hb.goto(PAGE + '&handBack=60'); await planesIn(hb);
+  await open(hb, PAGE + '&handBack=60'); await planesIn(hb);
   const townsAtStart = await hb.evaluate(() => window.__sky.towns === null && !window.__sky.follow.want);   // version 3.12.2: the place list is not read until a flight is followed
   const hbSet = await hb.evaluate(() => ({ S: window.__sky.S.handBack, sel: document.getElementById('f-handback').value, opts: [...document.getElementById('f-handback').options].map((o) => o.value).join(',') }));
   ok('the settings offer a minute, 3 minutes, 5 minutes or never, and show the chosen wait', hbSet.S === 60 && hbSet.sel === '60' && hbSet.opts === '60,180,300,0', JSON.stringify(hbSet));
@@ -771,7 +775,7 @@ const { chromium } = require('playwright');
   for (const old of [0, 30]) {
     const mp = await browser.newPage({ viewport: { width: 640, height: 400 } }); mp.on('pageerror', (e) => errs.push('PAGEERROR (old setting): ' + e.message));
     await mp.addInitScript((v) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('sky3d', JSON.stringify({ flyBack: v })); sessionStorage.setItem('seeded', '1'); } }, old);
-    await mp.goto(PAGE); await mp.waitForFunction(() => window.__sky, null, { timeout: 30000 }).catch(() => {});
+    await open(mp, PAGE).catch(() => {});
     carried.push(await mp.evaluate(() => (window.__sky ? window.__sky.S.handBack : null))); await mp.close();
   }
   ok('the old fly mode wait carries over: Never stays Never, other choices become 3 minutes', carried[0] === 0 && carried[1] === 180, JSON.stringify(carried));
