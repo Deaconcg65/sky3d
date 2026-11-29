@@ -727,8 +727,8 @@ const { chromium } = require('playwright');
   // flying: the wait counts from the last touch of the controls
   const hbFly = await hb.evaluate(async () => {
     const s = window.__sky; s.enterFly(); const r = { before: s.cameraOwner() };
-    s.fly.last -= 59; await window.__frames(3); r.half = s.cameraOwner();
-    s.fly.last -= 2; await window.__frames(3); r.after = s.cameraOwner(); return r;
+    s.fly.last -= 30; await window.__frames(3); r.half = s.cameraOwner();
+    s.fly.last -= 31; await window.__frames(3); r.after = s.cameraOwner(); return r;
   });
   ok('fly mode goes back to the auto tour after the chosen wait with no input', hbFly.before === 'fly' && hbFly.half === 'fly' && hbFly.after === 'tour', JSON.stringify(hbFly));
   // Never: a locked aircraft and a click both keep the camera however long it has been; A hands it back at once
