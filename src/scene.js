@@ -94,9 +94,12 @@ export class Segments {
     this.end[i * 3] = bx; this.end[i * 3 + 1] = by; this.end[i * 3 + 2] = bz;
     this.alpha[i * 2] = a0; this.alpha[i * 2 + 1] = a1;
   }
+  // Version 3.12.3: only the filled part goes to the graphics card, not the whole buffer (60,000 trail segments are about 1.9 MB),
+  // and nothing goes when there is nothing to draw. lastUpload is the number of segments sent, for the checks.
   commit() {
-    this.mesh.geometry.instanceCount = this.count;
-    for (const a of [this.aS, this.aE, this.aA]) { a.needsUpdate = true; }
+    this.mesh.geometry.instanceCount = this.count; this.lastUpload = this.count;
+    if (!this.count) return;
+    for (const [a, n] of [[this.aS, 3], [this.aE, 3], [this.aA, 2]]) { a.clearUpdateRanges(); a.addUpdateRange(0, this.count * n); a.needsUpdate = true; }
   }
   resize(w, h, dpr) { this.mat.uniforms.resolution.value.set(w * dpr, h * dpr); this.mat.uniforms.width.value = this.cssWidth * dpr; }
 }

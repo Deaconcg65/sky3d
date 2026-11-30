@@ -140,7 +140,9 @@ const hashOf = (s) => { let h = 0; for (const c of s || '') h = (h * 31 + c.char
 // one picked per aircraft). Airline paint comes first, then military, then the fun paint, then the plain paint of before.
 export function paintFor(callsign, hexId, kind, opts = {}) {
   const cs = (callsign || '').trim(), key = /^[A-Z]{3}\d/.test(cs) ? cs.slice(0, 3) : '';
-  let r = LIVERY[PAINT_AS[key] || key];
+  // version 3.12.3: opts.partner, the airline a regional flight is sold under when known (partnerOf), wins over the regional's own
+  // one colour, the way PAINT_AS already does for regionals that fly for one airline only
+  let r = LIVERY[PAINT_AS[key] || (opts.partner && LIVERY[opts.partner] && !LIVERY[key] ? opts.partner : key)];
   if (!r) {
     const al = key && AIRLINES[key], fun = opts.fun === 'random' ? FUN_KEYS[hashOf(hexId) % FUN_KEYS.length] : opts.fun;
     if (al) r = { tail: al[2], eng: al[2] };                                   // an airline we know only by one colour

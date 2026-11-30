@@ -15,7 +15,9 @@ const { chromium } = require('playwright');
   // (the browser here draws in software), so a new one can take well over 30 seconds to finish loading. Wait up to 90 seconds,
   // for the page's own code to be running rather than for every last part of the page to finish.
   const open = (pg, url) => pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 }).then(() => pg.waitForFunction(() => window.__sky, null, { timeout: 90000 }));
-  const ok = (label, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : ''));
+  // version 3.12.3: passes and failures are counted, and the run ends with a total and fails (exit status 1) on any FAIL or page error
+  const tally = { pass: 0, fail: 0 };
+  const ok = (label, cond, extra = '') => { tally[cond ? 'pass' : 'fail']++; console.log((cond ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); };
   // a newly opened page needs its first aircraft before a check can pick one: wait for them rather than a fixed time, because a
   // slower computer can take longer than five seconds to load the page and hear from the simulated networks
   const planesIn = (pg, shown = true) => pg.waitForFunction((v) => { const s = window.__sky; return s && [...s.planes.values()].some((q) => q.lat !== null && q.callsign() && (!v || q.opacity > 0.5)); }, shown, { timeout: 30000 }).catch(() => {});
@@ -567,7 +569,7 @@ const { chromium } = require('playwright');
   // ---------- version 3.9: the caption names both ends of the trip ----------
   const words = await page.evaluate(() => {
     const s = window.__sky, A = { name: 'Palm Beach International', location: 'West Palm Beach', iata: 'PBI', icao: 'KPBI', lat: 26.6832, lon: -80.0956 }, B = { name: 'Hartsfield Jackson Atlanta International', location: 'Atlanta', iata: 'ATL', icao: 'KATL', lat: 33.6367, lon: -84.4281 };
-    const text = (p) => { const d = document.createElement('div'); d.innerHTML = s.routeHtml([A, B], Object.assign({ ground: false, vrate: 0 }, p)); return d.textContent.replace(/\s+/g, ' ').trim(); };
+    const text = (p) => s.routeParts([A, B], Object.assign({ ground: false, vrate: 0 }, p)).map((x) => x[1]).join('').replace(/\s+/g, ' ').trim();
     return { up: text({ altFt: 1575, vrate: 1800, rLat: 26.72, rLon: -80.15 }), high: text({ altFt: 31000, rLat: 30.5, rLon: -82.3 }), down: text({ altFt: 2500, vrate: -900, rLat: 33.7, rLon: -84.3 }) };
   });
   ok('the route line always names both ends, with Departing or Arriving in front when the aircraft is low beside one of them', words.up === 'Departing West Palm Beach PBI to Atlanta ATL' && words.high === 'West Palm Beach PBI to Atlanta ATL' && words.down === 'Arriving West Palm Beach PBI to Atlanta ATL', JSON.stringify(words));
@@ -782,6 +784,68 @@ const { chromium } = require('playwright');
     carried.push(await mp.evaluate(() => (window.__sky ? window.__sky.S.handBack : null))); await mp.close();
   }
   ok('the old fly mode wait carries over: Never stays Never, other choices become 3 minutes', carried[0] === 0 && carried[1] === 180, JSON.stringify(carried));
+  // ---------- version 3.12.3: the fixes from the full code review ----------
+  const ant = () => page.evaluate(() => { const s = window.__sky; return { age: +(performance.now() / 1000 - s.lastGood).toFixed(1), antNow: s.antNow }; });
+  // 1. a receiver whose aircraft list has stopped changing (the decoder stopped, the web server still serving its last file)
+  const fz = { before: await ant() };
+  await sim('/ctl/freeze?on=1'); await page.waitForTimeout(5000); fz.frozen = await ant();
+  await sim('/ctl/freeze?on=0'); await page.waitForTimeout(3000); fz.after = await ant();
+  ok('an aircraft list that has stopped changing no longer counts as fresh, and fresh lists count again once it moves', fz.before.age < 3 && fz.frozen.age > 3.5 && fz.after.age < 3, JSON.stringify(fz));
+  // 2. a question that is never answered gives up at its deadline, and the antenna poll goes on asking
+  await sim('/ctl/hangant?on=1');
+  const dl = await page.evaluate(async () => { const t = performance.now(); try { await window.__sky.getJSON('/tar1090/data/aircraft.json', { wait: 1500 }); return { answered: true }; } catch (e) { return { answered: false, ms: Math.round(performance.now() - t), name: e.name }; } });
+  await page.waitForTimeout(11000);
+  const pagesOpen = browser.contexts().reduce((n, c) => n + c.pages().length, 0), hang = await sim('/ctl/hangant?on=0');
+  await page.waitForTimeout(3000); const hangBack = await ant();
+  ok('a request that never answers gives up at its deadline', !dl.answered && dl.ms < 4000, JSON.stringify(dl));
+  ok('the antenna poll asks again while one question hangs, and picks up when the receiver answers', hang.asked >= 1 + 2 * pagesOpen && hangBack.age < 3, JSON.stringify({ hang, pagesOpen, hangBack }));
+  // 3. caption lines are built from text, so markup in a route or a type name shows as text and is never run
+  const parts = await page.evaluate(() => { const s = window.__sky, d = document.createElement('div');
+    s.setParts(d, [['lead', 'Near'], ['', ' <img src=x onerror="window.__bad=1"> '], ['i', '<b>JFK</b>'], ['b', 'BOEING 737-800']]);
+    const kids = [...d.children].map((n) => n.tagName + (n.style.marginLeft === '0px' ? ':lead' : ''));
+    return { imgs: d.querySelectorAll('img').length, bold: d.querySelectorAll('i b').length, text: d.textContent, kids, route: document.getElementById('c-route').querySelectorAll('*:not(span):not(i)').length }; });
+  ok('caption lines show outside text as text, never as markup', parts.imgs === 0 && parts.bold === 0 && /<img src=x/.test(parts.text) && parts.kids.join(',') === 'SPAN:lead,I,B' && parts.route === 0, JSON.stringify(parts));
+  // 5. a saved Home center is kept while the receiver's position is on its way, and falls back only when the receiver has none
+  const homePage = async (hold) => {
+    await sim('/ctl/site?on=' + (hold ? '1&hold=1' : '0&hold=0'));
+    const hp = await browser.newPage({ viewport: { width: 640, height: 400 } }); hp.on('pageerror', (e) => errs.push('PAGEERROR (home center): ' + e.message));
+    await hp.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('sky3d', JSON.stringify({ center: 'HOME' })); sessionStorage.setItem('seeded', '1'); } });
+    await open(hp, 'http://localhost:8090/sky/?dpr=1&sky=day&wx=clear').catch(() => {});
+    const look = () => hp.evaluate(() => { const s = window.__sky, o = document.querySelector('#f-center option[value="HOME"]'); return { center: s.S.center, home: !!s.home, wait: s.homeWait, label: o ? o.textContent : '' }; }).catch((e) => ({ err: String(e) }));
+    const r = {};
+    if (hold) {
+      await hp.waitForFunction(() => window.__sky.homeWait && document.querySelector('#f-center option[value="HOME"]'), null, { timeout: 20000 }).catch(() => {});
+      r.early = await look(); await sim('/ctl/site?release=1');
+      await hp.waitForFunction(() => window.__sky.home, null, { timeout: 20000 }).catch(() => {}); await hp.waitForTimeout(300);
+    } else await hp.waitForFunction(() => !window.__sky.homeWait, null, { timeout: 40000 }).catch(() => {});
+    r.late = await look(); await hp.close(); return r;
+  };
+  const hLate = await homePage(true), hNone = await homePage(false);
+  await sim('/ctl/site?on=' + (process.env.SIM_SITE ? '1' : '0') + '&hold=0');
+  ok('a saved Home center waits for the receiver\'s position instead of falling back', hLate.early && hLate.early.center === 'HOME' && hLate.early.wait === true && /finding the receiver/.test(hLate.early.label) && hLate.late.center === 'HOME' && hLate.late.home && hLate.late.label === 'Home', JSON.stringify(hLate));
+  ok('a saved Home center falls back to New York when the receiver has no position', hNone.late.center === 'MID' && hNone.late.wait === false && !hNone.late.label, JSON.stringify(hNone));
+  // 6. a regional flight wears the paint of the airline it flies for, once that is known
+  const paint = await page.evaluate(() => { const s = window.__sky, same = (a, b) => JSON.stringify(a) === JSON.stringify(b), fake = (cs) => ({ callsign: () => cs, hex: 'a1b2c3', mil: false, rLat: 40.7, rLon: -73.9, altFt: 30000, ground: false });
+    return { rpa4466: same(s.paintOf(fake('RPA4466'), 'jet'), s.paintFor('AAL4466', 'x', 'jet')), rpaUnknown: same(s.paintOf(fake('RPA5604'), 'jet'), s.paintFor('RPA5604', 'a1b2c3', 'jet', { fun: s.S.fun })), envoy: same(s.paintOf(fake('ENY3601'), 'jet'), s.paintFor('AAL1', 'x', 'jet')), delta: same(s.paintOf(fake('DAL12'), 'jet'), s.paintFor('DAL12', 'x', 'jet')) }; });
+  ok('RPA 4466 wears American paint, and a regional whose partner is not known keeps its own', paint.rpa4466 && paint.rpaUnknown && paint.envoy && paint.delta, JSON.stringify(paint));
+  // 7. only the filled part of the trails goes to the graphics card, and nothing when there are none
+  const tr = await page.evaluate(() => { const g = window.__sky.trails, r = {};
+    g.reset(); g.aS.clearUpdateRanges(); g.commit(); r.empty = { upload: g.lastUpload, ranges: g.aS.updateRanges.length, drawn: g.mesh.geometry.instanceCount };
+    g.add(0, 0, 0, 1, 1, 1); g.add(1, 1, 1, 2, 2, 2); g.commit(); r.two = { upload: g.lastUpload, ranges: g.aS.updateRanges.map((x) => x.start + ':' + x.count).join(','), alpha: g.aA.updateRanges.map((x) => x.start + ':' + x.count).join(','), drawn: g.mesh.geometry.instanceCount };
+    g.commit(); r.again = g.aS.updateRanges.length; return r; });
+  ok('trails send only their filled part to the graphics card, and nothing when empty', tr.empty.upload === 0 && tr.empty.ranges === 0 && tr.empty.drawn === 0 && tr.two.upload === 2 && tr.two.ranges === '0:6' && tr.two.alpha === '0:4' && tr.two.drawn === 2 && tr.again === 1, JSON.stringify(tr));
+  await page.waitForTimeout(1500);
+  const trLive = await page.evaluate(() => { const g = window.__sky.trails; return { upload: g.lastUpload, count: g.count }; });
+  ok('the trails still send what they draw after the test', trLive.upload === trLive.count, JSON.stringify(trLive));
+  // 8. the route list drops entries past their time unless an aircraft in the sky still uses them, and stays under its cap
+  const rp = await page.evaluate(() => { const s = window.__sky, r = s.routes, live = [...s.planes.values()].map((q) => q.callsign()).find(Boolean) || '';
+    const keep = live && r.get(live); r.set('ZZZ1', { route: null, until: 0 }); if (live) r.set(live, { route: null, until: 0 });
+    for (let i = 0; i < 3500; i++) r.set('QQQ' + (1000 + i), { route: null, until: 1e15 });
+    s.pruneRoutes(1e12); const out = { gone: !r.has('ZZZ1'), liveKept: !live || r.has(live), size: r.size, oldestGone: !r.has('QQQ1000'), newestKept: r.has('QQQ4499') };
+    for (const k of [...r.keys()]) if (/^QQQ/.test(k)) r.delete(k); if (live) { if (keep) r.set(live, keep); else r.delete(live); } return out; });
+  ok('the route list drops old entries, keeps ones in use and stays under its cap', rp.gone && rp.liveKept && rp.size <= 3000 && rp.oldestGone && rp.newestKept, JSON.stringify(rp));
   console.log('errors:', errs.join(' ; ') || 'none');
+  console.log(`checks: ${tally.pass} passed, ${tally.fail} failed`);
+  if (tally.fail || errs.length) process.exitCode = 1;
   await browser.close();
 })();
