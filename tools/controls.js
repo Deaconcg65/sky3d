@@ -11,6 +11,10 @@ const { chromium } = require('playwright');
   const PAGE = 'http://localhost:8090/net/?routeApi=/mock/routeset&posApi=/mock/v2/&dpr=1&sky=day&wx=clear&netApi=/mock/v2/&placeApi=/mock/place/';
   await page.goto(PAGE);
   const kind = () => page.evaluate(() => window.__sky.shot.kind);
+  // open the page in another tab: by this point two or three copies of the page may already be drawing on this computer's processor
+  // (the browser here draws in software), so a new one can take well over 30 seconds to finish loading. Wait up to 90 seconds,
+  // for the page's own code to be running rather than for every last part of the page to finish.
+  const open = (pg, url) => pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 }).then(() => pg.waitForFunction(() => window.__sky, null, { timeout: 90000 }));
   const ok = (label, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : ''));
   // a newly opened page needs its first aircraft before a check can pick one: wait for them rather than a fixed time, because a
   // slower computer can take longer than five seconds to load the page and hear from the simulated networks
@@ -66,8 +70,10 @@ const { chromium } = require('playwright');
   const aria = await page.evaluate(() => ({ ad: document.getElementById('find-q').getAttribute('aria-activedescendant'), sel: document.querySelector('#find li[aria-selected=true]') && document.querySelector('#find li[aria-selected=true]').id }));
   ok('search exposes the active result', aria.ad === aria.sel && !!aria.ad, JSON.stringify(aria));
   // 5. stale aircraft chosen
-  await page.evaluate(() => { for (const p of window.__sky.planes.values()) if ((p.flight || '').startsWith('DAL')) p.tPos -= 200; });
-  await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  // the aircraft in the chosen row goes stale and Enter is pressed in the same moment, so a list refreshed in between (every two
+  // seconds), or a regional flying for Delta in the chosen row, cannot hand Enter a fresh aircraft instead
+  await page.evaluate(() => { const s = window.__sky, p = s.findPick; if (p) p.tPos -= 200; document.getElementById('find-q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await page.waitForTimeout(500);
   ok('stale aircraft: no lock, search stays open', await page.evaluate(() => !window.__sky.shot.lock && !document.getElementById('find').hidden), await page.evaluate(() => document.getElementById('find-note').textContent.slice(0, 50)));
   await page.keyboard.press('Escape');
   // 6 short screen
@@ -196,7 +202,7 @@ const { chromium } = require('playwright');
   // ---------- version 3.7.1: My places are kept, also with the page open twice ----------
   // a second copy of the page in the same browser adds a place; the first copy then changes a setting, which used to save its old list over it
   const tab2 = await ctx.newPage(); tab2.on('pageerror', (e) => errs.push('PAGEERROR (second copy): ' + e.message));
-  await tab2.goto(PAGE); await tab2.waitForTimeout(4000);
+  await open(tab2, PAGE); await tab2.waitForTimeout(4000);
   await tab2.keyboard.press('s'); await tab2.waitForTimeout(400); await tab2.fill('#f-pname', 'My House'); await tab2.fill('#f-pll', '40.6892, -74.0445'); await tab2.click('#f-places button[type=submit]'); await tab2.waitForTimeout(400); await tab2.keyboard.press('Escape');
   await page.bringToFront(); await page.waitForTimeout(500);
   const first = await page.evaluate(() => ({ places: window.__sky.S.places.map((p) => p.n), shown: [...document.querySelectorAll('#places .place span')].map((x) => x.firstChild.textContent) }));
@@ -265,7 +271,7 @@ const { chromium } = require('playwright');
   ok('a flight number that flies out and back shows the leg the aircraft is on, and never the same airport at both ends', loops.out === 'KLGA-KXNA' && loops.back === 'KXNA-KLGA' && loops.sideways === 'none' && loops.climbing === 'KLGA-KXNA' && loops.landing === 'KXNA-KLGA' && loops.same === 'none', JSON.stringify(loops));
   // the first route service does not know a flight: the second one is asked, so its origin can still be shown
   const rtab = await browser.newPage({ viewport: { width: 640, height: 360 } }); rtab.on('pageerror', (e) => errs.push('PAGEERROR (two route services): ' + e.message));
-  await rtab.goto(PAGE.replace('routeApi=/mock/routeset', 'routeApi=/mock/routeset-none,/mock/routeset')); await planesIn(rtab, false); await rtab.waitForTimeout(1000);
+  await open(rtab, PAGE.replace('routeApi=/mock/routeset', 'routeApi=/mock/routeset-none,/mock/routeset')); await planesIn(rtab, false); await rtab.waitForTimeout(1000);
   const asked = await rtab.evaluate(async () => {
     const s = window.__sky; await s.prefetchRoutes(); const pre = [...s.routes.values()].filter((c) => c.route).length;
     const p = [...s.planes.values()].find((q) => s.routes.get(q.callsign()) && s.routes.get(q.callsign()).route); s.routes.clear();
@@ -394,16 +400,42 @@ const { chromium } = require('playwright');
     const after = await page.evaluate(() => { const s = window.__sky; return { center: s.S.center, other: s.S.other, clicked: !!s.clicked }; });
     ok('a click on an airport code label centers the sky on that airport', (after.center === spot.code || (after.center === 'OTHER' && after.other === spot.code)) && !after.clicked, JSON.stringify({ spot, after }));
   }
-  // an aircraft right under the pointer still gets the click, even where a label is close by
-  await page.waitForTimeout(8000);
+  // an aircraft right under the pointer still gets the click, even where a label is close by.
+  // The label click above moved the sky to that airport, which can be far away with few aircraft, and the move takes a while,
+  // so bring the sky back to the middle of the antenna's area and wait until an aircraft is well inside the picture (November 26:
+  // after a click on KALB the two checks below found no aircraft at all)
+  await page.evaluate(() => { const s = window.__sky; s.S.center = 'MID'; s.applyCenter(false); s.goWide(); });
+  const inView = await page.waitForFunction(() => {
+    const s = window.__sky, cam = s.camera; cam.updateMatrixWorld();
+    return [...s.planes.values()].some((q) => { if (q.lat === null || q.opacity < 0.5 || !q.fresh(performance.now() / 1000)) return false; const v = q.pos.clone().project(cam); return v.z < 1 && v.z > -1 && Math.abs(v.x) < 0.5 && Math.abs(v.y) < 0.5; });
+  }, null, { timeout: 45000, polling: 500 }).then(() => true, () => false);
+  if (!inView) ok('an aircraft is well inside the picture to click', false, JSON.stringify(await page.evaluate(() => { const s = window.__sky; return { center: s.S.center, owner: s.cameraOwner(), planes: s.planes.size }; })));
   const planeFirst = await page.evaluate(() => {
     const s = window.__sky, cam = s.camera, w = innerWidth, h = innerHeight, before = s.S.center + ':' + s.S.other; cam.updateMatrixWorld();
-    const p = [...s.planes.values()].find((q) => { if (q.lat === null || q.opacity < 0.5 || !q.fresh(performance.now() / 1000)) return false; const v = q.pos.clone().project(cam); return v.z < 1 && v.z > -1 && Math.abs(v.x) < 0.8 && Math.abs(v.y) < 0.8; });
+    const p = [...s.planes.values()].find((q) => { if (q.lat === null || q.opacity < 0.5 || !q.fresh(performance.now() / 1000)) return false; const v = q.pos.clone().project(cam); return v.z < 1 && v.z > -1 && Math.abs(v.x) < 0.5 && Math.abs(v.y) < 0.5; });
     if (!p) return { none: true };
     const v = p.pos.clone().project(cam); s.clickAt((v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h);
     return { got: s.clicked === p, same: before === s.S.center + ':' + s.S.other };
   });
   ok('a click right on an aircraft shows that aircraft and does not move the sky', planeFirst.got && planeFirst.same, JSON.stringify(planeFirst));
+  // the ring round a clicked aircraft sits on it even when the camera has just turned, as it does every frame while it moves.
+  // Within one frame the camera is moved and turned first and its matrices are brought up to date only when the frame is drawn,
+  // so the ring is placed here right after a turn that has not been drawn yet, the way a slow phone sees it (Chris, November 25)
+  const ringOn = await page.evaluate(() => {
+    const s = window.__sky, cam = s.camera; cam.updateMatrixWorld();
+    const p = [...s.planes.values()].find((q) => { if (q.lat === null || q.opacity < 0.5) return false; const v = q.pos.clone().project(cam); return v.z < 1 && v.z > -1 && Math.abs(v.x) < 0.5 && Math.abs(v.y) < 0.5; });
+    if (!p) return { none: true };
+    const was = s.clicked; s.setClicked(p);
+    const look = cam.position.clone().add(cam.getWorldDirection(cam.position.clone()).multiplyScalar(10)), side = cam.position.clone().set(1, 0, 0).applyQuaternion(cam.quaternion);
+    cam.lookAt(look.addScaledVector(side, 1.5));   // a turn of several degrees, as between two frames on a phone
+    s.updatePick();
+    const ring = document.getElementById('pick'), m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(ring.style.transform);
+    cam.updateMatrixWorld(); const v = p.pos.clone().project(cam), want = [(v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight];
+    const r = { shown: !ring.hidden, at: m ? [+(+m[1]).toFixed(1), +(+m[2]).toFixed(1)] : null, want: want.map((x) => +x.toFixed(1)) };
+    r.off = m ? +Math.hypot(+m[1] - want[0], +m[2] - want[1]).toFixed(1) : null;
+    s.setClicked(was); s.updatePick(); return r;
+  });
+  ok('the ring round a clicked aircraft is centered on it, even just after the camera turns', ringOn.shown && ringOn.off !== null && ringOn.off < 2, JSON.stringify(ringOn));
   await page.evaluate(() => { const s = window.__sky; s.S.center = 'MID'; s.save(); s.applyCenter(false); });
   await page.keyboard.press('Escape'); await page.waitForTimeout(400);
   // ---------- version 3.9: realistic shapes ----------
@@ -541,7 +573,7 @@ const { chromium } = require('playwright');
   ok('the route line always names both ends, with Departing or Arriving in front when the aircraft is low beside one of them', words.up === 'Departing West Palm Beach PBI to Atlanta ATL' && words.high === 'West Palm Beach PBI to Atlanta ATL' && words.down === 'Arriving West Palm Beach PBI to Atlanta ATL', JSON.stringify(words));
   // ---------- version 3.9: routes are asked of the relay first, which asks the route services from home ----------
   const rel = await browser.newPage({ viewport: { width: 640, height: 360 } }); rel.on('pageerror', (e) => errs.push('PAGEERROR (routes through the relay): ' + e.message));
-  await rel.goto(PAGE.replace('routeApi=/mock/routeset&', '') + '&relay=/mock'); await rel.waitForTimeout(5000);
+  await open(rel, PAGE.replace('routeApi=/mock/routeset&', '') + '&relay=/mock'); await rel.waitForTimeout(5000);
   const viaRelay = await rel.evaluate(async () => {
     const s = window.__sky; await fetch('/ctl/routeasks?reset=1'); s.routes.clear();
     const ps = [...s.planes.values()].filter((q) => q.lat !== null && /^[A-Z]{2,3}\d/.test(q.callsign())).slice(0, 3);
@@ -556,7 +588,7 @@ const { chromium } = require('playwright');
   ok('a regional airline that flies for several partners is named from its flight number where that is known (RPA 4466 LGA to BOS and RPA 4555 are American; Mesa, part of Republic, is always United), then for the one whose hub is on its route, and otherwise flies for a partner', regional.rpaBos === 'DAL' && regional.rpaNone === 'some' && regional.rpaLga === 'some' && regional.rpa4466 === 'AAL' && regional.rpa4466n === 'AAL' && regional.rpa4555 === 'AAL' && regional.ash === 'UAL' && regional.ash4400 === 'UAL' && regional.skwDen === 'UAL' && regional.skwSea === 'some' && regional.edv === 'DAL' && regional.qxe === 'ASA' && regional.dal === 'own' && regional.tail === 'own', JSON.stringify(regional));
   // ---------- version 3.11: a photo of the aircraft in the caption, from Planespotters.net ----------
   const ph = await browser.newPage({ viewport: { width: 960, height: 540 } }); ph.on('pageerror', (e) => errs.push('PAGEERROR (photos): ' + e.message));
-  await ph.goto(PAGE + '&photoApi=/mock/photos/'); await planesIn(ph);
+  await open(ph, PAGE + '&photoApi=/mock/photos/'); await planesIn(ph);
   await lockAny(ph);
   await ph.waitForFunction(() => document.getElementById('cap').classList.contains('on'), null, { timeout: 15000 }).catch(() => {});
   const btnShown = await ph.evaluate(() => !document.getElementById('photobtn').hidden && document.body.classList.contains('hasphoto'));
@@ -567,10 +599,11 @@ const { chromium } = require('playwright');
   await ph.keyboard.press('Escape');
   const shut = await ph.evaluate(() => document.getElementById('photo').hidden);
   // the same aircraft under another identity: one with no photo, and one whose answer points somewhere other than Planespotters
-  const tryHex = (hex) => ph.evaluate(async (h) => { const s = window.__sky, p = s.capPlane, was = p.hex; p.hex = h; document.getElementById('photobtn').click();
+  // the registration is changed too (to one Planespotters has no photo of), since the page rightly asks by registration when the transponder code finds nothing
+  const tryHex = (hex) => ph.evaluate(async (h) => { const s = window.__sky, p = s.capPlane, was = p.hex, wasReg = p.reg, wasInfo = p.info && p.info.reg; p.hex = h; p.reg = 'N00000'; if (p.info) p.info.reg = 'N00000'; document.getElementById('photobtn').click();
     for (let i = 0; i < 40 && /Looking/.test(document.getElementById('photo-note').textContent); i++) await new Promise((r) => setTimeout(r, 250));
     const out = { note: document.getElementById('photo-note').textContent, credit: document.getElementById('photo-credit').hidden, src: document.getElementById('photo-img').getAttribute('src') };
-    document.getElementById('photo-close').click(); p.hex = was; return out; }, hex);
+    document.getElementById('photo-close').click(); p.hex = was; p.reg = wasReg; if (p.info) p.info.reg = wasInfo; return out; }, hex);
   const none = await tryHex('eeeee0'), evil = await tryHex('bad001');
   ok('Escape closes the photo, an aircraft with no photo says so, and a photo from anywhere but Planespotters is not shown', shut && /no photo/.test(none.note) && none.credit && !none.src && /no photo/.test(evil.note) && evil.credit && !evil.src, JSON.stringify({ shut, none, evil }));
   await ph.close();
@@ -587,22 +620,29 @@ const { chromium } = require('playwright');
   // the count in the corner: the antenna's own aircraft are counted at home, and not while the sky shown is far away
   const atHome = await rel.evaluate(() => document.getElementById('k-src').textContent);
   const hadHome = await rel.evaluate(() => { const s = window.__sky, had = s.home; if (!had) s.home = { lat: 41.16, lon: -73.13 }; s.S.center = 'OTHER'; s.S.other = 'KLAX'; s.applyCenter(false); return !!had; });   // a receiver in Connecticut, where the stand-in antenna is
-  await rel.waitForTimeout(3000);
+  // the corner is written every two seconds; on a busy computer that can take longer, so wait for it (up to 20 seconds)
+  await rel.waitForFunction(() => /far from here/.test(document.getElementById('k-src').textContent), null, { timeout: 20000 }).catch(() => {});
   const farAway = await rel.evaluate(() => document.getElementById('k-src').textContent);
+  const farWhy = await rel.evaluate(() => { const s = window.__sky, m = s.netCenter(); return { mid: [+m.lat.toFixed(2), +m.lon.toFixed(2)], home: s.home && [s.home.lat, s.home.lon], center: s.S.center + ' ' + s.S.other, follow: s.follow.state, owner: s.cameraOwner(), frames: s.frameN }; });
+  await rel.waitForTimeout(1000); farWhy.framesLater = await rel.evaluate(() => window.__sky.frameN);
   await rel.evaluate((had) => { const s = window.__sky; if (!had) s.home = null; s.S.center = 'MID'; s.S.other = ''; s.applyCenter(false); }, hadHome);
-  ok('the corner counts the antenna aircraft at home, and says the antenna is far away while the sky shown is somewhere else', / by /.test(atHome) && /far from here/.test(farAway) && !/ by /.test(farAway), JSON.stringify({ atHome, farAway }));
+  ok('the corner counts the antenna aircraft at home, and says the antenna is far away while the sky shown is somewhere else', / by /.test(atHome) && /far from here/.test(farAway) && !/ by /.test(farAway), JSON.stringify({ atHome, farAway, farWhy }));
   // a question to the flight network that is never answered is given up after 15 seconds, so the page asks again, and the corner
   // stops counting the network as answering; once the network answers again its aircraft come back
-  await rel.evaluate(() => fetch('/ctl/hangnet?on=1')); await rel.waitForTimeout(18000);
+  // the next question can start up to 5 seconds after the hang begins, then waits 15 seconds before it is given up, and a busy
+  // computer runs timers late, so wait for the give-up (up to 45 seconds) rather than a fixed time
+  await rel.evaluate(() => fetch('/ctl/hangnet?on=1'));
+  await rel.waitForFunction(() => window.__sky.net.fails >= 1 || window.__sky.net.i > 0, null, { timeout: 45000 }).catch(() => {});
   const netHang = await rel.evaluate(() => ({ fails: window.__sky.net.fails, busy: window.__sky.net.busy, i: window.__sky.net.i }));
-  await rel.evaluate(() => fetch('/ctl/hangnet?on=0')); await rel.waitForTimeout(8000);
+  await rel.evaluate(() => fetch('/ctl/hangnet?on=0'));
+  await rel.waitForFunction(() => window.__sky.net.fails === 0 && performance.now() / 1000 - window.__sky.net.lastGood < 8 && /[1-9]\d* more from the flight network/.test(document.getElementById('k-src').textContent), null, { timeout: 30000 }).catch(() => {});
   const netBack = await rel.evaluate(() => ({ answered: performance.now() / 1000 - window.__sky.net.lastGood < 8 || window.__sky.net.fails === 0, text: document.getElementById('k-src').textContent }));
   ok('a question to the flight network that never gets an answer is given up, and the network aircraft come back once it answers again', (netHang.fails >= 1 || netHang.i > 0) && netBack.answered && /[1-9]\d* more from the flight network/.test(netBack.text), JSON.stringify({ netHang, netBack }));
   await rel.close(); await page.bringToFront();
   // ---------- version 3.8: satellite photos on the ground ----------
   // off by default: no photo is asked for and no credit line shows
   const satPage = await browser.newPage({ viewport: { width: 960, height: 540 } }); satPage.on('pageerror', (e) => errs.push('PAGEERROR (satellite): ' + e.message));
-  await satPage.goto(PAGE + '&satApi=/mock/sat/{z}/{y}/{x}.png'); await satPage.waitForTimeout(4000);
+  await open(satPage, PAGE + '&satApi=/mock/sat/{z}/{y}/{x}.png'); await satPage.waitForTimeout(4000);
   const satOff = await satPage.evaluate(() => ({ on: window.__sky.S.sat, asked: window.__sky.sat.asked, credit: !document.getElementById('satcredit').hidden }));
   ok('satellite photos are off to start, and nothing is asked for', satOff.on === false && satOff.asked === 0 && !satOff.credit, JSON.stringify(satOff));
   await satPage.keyboard.press('s'); await satPage.waitForTimeout(400); await satPage.click('#f-sat'); await satPage.keyboard.press('Escape'); await satPage.waitForTimeout(5000);
@@ -620,7 +660,7 @@ const { chromium } = require('playwright');
   await satPage.close();
   // a photo service that does not answer: the drawn map stays, the page says so, and it stops asking for a while
   const satBad = await browser.newPage({ viewport: { width: 960, height: 540 } }); satBad.on('pageerror', (e) => errs.push('PAGEERROR (satellite down): ' + e.message));
-  const badAt = Date.now(); await satBad.goto(PAGE + '&sat=1&satApi=/mock/satfail/{z}/{y}/{x}.png');
+  const badAt = Date.now(); await open(satBad, PAGE + '&sat=1&satApi=/mock/satfail/{z}/{y}/{x}.png');
   // a slow machine can take a while to collect 12 failures, and the note under the setting is refreshed every 2 seconds
   await satBad.waitForFunction(() => window.__sky && window.__sky.sat.down && /not loading/.test(document.getElementById('sat-note').textContent), null, { timeout: 45000 }).catch(() => {});
   const badSecs = Math.round((Date.now() - badAt) / 1000);
@@ -634,7 +674,7 @@ const { chromium } = require('playwright');
   await satBad.close();
   // a short outage after some photos loaded: the missing ones are asked for again, when switched off and on and a minute later by themselves
   const satSome = await browser.newPage({ viewport: { width: 960, height: 540 } }); satSome.on('pageerror', (e) => errs.push('PAGEERROR (satellite outage): ' + e.message));
-  await sim('/ctl/satsome?down=1'); await satSome.goto(PAGE + '&sat=1&satApi=/mock/satsome/{z}/{y}/{x}.png');
+  await sim('/ctl/satsome?down=1'); await satSome.goto(PAGE + '&sat=1&satApi=/mock/satsome/{z}/{y}/{x}.png', { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => errs.push('the satellite outage page took too long to open: ' + e.message.split('\n')[0]));
   await satSome.waitForFunction(() => { const g = window.__sky && window.__sky.sat; return g && g.loaded > 0 && !g.busy && !g.queue.length && [...g.cache.values()].some((t) => t.bad); }, null, { timeout: 45000 }).catch(() => {});
   const holes = () => satSome.evaluate(() => { const g = window.__sky.sat; return { loaded: g.loaded, failed: g.failed, asked: g.asked, down: g.down, holes: [...g.cache.values()].filter((t) => t.bad && g.want.has(t.k)).length }; });
   const part = await holes();
@@ -650,7 +690,11 @@ const { chromium } = require('playwright');
   await satSome.close();
   // ---------- version 3.12.1: the tour waits after the viewer takes over, for the time in the settings ----------
   const hb = await browser.newPage({ viewport: { width: 960, height: 540 } }); hb.on('pageerror', (e) => errs.push('PAGEERROR (hand back): ' + e.message));
-  await hb.goto(PAGE + '&handBack=60'); await planesIn(hb);
+  await open(hb, PAGE + '&handBack=60'); await planesIn(hb);
+  const townsAtStart = await hb.evaluate(() => window.__sky.towns === null && !window.__sky.follow.want);   // version 3.12.2: the place list is not read until a flight is followed
+  // the hand back happens in the page's next drawn frame. On a busy computer that draws in software a frame can take longer than half a
+  // second, so these checks wait for a few frames to be drawn (at most 20 seconds) instead of a fixed time.
+  await hb.evaluate(() => { window.__frames = (n) => new Promise((res) => { const s = window.__sky, f0 = s.frameN, t0 = performance.now(); const tick = () => (s.frameN - f0 >= n || performance.now() - t0 > 20000 ? res(s.frameN - f0) : setTimeout(tick, 50)); tick(); }); });
   const hbSet = await hb.evaluate(() => ({ S: window.__sky.S.handBack, sel: document.getElementById('f-handback').value, opts: [...document.getElementById('f-handback').options].map((o) => o.value).join(',') }));
   ok('the settings offer a minute, 3 minutes, 5 minutes or never, and show the chosen wait', hbSet.S === 60 && hbSet.sel === '60' && hbSet.opts === '60,180,300,0', JSON.stringify(hbSet));
   // a click on an aircraft while the tour runs holds the tour; once the wait is over (the clock is moved back here) it moves on again
@@ -659,7 +703,7 @@ const { chromium } = require('playwright');
     const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
     const v = p.pos.clone().project(s.camera); s.clickAt((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
     const r = { clicked: s.clicked === p, took: s.tookOver > 0, held: s.hold(), owner: s.cameraOwner() };
-    s.tookOver -= 61; await new Promise((res) => setTimeout(res, 600)); r.after = s.tookOver; return r;
+    s.tookOver -= 61; await window.__frames(3); r.after = s.tookOver; return r;
   });
   ok('a click on an aircraft holds the auto tour, and the hold ends after the chosen wait', hbClick.took && hbClick.owner === 'tour' && hbClick.held && hbClick.after === 0, JSON.stringify(hbClick));
   // Escape after a click on an aircraft starts the tour again at once, also with Never
@@ -675,22 +719,22 @@ const { chromium } = require('playwright');
   // a locked aircraft (double click or search) goes back to the tour after the wait; before 3.12.1 it stayed until the aircraft was gone
   const hbLock = await hb.evaluate(async () => {
     const s = window.__sky; s.setFollow(''); const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
-    s.lockOn(p); await new Promise((res) => setTimeout(res, 600)); const r = { before: s.cameraOwner() };
-    s.tookOver -= 30; await new Promise((res) => setTimeout(res, 600)); r.half = s.cameraOwner();
-    s.tookOver -= 31; await new Promise((res) => setTimeout(res, 600)); r.after = s.cameraOwner(); r.took = s.tookOver; return r;
+    s.lockOn(p); await window.__frames(3); const r = { before: s.cameraOwner() };
+    s.tookOver -= 30; await window.__frames(3); r.half = s.cameraOwner();
+    s.tookOver -= 31; r.frames = await window.__frames(3); r.after = s.cameraOwner(); r.took = s.tookOver; return r;
   });
   ok('a locked aircraft stays for the chosen wait, then the auto tour takes the camera back', hbLock.before === 'lock' && hbLock.half === 'lock' && hbLock.after === 'tour' && hbLock.took === 0, JSON.stringify(hbLock));
   // flying: the wait counts from the last touch of the controls
   const hbFly = await hb.evaluate(async () => {
     const s = window.__sky; s.enterFly(); const r = { before: s.cameraOwner() };
-    s.fly.last -= 59; await new Promise((res) => setTimeout(res, 600)); r.half = s.cameraOwner();
-    s.fly.last -= 2; await new Promise((res) => setTimeout(res, 600)); r.after = s.cameraOwner(); return r;
+    s.fly.last -= 30; await window.__frames(3); r.half = s.cameraOwner();
+    s.fly.last -= 31; await window.__frames(3); r.after = s.cameraOwner(); return r;
   });
   ok('fly mode goes back to the auto tour after the chosen wait with no input', hbFly.before === 'fly' && hbFly.half === 'fly' && hbFly.after === 'tour', JSON.stringify(hbFly));
   // Never: a locked aircraft and a click both keep the camera however long it has been; A hands it back at once
   const hbNever = await hb.evaluate(async () => {
     const s = window.__sky; s.S.handBack = 0; s.setFollow(''); const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign()); if (!p) return { none: true };
-    s.lockOn(p); s.tookOver -= 3600; await new Promise((res) => setTimeout(res, 600)); const r = { lock: s.cameraOwner(), held: s.hold() };
+    s.lockOn(p); s.tookOver -= 3600; await window.__frames(3); const r = { lock: s.cameraOwner(), held: s.hold() };
     s.autoTour(); r.afterA = s.cameraOwner(); r.took = s.tookOver; r.heldAfterA = s.hold(); s.S.handBack = 60; return r;
   });
   ok('with Never, a locked aircraft keeps the camera, and A starts the tour again at once', hbNever.lock === 'lock' && hbNever.held && hbNever.afterA === 'tour' && hbNever.took === 0, JSON.stringify(hbNever));
@@ -715,6 +759,18 @@ const { chromium } = require('playwright');
   ok('Follow goes straight to the flight, from the tour, a locked aircraft or fly mode, without a stop at the center airport',
     fw.near && fw.near.kind === 'follow' && fw.near.same && !fw.near.jump && fw.near.owner === 'follow' && fw.fromLock === 'follow:follow' && fw.fromFly === 'follow:follow', JSON.stringify(fw));
   ok('a flight far away gets the same move as changing to a far airport', fw.far && fw.far.kind === 'follow' && fw.far.jump && fw.far.plane === 'f0f0f0', JSON.stringify(fw.far));
+  // ---------- version 3.12.2: the followed flight's caption says where it is ----------
+  const wh = await hb.evaluate(async () => {
+    const s = window.__sky, wait = (ms) => new Promise((res) => setTimeout(res, ms)), line = document.getElementById('c-where');
+    const p = [...s.planes.values()].find((q) => q.lat !== null && q.opacity > 0.5 && q.callsign() && !q.remote); if (!p) return { none: true };
+    s.setFollow(p.callsign()); for (let i = 0; i < 60 && (line.hidden || !document.getElementById('cap').classList.contains('on')); i++) await wait(250);
+    const r = { text: line.textContent, shown: !line.hidden, parsed: !!s.towns && s.towns.n };
+    s.S.captions = true; s.setFollow(''); await wait(800); r.afterStop = { hidden: line.hidden || !document.getElementById('cap').classList.contains('on') };
+    return r;
+  });
+  ok('the place list is read only once a flight is followed', townsAtStart && wh.parsed > 30000, JSON.stringify({ townsAtStart, parsed: wh.parsed }));
+  ok('a followed flight\'s caption says where it is, in nautical miles from a place', wh.shown && /^(Over [^,]+, .+|\d+ nm (N|NE|E|SE|S|SW|W|NW) of [^,]+, .+)$/.test(wh.text), JSON.stringify(wh));
+  ok('the line goes away when Follow stops', wh.afterStop && wh.afterStop.hidden, JSON.stringify(wh.afterStop));
   ok('a flight not found yet keeps the view where it is, then takes the camera when found', fw.looking && fw.looking.owner === 'lock' && fw.looking.held && fw.looking.lockedOn && fw.found.owner === 'follow' && fw.found.kind === 'follow' && fw.found.plane === 'f1f1f1' && !fw.found.held, JSON.stringify(fw));
   await hb.close();
   // the old fly-only setting carries over: Never stays Never, any other choice becomes 3 minutes
@@ -722,7 +778,7 @@ const { chromium } = require('playwright');
   for (const old of [0, 30]) {
     const mp = await browser.newPage({ viewport: { width: 640, height: 400 } }); mp.on('pageerror', (e) => errs.push('PAGEERROR (old setting): ' + e.message));
     await mp.addInitScript((v) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('sky3d', JSON.stringify({ flyBack: v })); sessionStorage.setItem('seeded', '1'); } }, old);
-    await mp.goto(PAGE); await mp.waitForFunction(() => window.__sky, null, { timeout: 30000 }).catch(() => {});
+    await open(mp, PAGE).catch(() => {});
     carried.push(await mp.evaluate(() => (window.__sky ? window.__sky.S.handBack : null))); await mp.close();
   }
   ok('the old fly mode wait carries over: Never stays Never, other choices become 3 minutes', carried[0] === 0 && carried[1] === 180, JSON.stringify(carried));
