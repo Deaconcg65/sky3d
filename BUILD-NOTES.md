@@ -1,4 +1,4 @@
-# Build notes: version 3.12.2 (November 23, 2026)
+# Build notes: version 3.12.3 (November 30, 2026)
 
 Written for whoever picks this up next, including a code reviewer. It records what is done, what is left in order, why some choices were made, and how to build and test. Version 3.7 is pull request https://github.com/Deaconcg65/sky3d/pull/2 (branch v3.7-watch-list into main). Version 3.6 was pull request 1, merged November 15.
 
@@ -9,6 +9,20 @@ The audience is plane geeks, and detail is key to them. For shapes, captions and
 ## What this version is
 
 A self-contained 3D web page that shows live aircraft from a home Raspberry Pi ADS-B receiver (readsb and tar1090). Two editions are built from one source: the home edition (antenna only) and the network edition (antenna plus public flight networks, through the relay in relay/relay.py). The page is shared on the internet at skypuppy3d.com through a Cloudflare tunnel, so treat every viewer as untrusted.
+
+## Version 3.12.3 (November 30, 2026): the eight fixes from the full code review
+
+Branch v3.12.3-fixes, from main after 3.12.2. Codex read the whole code once after 3.12.2 merged (pull request 13, closed unmerged) and found eight things, all in the page. Chris, November 30: "Let's fix all 8 items." No new features.
+1. Frozen antenna data. readsb stamps each aircraft.json with its own clock ("now"). If the decoder stops while the web server goes on serving its last file, every poll used to renew each aircraft, so stale aircraft never faded and the watch list said "Seen now". Now a file whose stamp has not moved is skipped (antFresh in src/main.js); any change, backwards too after a restart or a clock fix, counts as new, and a file with no stamp counts as new. After 15 seconds the status line says the receiver is answering but its aircraft list has stopped changing, instead of "stopped answering".
+2. Requests with a deadline. getJSON gives up after 30 seconds unless told otherwise (8 for the antenna's aircraft.json, so the status line catches a hang; 120 for the large tar1090 database files), and the deadline covers reading the answer too. A caller's own stop signal still works. The route services' POST now goes through getJSON, so it has one too, and the watch list's busy flag is cleared in finally.
+3. Caption lines without HTML. The route line and the aircraft line are built from parts (setParts, routeParts) and filled with textContent, so a route table entry or a type name with markup shows as text. esc and routeHtml are gone.
+4. tools/controls.js counts passes and failures, prints "checks: N passed, M failed" after its errors line, and exits with status 1 on any FAIL or page error.
+5. A saved Home center is kept while the receiver's position is on its way (the list shows "Home (finding the receiver)"), and falls back to New York only when receiver.json has no position or no receiver is found. Before, it fell back at once on every reload.
+6. Regional paint follows the partner. A regional whose partner is known from its flight number or route (RPA 4466 flies as American) wears that airline's paint, the same partner the caption names. The partner is in the paint key, so a route learned later repaints it, and it is worked out at most every 3 seconds per aircraft. A regional whose partner is not known keeps its own plain paint, as before.
+7. Trails send only their filled part to the graphics card (addUpdateRange in Segments.commit, src/scene.js), and nothing when empty. Before, all three full buffers (about 1.9 MB for 60,000 trail segments) went every frame. The ground's lines use the same class and gain the same.
+8. The route list is trimmed every 20 seconds: entries past their time go unless an aircraft in the sky still uses that callsign, and the list is held to 3,000 entries (pruneRoutes).
+- Simulator: /ctl/freeze (serve the same aircraft.json), /ctl/hangant (aircraft.json questions never answered), /ctl/site (a receiver position set or not, held until released).
+- Checks: a 3.12.3 block at the end of tools/controls.js, one check for each fix (frozen list, deadline and poll recovery, caption text, Home kept and Home falling back, RPA 4466 in American paint, trail upload range, route list trim). The existing route-caption check now reads routeParts. Run on Chris's iMac; this build machine has no browser.
 
 ## Version 3.12.2 (November 23, 2026): where the followed flight is
 
@@ -225,7 +239,7 @@ Start the simulated receiver in one window, then run the checks in another. Play
 
 The simulator serves the home edition at http://localhost:8090/sky/ and the network edition at http://localhost:8090/net/ with simulated aircraft.
 
-    node tools/controls.js     version 3.6 and 3.7 checks: fly heading, key ownership, search, follow and A, watch list, find a place (prints PASS or FAIL)
+    node tools/controls.js     version 3.6 and later checks: fly heading, key ownership, search, follow and A, watch list, find a place and the rest (prints PASS or FAIL per check, then a total; exits with status 1 on any failure)
     node tools/ui.js           settings, follow, hold, reload
     node tools/shot.js         screenshots at chosen times
     node tools/live.js         the network edition with and without a receiver in reach

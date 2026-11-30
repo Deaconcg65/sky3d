@@ -130,6 +130,10 @@ function dbFile(name) {
   return fs.existsSync(fp) ? fs.readFileSync(fp) : null;
 }
 let stall = false, stallNet = false, hangNet = false, hung = [], netAsked = 0, watchShown = true, regAsked = 0;
+// version 3.12.3: frozenT, a decoder that has stopped while the web server goes on serving its last aircraft.json (/ctl/freeze);
+// hangAnt, aircraft.json questions that are never answered (/ctl/hangant); site and siteDelay, a receiver position that is set or not
+// and held back until released (/ctl/site?hold=1, then ?release=1), to test a saved Home center
+let frozenT = null, hangAnt = false, hungAnt = [], antAsked = 0, site = !!process.env.SIM_SITE, siteHold = false, heldSite = [];
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), T = u.searchParams.has('t') ? +u.searchParams.get('t') : Date.now() / 1000;
   const json = (o, extra) => { res.writeHead(200, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }, extra || {})); res.end(typeof o === 'string' || Buffer.isBuffer(o) ? o : JSON.stringify(o)); };
@@ -141,8 +145,13 @@ http.createServer((req, res) => {
   if (u.pathname === '/ctl/hangnet') { hangNet = u.searchParams.get('on') === '1'; if (!hangNet) { for (const r of hung.splice(0)) { try { r.writeHead(503); r.end(); } catch (e) { /* the page already gave up */ } } } return json({ hangNet, waiting: hung.length }); }   // questions that are never answered, as when a tunnel drops a connection
   if (u.pathname === '/ctl/stallnet') { stallNet = u.searchParams.get('on') === '1'; return json({ stallNet }); }
   if (u.pathname === '/ctl/stall') { stall = u.searchParams.get('on') === '1'; return json({ stall }); }
+  if (u.pathname === '/ctl/freeze') { frozenT = u.searchParams.get('on') === '1' ? Date.now() / 1000 : null; return json({ frozen: frozenT !== null }); }
+  if (u.pathname === '/ctl/hangant') { hangAnt = u.searchParams.get('on') === '1'; if (!hangAnt) { for (const r of hungAnt.splice(0)) { try { r.writeHead(503); r.end(); } catch (e) { /* the page already gave up */ } } } return json({ hangAnt, waiting: hungAnt.length, asked: antAsked }); }
+  if (u.pathname === '/ctl/site') { if (u.searchParams.has('on')) site = u.searchParams.get('on') === '1'; if (u.searchParams.has('hold')) siteHold = u.searchParams.get('hold') === '1'; const n = heldSite.length; if (u.searchParams.get('release') === '1') { siteHold = false; for (const f of heldSite.splice(0)) f(); } return json({ site, siteHold, released: n }); }
+  if (u.pathname === '/tar1090/data/aircraft.json' && hangAnt) { antAsked++; hungAnt.push(res); return; }
+  if (u.pathname === '/tar1090/data/aircraft.json' && frozenT !== null && !u.searchParams.has('t')) { const F = frozenT; return json({ now: +F.toFixed(1), messages: 1234567, aircraft: snapshot(F).map(strip).map((x) => Object.assign(x, { rssi: -12.3 })) }); }
   if (u.pathname === '/tar1090/data/aircraft.json') { if (stall) { res.writeHead(503); return res.end(); } return json({ now: +T.toFixed(1), messages: 1234567, aircraft: snapshot(T).map(strip).map((x) => Object.assign(x, { rssi: -12.3, r_dst: +(gc(HOME, [x.lat, x.lon]) / NM).toFixed(1), r_dir: +brg(HOME, [x.lat, x.lon]).toFixed(1), rr_lat: +HOME[0].toFixed(1), rr_lon: +HOME[1].toFixed(1), mlat: [], nav_modes: ['autopilot'] })) }); }
-  if (u.pathname === '/tar1090/data/receiver.json') return json(Object.assign({ version: 'sim', refresh: 1000, history: 0 }, process.env.SIM_SITE ? { lat: HOME[0], lon: HOME[1], site: { lat: HOME[0], lon: HOME[1] } } : {}));   // SIM_SITE=1: a receiver whose position is set
+  if (u.pathname === '/tar1090/data/receiver.json') { const send = () => { try { json(Object.assign({ version: 'sim', refresh: 1000, history: 0 }, site ? { lat: HOME[0], lon: HOME[1], site: { lat: HOME[0], lon: HOME[1] } } : {})); } catch (e) { /* the page gave up */ } }; if (siteHold) { heldSite.push(send); return; } return send(); }   // SIM_SITE=1 or /ctl/site?on=1: a receiver whose position is set
   if (u.pathname === '/tar1090/version.json') return json({ tar1090Version: 'sim', databaseVersion: 'sim' });
   if (u.pathname.startsWith('/tar1090/db-sim/')) { const b = dbFile(u.pathname.split('/').pop()); if (!b) { res.writeHead(404); return res.end(); } return json(b, { 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=1209600' }); }
   if (u.pathname === '/tar1090/chunks/chunks.json') return json({ chunks: ['chunk_1.gz', 'chunk_2.gz', 'current_large.gz', 'current_small.gz'], chunks_all: [] });

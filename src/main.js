@@ -83,6 +83,13 @@ window.addEventListener('storage', (e) => {
   }
 });
 let home = null;   // receiver position, if the receiver has one set
+// Version 3.12.3: true until the page knows whether this receiver has a position. A saved Home center is kept while it waits, instead
+// of falling back to New York before the receiver has had a chance to answer.
+let homeWait = true;
+function homeSettled() {
+  if (!homeWait) return; homeWait = false;
+  const was = S.center; buildCenterOptions(); if (was === 'HOME') applyCenter(false);
+}
 // Reads a latitude and longitude as copied from Google Maps (40.6892, -74.0445) or Google Earth (40°41'21"N 74°02'40"W).
 function parseLatLon(text) {
   const s = String(text || '').replace(/[\u2032\u2019]/g, "'").replace(/[\u2033\u201d]/g, '"').replace(/''/g, '"');
@@ -374,8 +381,16 @@ const ARR3 = [0, 0, 0], P_F = new THREE.Vector3(), P_C = new THREE.Vector3();
 const P_E = new THREE.Vector3(), P_N = new THREE.Vector3(), P_U = new THREE.Vector3(), P_Nn = new THREE.Vector3(), P_M = new THREE.Matrix4(), P_Q = new THREE.Quaternion(), P_QL = new THREE.Quaternion(), P_EU = new THREE.Euler();
 // Version 3.12: the paint of one aircraft also depends on whether its records mark it military and on the viewer's fun paint,
 // so a change to either repaints it like a new callsign does.
-const paintOf = (p, kind) => paintFor(p.callsign(), p.hex, kind, { mil: !!p.mil, fun: S.fun });
-const paintKey = (p, kind) => p.callsign() + '|' + kind + '|' + (p.mil ? 'm' : '') + '|' + S.fun;
+// Version 3.12.3: a regional flight wears the paint of the airline it flies for once that partner is known (RPA 4466 flies as
+// American), the same partner the caption names. The partner is part of the paint key, so a route learned later repaints it.
+// It is worked out again at most every 3 seconds per aircraft, since the paint key is compared on every frame.
+function partnerKey(p) {
+  const cs = p.callsign(), t = nowS();
+  if (p.ptCs !== cs || !(t - p.ptT < 3)) { const pt = cs ? partnerOf(cs, routeOf(p)) : null; p.pt = pt && pt.key ? pt.key : ''; p.ptCs = cs; p.ptT = t; }
+  return p.pt;
+}
+const paintOf = (p, kind) => paintFor(p.callsign(), p.hex, kind, { mil: !!p.mil, fun: S.fun, partner: partnerKey(p) });
+const paintKey = (p, kind) => p.callsign() + '|' + kind + '|' + (p.mil ? 'm' : '') + '|' + S.fun + '|' + partnerKey(p);
 function repaintAll() { for (const p of planes.values()) p.tPaint = 0; }
 function updatePlane(p, t, dt, night) {
   const target = p.fresh(t) ? 1 : 0;
@@ -533,33 +548,57 @@ async function netTick(force) {
 // ---------- receiver data ----------
 const DATA_BASES = Q.has('data') ? [Q.get('data')] : ['/tar1090/data/', '/data/', '/skyaware/data/', 'data/'];
 let dataBase = null, lastGood = 0, pollFails = 0, tarBase = Q.get('tar') || '/tar1090/';
-async function getJSON(url, opts) { const r = await fetch(url, Object.assign({ cache: 'no-store' }, opts || {})); if (!r.ok) throw new Error(r.status); return r.json(); }
+// Version 3.12.3: every request has a deadline, so one answer that never comes (a computer waking from sleep, a dropped tunnel) cannot
+// hold the poll, the watch list or the weather back for the rest of the visit. opts.wait is the deadline in milliseconds (30 seconds
+// unless given); a caller's own signal still stops it early. The deadline covers reading the answer too, not only its first bytes.
+const WAIT_MS = 30000, WAIT_DB_MS = 120000, WAIT_ANT_MS = 8000;
+async function getJSON(url, opts) {
+  const o = Object.assign({ cache: 'no-store' }, opts || {}), outer = o.signal, ms = o.wait || WAIT_MS; delete o.wait;
+  if (typeof AbortController !== 'function') { const r = await fetch(url, o); if (!r.ok) throw new Error(r.status); return r.json(); }
+  const ac = new AbortController(), stop = () => ac.abort();
+  if (outer) { if (outer.aborted) ac.abort(); else outer.addEventListener('abort', stop); }
+  const timer = setTimeout(stop, ms); o.signal = ac.signal;
+  try { const r = await fetch(url, o); if (!r.ok) throw new Error(r.status); return await r.json(); }
+  finally { clearTimeout(timer); if (outer) outer.removeEventListener('abort', stop); }
+}
+// Version 3.12.3: readsb stamps each aircraft.json with its own clock ("now"). A file whose stamp has not moved is the same snapshot
+// served again, which happens when the decoder has stopped while the web server goes on serving its last file. Treating it as new
+// would renew every aircraft in it each second, so stale aircraft would never fade and the watch list would say "Seen now". An
+// unchanged stamp is skipped; any change, backwards too (a restart or a clock fix), counts as new. A file with no stamp is new.
+let antNow = null, antAnswer = 0;
+function antFresh(d) {
+  antAnswer = nowS();
+  if (!d || typeof d.now !== 'number') return true;
+  if (d.now === antNow) return false;
+  antNow = d.now; return true;
+}
 async function poll() {
   try {
     if (!dataBase) {
-      for (const b of DATA_BASES) { try { const d = await getJSON(b + 'aircraft.json'); if (d && d.aircraft) { dataBase = b; ingest(d.aircraft, d.now); lastGood = nowS(); afterFirstData(); break; } } catch (e) { /* try the next place */ } }
-    } else { const d = await getJSON(dataBase + 'aircraft.json'); ingest(d.aircraft, d.now); lastGood = nowS(); }
+      for (const b of DATA_BASES) { try { const d = await getJSON(b + 'aircraft.json', { wait: WAIT_ANT_MS }); if (d && d.aircraft) { dataBase = b; if (antFresh(d)) { ingest(d.aircraft, d.now); lastGood = nowS(); } afterFirstData(); break; } } catch (e) { /* try the next place */ } }
+    } else { const d = await getJSON(dataBase + 'aircraft.json', { wait: WAIT_ANT_MS }); if (antFresh(d)) { ingest(d.aircraft, d.now); lastGood = nowS(); } }
   } catch (e) { /* shown by the status line */ }
-  if (!dataBase) pollFails++;
+  if (!dataBase) { pollFails++; if (pollFails >= 2) homeSettled(); }   // no receiver here, so no home position either
   setTimeout(poll, dataBase ? 1000 : 4000);
 }
 let db = null;   // aircraft type and airline tables kept by the tar1090 map page
 async function afterFirstData() {
-  try { const r = await getJSON(dataBase + 'receiver.json'); if (r && typeof r.lat === 'number' && typeof r.lon === 'number') { home = { lat: r.lat, lon: r.lon }; buildCenterOptions(); if (S.center === 'HOME') applyCenter(false); } } catch (e) { /* no home position */ }
+  try { const r = await getJSON(dataBase + 'receiver.json'); if (r && typeof r.lat === 'number' && typeof r.lon === 'number') { home = { lat: r.lat, lon: r.lon }; homeWait = false; buildCenterOptions(); if (S.center === 'HOME') applyCenter(false); } } catch (e) { /* no home position */ }
+  homeSettled();   // no position from the receiver: a saved Home center falls back now
   loadHistory();
   try {
     const v = await getJSON(tarBase + 'version.json'); const folder = tarBase + 'db-' + v.databaseVersion + '/';
     db = { folder, shards: {}, types: null, ops: null };
-    getJSON(folder + 'icao_aircraft_types2.js', { cache: 'default' }).then((d) => { db.types = d; }).catch(() => {});
-    getJSON(folder + 'operators.js', { cache: 'default' }).then((d) => { db.ops = d; }).catch(() => {});
+    getJSON(folder + 'icao_aircraft_types2.js', { cache: 'default', wait: WAIT_DB_MS }).then((d) => { db.types = d; }).catch(() => {});
+    getJSON(folder + 'operators.js', { cache: 'default', wait: WAIT_DB_MS }).then((d) => { db.ops = d; }).catch(() => {});
   } catch (e) { db = null; }
 }
 async function loadHistory() {
   try {
-    const base = tarBase + 'chunks/'; const c = await getJSON(base + 'chunks.json'); const names = (c.chunks || []).slice(-6);
+    const base = tarBase + 'chunks/'; const c = await getJSON(base + 'chunks.json', { wait: WAIT_DB_MS }); const names = (c.chunks || []).slice(-6);
     const t = nowS();
     for (const name of names) {
-      let d; try { d = await getJSON(base + name); } catch (e) { continue; }
+      let d; try { d = await getJSON(base + name, { wait: WAIT_DB_MS }); } catch (e) { continue; }
       for (const f of d.files || []) {
         if (!f || !f.aircraft || clockOffset === null) continue;
         for (const a of f.aircraft) {
@@ -584,7 +623,7 @@ async function dbLookup(p) {
       const icao = p.hex.toUpperCase();
       for (let level = 1; level <= 5; level++) {
         const bkey = icao.slice(0, level), dkey = icao.slice(level);
-        const data = await (db.shards[bkey] || (db.shards[bkey] = getJSON(db.folder + bkey + '.js', { cache: 'default' }).catch((err) => { delete db.shards[bkey]; throw err; })));
+        const data = await (db.shards[bkey] || (db.shards[bkey] = getJSON(db.folder + bkey + '.js', { cache: 'default', wait: WAIT_DB_MS }).catch((err) => { delete db.shards[bkey]; throw err; })));
         if (data[dkey]) { const e = data[dkey]; info.reg = info.reg || e[0] || ''; info.type = info.type || e[1] || ''; info.long = info.long || e[3] || ''; if (p.mil == null && typeof e[2] === 'string') p.mil = e[2][0] === '1'; break; }
         if (!(data.children && data.children.indexOf(bkey + dkey[0]) !== -1)) break;
       }
@@ -633,8 +672,7 @@ async function askRoutes(list) {   // list: [{ callsign, lat, lng }]. Returns th
   if (!left.length) return { got, answered };
   for (const url of ROUTE_APIS) {
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ planes: left }) });
-      if (!r.ok) continue; const arr = await r.json(); if (!Array.isArray(arr)) continue; for (const w of left) answered.add(w.callsign);   // a service that answers, answers for every flight it was asked about
+      const arr = await getJSON(url, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ planes: left }) }); if (!Array.isArray(arr)) continue; for (const w of left) answered.add(w.callsign);   // a service that answers, answers for every flight it was asked about
       const one = left.length === 1 ? arr.find((x) => x && x.callsign === left[0].callsign) || arr[0] : null;
       for (const x of one ? [Object.assign({}, one, { callsign: left[0].callsign })] : arr) {
         if (!x || !x.callsign) continue; const good = goodRoute(x); if (good && left.some((w) => w.callsign === x.callsign)) got.set(x.callsign, good);
@@ -798,8 +836,7 @@ async function watchTick() {
         watchSeen(due, st, { lat: +ac.lat, lon: +ac.lon, alt, ground, type: ac.desc || ac.t || '', heard: false });
       }
     } else st.netOk = false;   // a copy with no relay beside it cannot ask the flight networks
-  } catch (e) { st.netOk = false; }
-  watch.busy = false;
+  } catch (e) { st.netOk = false; } finally { watch.busy = false; }
 }
 function watchWhere(w) {
   if (!w) return '';
@@ -1190,13 +1227,24 @@ function prepareCaption(p) {
   getRoute(p).then((r) => { if (capPlane === p) capRoute = r; });
   dbLookup(p).then((i) => { if (capPlane === p) capInfo = i; });
 }
-function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 function placeName(a) { return ((String(a.location || a.name || '')).split(/[,(/]/)[0].trim()) || a.iata || a.icao || 'unknown'; }
+// Version 3.12.3: the caption's route and aircraft lines are built from parts and filled with textContent, never as HTML, because
+// their words come from outside the page (the route table, the aircraft records). A part is [tag, text]: '' for plain text, 'lead'
+// for the grey word at the start, or 'i', 'span' or 'b'. The line is rebuilt only when its parts change.
+function setParts(el, parts) {
+  const key = JSON.stringify(parts); if (el._h === key) return; el._h = key;
+  el.textContent = '';
+  for (const [tag, text] of parts) {
+    if (!tag) { el.appendChild(document.createTextNode(text)); continue; }
+    const n = document.createElement(tag === 'lead' ? 'span' : tag); if (tag === 'lead') n.style.marginLeft = '0';
+    n.textContent = text; el.appendChild(n);
+  }
+}
 // Both ends of the trip, always (version 3.9), with a word in front when the aircraft is low beside one of them.
-function routeHtml(leg, p) {
+function routeParts(leg, p) {
   const [a, b] = leg, low = !p.ground && p.altFt < 4500, nearA = low && gcDist(a.lat, a.lon, p.rLat, p.rLon) < 32, nearB = low && gcDist(b.lat, b.lon, p.rLat, p.rLon) < 32;
   const word = nearA && !(nearB && p.vrate < -200) ? 'Departing' : nearB ? 'Arriving' : '';
-  return `${word ? `<span style="margin-left:0">${word}</span> ` : ''}${esc(placeName(a))} <i>${esc(a.iata || a.icao)}</i> <span>to</span> ${esc(placeName(b))} <i>${esc(b.iata || b.icao)}</i>`;
+  return [...(word ? [['lead', word], ['', ' ']] : []), ['', placeName(a) + ' '], ['i', String(a.iata || a.icao || '')], ['', ' '], ['span', 'to'], ['', ' ' + placeName(b) + ' '], ['i', String(b.iata || b.icao || '')]];
 }
 // Version 3.12.2: where the followed flight is. The place list is read from the page the first time it is needed, and the line
 // is worked out again every 5 seconds, for the followed flight only.
@@ -1219,23 +1267,22 @@ function updateCaption(t) {
     const own = /^[A-Z]{3}\d/.test(cs) ? cs.slice(0, 3) : '', pt = partnerOf(cs, leg), partner = pt && pt.key && AIRLINES[pt.key], ownName = AIRLINES[own] ? AIRLINES[own][1] : al || own;
     $('c-air').textContent = partner ? partner[1] + ', operated by ' + ownName : pt && pt.some ? ownName + ', flying for a partner' : al || (cs ? (/^[A-Z]{3}\d/.test(cs) ? '' : 'Private aircraft') : 'Unidentified aircraft');   // a callsign that is a tail number, not an airline's: say so rather than leave the line empty
     $('c-flight').textContent = cs ? (partner ? partner[0] + ' ' + cs.slice(3) : cs.replace(/^([A-Z]{3})(\d)/, '$1 $2')) : (info.reg || p.hex.toUpperCase());
-    let route = '';
+    let route = [];
     if (!leg && !p.ground && p.altFt < 4500) {   // no route to trust, but low beside an airport: say what can be seen
       const near = nearestAirport(p.rLat, p.rLon, 32);
-      if (near) route = `<span style="margin-left:0">${p.vrate < -200 ? 'Arriving at' : p.vrate > 300 ? 'Departing' : 'Near'}</span> ${esc(near[3] || near[2])} <i>${esc(near[1] || near[0])}</i>`;
+      if (near) route = [['lead', p.vrate < -200 ? 'Arriving at' : p.vrate > 300 ? 'Departing' : 'Near'], ['', ' ' + String(near[3] || near[2]) + ' '], ['i', String(near[1] || near[0])]];
     }
-    if (leg) route = routeHtml(leg, p);
-    else if (!route && !p.ground && /^[A-Z]{3}\d/.test(cs)) route = '<span style="margin-left:0">Route not known</span>';   // an airline flight with no route found: say so rather than leave the line empty (version 3.10)
-    if ($('c-route')._h !== route) { $('c-route').innerHTML = route; $('c-route')._h = route; }
+    if (leg) route = routeParts(leg, p);
+    else if (!route.length && !p.ground && /^[A-Z]{3}\d/.test(cs)) route = [['lead', 'Route not known']];   // an airline flight with no route found: say so rather than leave the line empty (version 3.10)
+    setParts($('c-route'), route);
     const where = shot.kind === 'follow' && shot.plane === p && !cl ? whereLine(p, t) : '', wn = $('c-where');
     if (wn._t !== where) { wn._t = where; wn.textContent = where; wn.hidden = !where; }
     const trend = p.vrate > 350 ? 'climbing' : p.vrate < -350 ? 'descending' : '';
     const bits = [];
-    const long = prettyType(info.long || '') || info.type || p.type || ''; if (long) bits.push(esc(long));
+    const long = prettyType(info.long || '') || info.type || p.type || ''; if (long) bits.push(String(long));
     bits.push(altWords(p.ground, p.altFt, 25) + (trend && !p.ground && p.altFt > 100 ? ' ' + trend : ''));
     if (p.gs > 1) bits.push(`${fmtInt(p.gs * 1.15078)} mph`);
-    const h = bits.map((b) => `<b>${b}</b>`).join('');
-    if ($('c-data')._h !== h) { $('c-data').innerHTML = h; $('c-data')._h = h; }
+    setParts($('c-data'), bits.map((b) => ['b', b]));
     if (__NET__) { const mark = dataBase && S.src === 'blend' && !p.remote ? (p.tAnt && t - p.tAnt < 20 ? 'Heard by ' + ANT : 'From the flight network') : ''; const n = $('c-src'); if (n._t !== mark) { n._t = mark; n.textContent = mark; n.hidden = !mark; } }
     let prog = '';
     if (shot.kind === 'follow' && leg) {
@@ -1255,7 +1302,7 @@ function updateCaption(t) {
   const netOn = __NET__ && S.src !== 'antenna';
   if (__NET__ && !dataBase && netOn) msg = net.ok === false || (net.ok === true && !netAnswering()) ? (relayBase() || Q.has('netApi') ? 'The flight network is not answering. Trying again.' : 'This copy cannot reach the flight network by itself. The network edition needs its relay, which runs on a receiver at home.') : '';
   else if (!dataBase) msg = pollFails >= 2 ? (__NET__ ? 'No receiver found here. To watch without one, open the settings and choose the flight network under "Aircraft from".' : 'No receiver found. Open this page from the address of the Raspberry Pi, not from the downloaded file.') : '';
-  else if (t - lastGood > 15 && !(netOn && netAnswering())) msg = 'The receiver has stopped answering. Trying again.';
+  else if (t - lastGood > 15 && !(netOn && netAnswering())) msg = t - antAnswer < 15 ? 'The receiver is answering, but its aircraft list has stopped changing. The decoder on the receiver may have stopped.' : 'The receiver has stopped answering. Trying again.';
   else if (follow.want && follow.state === 'looking' && t - follow.since > 4) msg = follow.netOk ? `Looking for ${follow.want}. It is not in the air within reach yet.` : `Looking for ${follow.want} with ${ANT} only. The internet lookup did not answer.`;
   else if (shot.kind === 'wide' && t - shot.t0 > shot.dur + shot.hold + 3 && !paused && !candidates().length) msg = planes.size ? `No aircraft within ${S.radius} miles of ${C.short} right now.` : 'No aircraft heard right now.';
   else if (paused && shot.kind === 'visit') msg = 'Holding on this aircraft. Press the space bar to move on.';
@@ -1274,7 +1321,7 @@ function buildCenterOptions() {
   const add = (v, label) => { const o = document.createElement('option'); o.value = v; o.textContent = label; sel.appendChild(o); };
   placeList().forEach((pl, i) => add('P' + i, pl.n));
   for (const [v, label] of PRESETS) add(v, label);
-  if (home) add('HOME', 'Home');
+  if (home) add('HOME', 'Home'); else if (homeWait && S.center === 'HOME') add('HOME', 'Home (finding the receiver)');
   add('OTHER', 'Another airport');
   sel.value = S.center; if (sel.value !== S.center) { S.center = 'MID'; sel.value = 'MID'; }
   $('row-other').hidden = S.center !== 'OTHER';
@@ -1629,8 +1676,17 @@ function markFound(i) {
   const li = kids[i]; if (li && li.scrollIntoView) li.scrollIntoView({ block: 'nearest' });
 }
 // Origins and destinations come from the same volunteer route table the caption uses. One request covers every aircraft on screen.
+// Version 3.12.3: the route list was never trimmed, so it grew for as long as the page stayed open. Entries past their time are dropped
+// every 20 seconds unless an aircraft in the sky still uses that callsign, and the list is held to ROUTES_MAX, oldest first.
+const ROUTES_MAX = 3000;
+function pruneRoutes(t) {
+  const inUse = new Set(); for (const p of planes.values()) { const cs = p.callsign(); if (cs) inUse.add(cs); }
+  for (const [cs, c] of routes) if (t >= c.until && !inUse.has(cs)) routes.delete(cs);
+  if (routes.size > ROUTES_MAX) for (const cs of routes.keys()) { if (routes.size <= ROUTES_MAX) break; if (!inUse.has(cs)) routes.delete(cs); }
+}
 async function prefetchRoutes() {
   const t = nowS(); if (t - routesAsked < 20) return; routesAsked = t;
+  pruneRoutes(t);
   const want = [];
   for (const p of planes.values()) {
     const cs = p.callsign(); if (p.lat === null || !p.fresh(t) || !/^[A-Z]{2,3}\d/.test(cs)) continue;
@@ -1774,7 +1830,7 @@ if (S.follow) setFollow(S.follow);
 if (!MANUAL) { poll(); setInterval(followTick, 1000); setInterval(watchTick, 1000); if (__NET__) { netTick(true); setInterval(netTick, 1000); } }
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setTimeout(() => location.reload(), 1500); });
 try { if (navigator.wakeLock) { const lock = () => navigator.wakeLock.request('screen').catch(() => {}); lock(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lock(); }); } } catch (e) { /* not supported */ }
-window.__sky = { get frameN() { return frameN; }, updatePick, setClicked: (p) => { clicked = p; clickUntil = p ? nowS() + 60 : 0; }, netCenter, get findPick() { return findList[findSel]; }, get towns() { return towns; }, whereLine, get tookOver() { return tookOver; }, set tookOver(v) { tookOver = v; }, hold, MODELS, get gallery() { return gallery; }, setFun, openGallery, paintOf, get home() { return home; }, set home(v) { home = v; }, save, modelFor, routeHtml, partnerOf, altWords, updateCaption, prepareCaption, get capPlane() { return capPlane; }, cameraOwner, leaveControls, airportLabelAt, centerOnAirport, get labels() { return labels; }, sat, applySat, applyCenter, routeLeg, getRoute, prefetchRoutes, fly, enterFly, lockOn, autoTour, clickAt, planeAt, openFind, openMine, routes, held, get clicked() { return clicked; }, get paused() { return paused; }, wxNow, wxInfo, weather, sky, sunNow, planes, pose, renderer, PlaneMesh, paintFor, ingest, get shot() { return shot; }, reorigin, project, S, follow, ground, scene, camera, proj, look, trails, startVisit, goWide, setFollow, followTick, matchFollow, watchTick, watchState, watch, addWatch, dismissWatch, lookPlace, setTime: (d) => { simClock = d ? new Date(d) : null; lookT = -100; },
+window.__sky = { get frameN() { return frameN; }, updatePick, setClicked: (p) => { clicked = p; clickUntil = p ? nowS() + 60 : 0; }, netCenter, get findPick() { return findList[findSel]; }, get towns() { return towns; }, whereLine, get tookOver() { return tookOver; }, set tookOver(v) { tookOver = v; }, hold, MODELS, get gallery() { return gallery; }, setFun, openGallery, paintOf, get home() { return home; }, set home(v) { home = v; }, save, modelFor, routeParts, setParts, partnerOf, pruneRoutes, get antNow() { return antNow; }, get lastGood() { return lastGood; }, get homeWait() { return homeWait; }, getJSON, altWords, updateCaption, prepareCaption, get capPlane() { return capPlane; }, cameraOwner, leaveControls, airportLabelAt, centerOnAirport, get labels() { return labels; }, sat, applySat, applyCenter, routeLeg, getRoute, prefetchRoutes, fly, enterFly, lockOn, autoTour, clickAt, planeAt, openFind, openMine, routes, held, get clicked() { return clicked; }, get paused() { return paused; }, wxNow, wxInfo, weather, sky, sunNow, planes, pose, renderer, PlaneMesh, paintFor, ingest, get shot() { return shot; }, reorigin, project, S, follow, ground, scene, camera, proj, look, trails, startVisit, goWide, setFollow, followTick, matchFollow, watchTick, watchState, watch, addWatch, dismissWatch, lookPlace, setTime: (d) => { simClock = d ? new Date(d) : null; lookT = -100; },
   step: (dt, render) => { vt += dt; renderNext = !!render; frame(); },
   feed: async (T) => { fakeT = T; if (Q.get('noant') !== '1') { const d = await getJSON((dataBase || DATA_BASES[0]) + 'aircraft.json?t=' + T); if (!dataBase) { dataBase = DATA_BASES[0]; ingest(d.aircraft, d.now); lastGood = nowS(); await afterFirstData(); } else { ingest(d.aircraft, d.now); lastGood = nowS(); } } if (__NET__) await netTick(); },
   net, NET: __NET__ };
