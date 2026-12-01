@@ -1,0 +1,202 @@
+# The LED panels: two Adafruit 64x64 panels (product 4732) chained side by side, 128 by 64 lights, driven by the
+# Interstate 75 W through Pimoroni's PicoGraphics. A flight card puts the airline's logo, or a coloured badge with its
+# code, in the left third and three short lines in the right two thirds, with the route along the bottom. Weather,
+# the clock and messages use the whole width.
+from interstate75 import Interstate75, SWITCH_A, SWITCH_B
+
+WHITE = 0xffffff
+GREY = 0x9aa4b0
+AMBER = 0xffb000
+GREEN = 0x40d060
+BRIGHT = 0.6     # the brightest any light gets, which keeps two 64x64 panels well inside a 4 amp power supply
+NIGHT = 0.25     # late at night
+
+WIDTH, HEIGHT = 128, 64
+LEFT = 42                 # the left third, for the logo or badge
+LOGO = 40                 # logos are 40 by 40 (see logic.LOGO_SIZE)
+LINE_Y = (2, 16, 30)      # the three card lines on the right
+BOTTOM_Y = 52             # the route strip along the bottom
+
+
+def soft(colour, level):
+    r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
+    # lift dark airline colours so they still read on black, then scale everything down to the cap
+    most = max(r, g, b, 1)
+    if most < 160:
+        lift = 160 / most
+        r, g, b = min(255, int(r * lift)), min(255, int(g * lift)), min(255, int(b * lift))
+    return (int(r * level) << 16) | (int(g * level) << 8) | int(b * level)
+
+
+class Screen:
+    def __init__(self, panel_type=None):
+        if panel_type is None:
+            panel_type = Interstate75.PANEL_GENERIC
+        self.i75 = Interstate75(display=Interstate75.DISPLAY_INTERSTATE75_128X64, panel_type=panel_type)
+        self.g = self.i75.display
+        self.level = BRIGHT
+        self.shown = None
+        self.logo_name, self.logo = None, None
+
+    # ---------- small helpers ----------
+
+    def night(self, on):
+        level = NIGHT if on else BRIGHT
+        if level != self.level:
+            self.level = level
+            self.shown = None    # draw again at the new brightness
+
+    def pen(self, colour, lift=True):
+        if lift:
+            colour = soft(colour, self.level)
+        else:
+            colour = (int(((colour >> 16) & 255) * self.level) << 16 | int(((colour >> 8) & 255) * self.level) << 8
+                      | int((colour & 255) * self.level))
+        self.g.set_pen(self.g.create_pen((colour >> 16) & 255, (colour >> 8) & 255, colour & 255))
+
+    def _fits(self, text, width, font='bitmap8', scale=1):
+        self.g.set_font(font)
+        return self.g.measure_text(text, scale) <= width
+
+    def line(self, text, x, y, width, colour, scale=1):
+        """One line of text that never runs past its space: the normal font, then a smaller one, then cut short."""
+        if not text:
+            return
+        self.pen(colour)
+        if scale > 1 and not self._fits(text, width, 'bitmap8', scale):
+            scale = 1
+        if self._fits(text, width, 'bitmap8', scale):
+            self.g.text(text, x, y, -1, scale)
+            return
+        if self._fits(text, width, 'bitmap6'):
+            self.g.text(text, x, y + 1, -1, 1)
+            return
+        while len(text) > 1 and not self._fits(text, width, 'bitmap6'):
+            text = text[:-1]
+        self.g.text(text, x, y + 1, -1, 1)
+
+    def _start(self, key):
+        if key == self.shown:
+            return False
+        self.shown = key
+        self.g.set_pen(self.g.create_pen(0, 0, 0))
+        self.g.clear()
+        return True
+
+    def _finish(self):
+        self.i75.update(self.g)
+
+    def _load_logo(self, name):
+        if name == self.logo_name:
+            return self.logo
+        self.logo_name, self.logo = name, None
+        if name:
+            try:
+                with open('/' + name, 'rb') as f:
+                    data = f.read(LOGO * LOGO * 3 + 1)
+                if len(data) == LOGO * LOGO * 3:
+                    self.logo = data
+            except (OSError, MemoryError):
+                pass
+        return self.logo
+
+    def _badge(self, text, colour, logo_name):
+        logo = self._load_logo(logo_name)
+        if logo is not None:
+            i = 0
+            for y in range(LOGO):
+                for x in range(LOGO):
+                    r, g, b = logo[i], logo[i + 1], logo[i + 2]
+                    i += 3
+                    if r or g or b:
+                        self.pen((r << 16) | (g << 8) | b, lift=False)
+                        self.g.pixel(1 + x, 2 + y)
+            return
+        # no logo file: a block in the airline's colour with its code in black on it
+        self.pen(colour)
+        self.g.rectangle(1, 2, LOGO, LOGO)
+        self.g.set_pen(self.g.create_pen(0, 0, 0))
+        self.g.set_font('bitmap8')
+        scale = 2 if self.g.measure_text(text, 2) <= LOGO - 4 else 1
+        if self.g.measure_text(text, scale) > LOGO - 2:
+            self.g.set_font('bitmap6')
+            scale = 1
+        w = self.g.measure_text(text, scale)
+        h = 8 * scale
+        self.g.text(text, 1 + (LOGO - w) // 2, 2 + (LOGO - h) // 2, -1, scale)
+
+    def _climb_mark(self, climb, x, y):
+        if climb > 0:
+            self.pen(GREEN)
+            self.g.triangle(x, y + 6, x + 6, y + 6, x + 3, y)
+        elif climb < 0:
+            self.pen(AMBER)
+            self.g.triangle(x, y, x + 6, y, x + 3, y + 6)
+
+    # ---------- what the apps show ----------
+
+    def flight(self, badge, lines, bottom, climb=0, colour=WHITE, flash=False, bottom_colour=GREY):
+        """A flight card. badge is (text, colour, logo file) from logic.badge_of; lines and bottom come from
+        logic.card. flash outlines the card in white for a flight that has just come overhead."""
+        key = ('f', badge, tuple(lines), bottom, climb, colour, flash, bottom_colour)
+        if not self._start(key):
+            return
+        self._badge(badge[0], badge[1], badge[2])
+        x = LEFT + 2
+        width = WIDTH - x - 1
+        for i, text in enumerate(lines[:3]):
+            c = colour if i == 0 else WHITE
+            w = width - 9 if (i == 0 and climb) else width
+            self.line(text, x, LINE_Y[i], w, c)
+            if i == 0 and climb:
+                self.g.set_font('bitmap8')
+                tw = min(self.g.measure_text(text, 1), w)
+                self._climb_mark(climb, x + tw + 2, LINE_Y[i] + 1)
+        self.pen(0x303840, lift=False)
+        self.g.rectangle(0, BOTTOM_Y - 4, WIDTH, 1)
+        self.line(bottom, 2, BOTTOM_Y, WIDTH - 4, bottom_colour)
+        if flash:
+            self.pen(WHITE)
+            self.g.rectangle(0, 0, WIDTH, 1)
+            self.g.rectangle(0, HEIGHT - 1, WIDTH, 1)
+            self.g.rectangle(0, 0, 1, HEIGHT)
+            self.g.rectangle(WIDTH - 1, 0, 1, HEIGHT)
+        self._finish()
+
+    def page(self, top, lines, top_colour=WHITE, colour=GREY):
+        """A full-width page: a heading, then up to four lines under it (weather, messages, setup steps)."""
+        key = ('p', top, tuple(lines), top_colour, colour)
+        if not self._start(key):
+            return
+        self.line(top, 2, 3, WIDTH - 4, top_colour)
+        for i, text in enumerate(lines[:4]):
+            self.line(text, 2, 18 + 12 * i, WIDTH - 4, colour)
+        self._finish()
+
+    def clock(self, time_text, date_text):
+        key = ('c', time_text, date_text)
+        if not self._start(key):
+            return
+        self.g.set_font('bitmap8')
+        scale = 3 if self.g.measure_text(time_text, 3) <= WIDTH - 4 else 2
+        w = self.g.measure_text(time_text, scale)
+        self.pen(WHITE)
+        self.g.text(time_text, (WIDTH - w) // 2, 10, -1, scale)
+        w = self.g.measure_text(date_text, 1)
+        self.pen(GREY)
+        self.g.text(date_text, (WIDTH - min(w, WIDTH)) // 2, 46, -1, 1)
+        self._finish()
+
+    def show(self, top, bottom='', top_colour=WHITE, bottom_colour=GREY):
+        """Two lines, the way the 64 tall board shows a message: kept so every message reads the same."""
+        self.page(top, [bottom] if bottom else [], top_colour, bottom_colour)
+
+    def button(self, which):
+        """Whether button A or B on the board is held now."""
+        return self.i75.switch_pressed(SWITCH_A if which == 'A' else SWITCH_B)
+
+    def led(self, r, g, b):
+        try:
+            self.i75.set_led(r, g, b)
+        except Exception:   # an older firmware with no light on the board
+            pass

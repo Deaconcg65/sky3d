@@ -5,6 +5,10 @@ clock. A flight overhead, within 3 miles and below 12,000 feet, takes over the s
 
 The plan, the parts and the reasons are in BUILD-NOTES.md under version 3.15. This folder is the board's software.
 
+There are two versions. `i75w/` is the one being built now, for a Pimoroni Interstate 75 W with two 64x64 panels,
+on Pimoroni's MicroPython; see `i75w/README.md`. `CIRCUITPY/`, described below, is the first version, for an
+Adafruit Matrix Portal S3 with two 64x32 panels, kept for reference. It never ran on a board.
+
 ## What is in here
 
 - `CIRCUITPY/` is copied as it is onto the board's drive. It runs on CircuitPython.

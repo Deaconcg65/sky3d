@@ -1,0 +1,147 @@
+# The board's program, started by main.py. Shows the flights near it in turns with the weather and the clock, and a
+# flight overhead takes over the screen until it has passed. Once an hour it asks for a new version of its files (see
+# sky/updater.py). See board/i75w/README.md in the repository.
+import gc
+import time
+
+import machine
+
+from sky import logic, store, updater
+from sky.screen import Screen, WHITE, GREY, AMBER
+
+VERSION = '2'
+FLIGHTS_EVERY = 10          # seconds between asks for flights
+WEATHER_EVERY = 15 * 60
+UPDATE_EVERY = 60 * 60
+CARD_TURN = 3               # the flight card changes between its two pages every 3 seconds
+HEALTHY = 10 * 60           # after an update, this long running means the new version works
+
+
+def wrap(text, width=20, most=3):
+    """Words split into lines of about width letters, for the full-width pages."""
+    lines, now = [], ''
+    for word in (text or '').split():
+        if now and len(now) + 1 + len(word) > width:
+            lines.append(now)
+            now = word
+        else:
+            now = (now + ' ' + word) if now else word
+    if now:
+        lines.append(now)
+    return lines[:most]
+
+
+screen = Screen()
+screen.led(0, 0, 0)
+setup_asked = screen.button('A')
+screen.show('skypuppy3d', 'flight board v' + VERSION)
+config = store.load_config()
+
+if config is None or setup_asked:
+    from sky import setup
+    setup.run(screen, config)
+
+from sky.net import Net, seconds   # noqa: E402  (setup mode does not need the internet code)
+
+net = Net()
+screen.show('Joining Wi-Fi', config['ssid'])
+tries = 0
+while not net.connect(config['ssid'], config['password']):
+    tries += 1
+    if config.get('fresh') and tries >= 4:
+        # the settings were just typed and do not work: back to setup, so the phone can fix them
+        from sky import setup
+        setup.run(screen, config, "Couldn't join that Wi-Fi. Check the name and password.")
+    screen.page("Can't join Wi-Fi", [net.why_not(), 'Trying again soon', 'Hold A + replug: setup'], AMBER)
+    time.sleep(20)
+    screen.show('Joining Wi-Fi', config['ssid'])
+if config.get('fresh'):
+    config['fresh'] = False
+    try:
+        store.save_config(config)
+    except OSError:
+        pass
+
+lat, lon = config['lat'], config['lon']
+antenna = config.get('antenna', '')
+overhead = logic.Overhead()
+turns = logic.Rotation()
+planes, planes_at = [], -999
+weather, weather_at = None, -999
+update_at = seconds() + 120          # the first look for an update, two minutes after start
+failures = 0
+was_overhead = False
+started = seconds()
+trial_open = updater.update_on_trial()
+
+screen.show('Looking for', 'flights nearby')
+
+while True:
+    try:
+        now = seconds()
+        if now - planes_at >= FLIGHTS_EVERY:
+            got = net.planes(lat, lon, antenna)
+            planes_at = now
+            if got is not None:
+                planes, failures = got, 0
+            else:
+                failures += 1
+            if failures >= 6:
+                planes = []          # a minute with no answer: stop showing flights that may have gone
+            if not net.connect(config['ssid'], config['password'], timeout=10):
+                screen.show("Can't reach Wi-Fi", 'Trying again', AMBER)
+        if now - weather_at >= WEATHER_EVERY:
+            weather_at = now
+            w = net.weather(lat, lon)
+            if w is not None:
+                weather = w
+        if now >= update_at:
+            update_at = now + UPDATE_EVERY
+            gc.collect()
+            if updater.check():
+                screen.show('Updating', 'back in a moment')
+                time.sleep(2)
+                machine.reset()
+        utc = net.utc()
+        if utc is not None:
+            hour = logic.local_hour(utc, net.zone)
+            screen.night(hour >= 23 or hour < 6)
+
+        shown = logic.nearby(planes)
+        over = overhead.update(now, planes)
+        net.ask_routes(([over] if over else []) + shown)
+        phase = now // CARD_TURN
+        if over:
+            lines, bottom, climb = logic.card(over, net.route(over), phase)
+            flash = now - overhead.since < 3 and now % 2 == 0
+            screen.flight(logic.badge_of(over), lines, bottom, climb, logic.colour_of(over), flash, WHITE)
+            was_overhead = True
+        else:
+            if was_overhead:
+                turns.restart()
+                was_overhead = False
+            kind, i = turns.frame(now, shown, weather is not None)
+            if kind == 'flight':
+                p = shown[i]
+                lines, bottom, climb = logic.card(p, net.route(p), phase)
+                screen.flight(logic.badge_of(p), lines, bottom, climb, logic.colour_of(p))
+            elif kind == 'weather':
+                screen.page(weather[0], wrap(weather[1]), WHITE, GREY)
+            elif kind == 'credit':
+                screen.page('Flights from', [net.source or 'free networks'], GREY, GREY)
+            else:
+                if utc is None:
+                    screen.show('skypuppy3d', 'Waiting for time', WHITE, GREY)
+                else:
+                    a, b = logic.clock_lines(utc, net.zone)
+                    screen.clock(a, b)
+        if trial_open and now - started >= HEALTHY:
+            updater.update_worked()
+            trial_open = False
+        gc.collect()
+        time.sleep(0.2)
+    except MemoryError:
+        machine.reset()
+    except Exception as e:   # anything unexpected: show it briefly, then carry on
+        screen.page('Oops, retrying', wrap(str(e), 20, 2), AMBER)
+        time.sleep(5)

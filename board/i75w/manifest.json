@@ -1,0 +1,41 @@
+{
+ "board": "skypuppy3d LED flight board, Interstate 75 W",
+ "files": {
+  "sky/__init__.py": {
+   "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "sky/app.py": {
+   "sha": "3cf5f3221ee0e16efb108c0e345181bc1226f917d38b332f330f1698c1062618",
+   "size": 5509
+  },
+  "sky/logic.py": {
+   "sha": "8541aec2e32a30b30ed08901e1fadaeeaf8f9fa3935cb6bc872ef7cbce8a754b",
+   "size": 23009
+  },
+  "sky/net.py": {
+   "sha": "6de580fae243c4cc5bb92005d1e71cbe2595588041e56259464517e661279e22",
+   "size": 9377
+  },
+  "sky/screen.py": {
+   "sha": "980ee86d7f4bfa54f54a5376f4bc198f0858a5842ed88302c1cdff1a247512d5",
+   "size": 8308
+  },
+  "sky/setup.py": {
+   "sha": "6d30d825cacd9ad58df56bcc4043498fbd5404d518a540959691e09c81c2928f",
+   "size": 3808
+  },
+  "sky/store.py": {
+   "sha": "d7b0acf94b70c3bfd47e4ca1cee5b209d308525e0ca7757ee760e7bf9ad39c38",
+   "size": 1774
+  },
+  "sky/web.py": {
+   "sha": "499636efa9dc066980c788cf0108549c9611fead1455fea73ab97fafc36a83fb",
+   "size": 7572
+  },
+  "zips.bin": {
+   "sha": "a234a43c5baadd5afd7013297391136cd8920e40bb74fb7b588d4a3464c9d19f",
+   "size": 304119
+  }
+ }
+}

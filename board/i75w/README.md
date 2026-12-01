@@ -1,0 +1,92 @@
+# skypuppy3d LED flight board: Interstate 75 W version
+
+The same flight board as `board/CIRCUITPY`, moved to a Pimoroni Interstate 75 W (RP2350) running Pimoroni's own
+MicroPython, with two Adafruit 64x64 panels (product 4732, 3 mm pitch) chained side by side: 128 by 64 lights.
+
+A flight card puts the airline's logo, or a badge in its colour with its two-letter code, in the left third, and
+three lines in the right two thirds. The card turns every 3 seconds between the airline page (flight number,
+airline, aircraft) and the flight page (height with a climbing or descending mark, speed, distance). The route runs
+along the bottom. Weather, the clock and messages use the whole width. A flight overhead, within 3 miles and below
+12,000 feet, takes over the screen until it has passed.
+
+This folder has run only on a computer so far (`tools/board_i75w_test.py`). Nothing here has run on the board yet.
+
+## What is in here
+
+Files that updates never change, because they are what start the board and bring it back:
+
+- `main.py` runs at every start. With button B held it starts nothing, so Thonny always gets a quiet board.
+  Otherwise it runs `startup.py`, then the board's program, and restarts the board if the program stops.
+- `startup.py` finishes a downloaded update, or puts the earlier version back after three failed starts.
+- `sky/updater.py` fetches updates. It imports nothing from the rest of the board, so a broken update can never
+  stop the board from taking the next one.
+
+Files that updates replace:
+
+- `sky/app.py` is the board's program: flights, weather, the clock, night dimming and the hourly look for updates.
+- `sky/logic.py` holds every decision: which flight is overhead, what the card says, the turns, the time zone, the
+  ZIP lookup. `sky/web.py` is the setup page. Both run on a computer too, for the checks.
+- `sky/net.py` asks the internet for flights, routes and weather. `sky/screen.py` draws on the panels.
+  `sky/setup.py` runs setup mode. `sky/store.py` reads and writes the board's settings.
+- `zips.bin` is the ZIP code table, built by `tools/board_zips.py`.
+- `manifest.json` lists every file updates may replace, with its size and SHA-256, built by
+  `tools/board_manifest.py`.
+- `logos/` is where airline logos go, one file per airline named for its callsign prefix (`logos/dal.bin` for
+  Delta), each a 40 by 40 picture stored as 4,800 bytes of red, green and blue, row by row. None ship yet; without
+  one the board draws the badge.
+
+The board's own settings live only on the board, in `config.json`. That file is never in this repository.
+
+`board/i75w_tests/` sits outside this folder on purpose, so updates never send the tests to a board:
+`sky_wifi_test.py` (Wi-Fi and one flight fetch, no panels needed) and `sky_panel_test.py` (panel order, colours,
+power and a sample card).
+
+## Buttons
+
+- **A** held while plugging in: setup mode.
+- **B** held while plugging in: nothing starts, for Thonny.
+- **BOOT** held while tapping **RST**: the firmware drive (RP2350), for putting new firmware on.
+
+## Setting it up where it hangs
+
+1. Plug the board in. Its screen says to join the Wi-Fi network **skypuppy3d-setup** with a phone.
+2. On the phone, join that network, then open Safari and go to **192.168.4.1**.
+3. Pick the home Wi-Fi, type its password and the ZIP code, and tap **Save and restart**.
+
+The board's radio only hears 2.4 GHz networks. If the password was wrong, the board comes back to setup by itself.
+To change the Wi-Fi later, hold **A** while plugging the board in.
+
+## Updates
+
+A merge to main is the release. Two minutes after it starts, and once an hour after that, the board reads
+`board/i75w/manifest.json` from this repository's main branch on GitHub. When a file's checksum has changed, it
+downloads that file beside the old one, checks its size and checksum, and restarts; `startup.py` swaps the new
+files in before anything else runs and keeps the old ones aside. When the new version has run for ten minutes, the
+old files are cleared away. When it stops three starts in a row before that, `startup.py` puts the old version
+back and remembers that list, so the board does not fetch it again; the next change merged to main is tried as
+usual. A new app is a new file under `sky/` plus a change to `sky/app.py`, and it arrives the same way.
+
+When the boards should move off GitHub (to skypuppy3d.com through Cloudflare), add `"moved_to":
+"https://<address>/"` to the list on main. Every board follows it from its next look. Only this repository on
+GitHub and addresses on skypuppy3d.com are ever followed.
+
+Nothing ever connects in to the board, so the home router needs no change and no account is needed. Anything
+merged to main reaches every board within the hour, so every change to this folder goes through review first.
+`main.py`, `startup.py` and `sky/updater.py` only change over USB.
+
+After changing any file in this folder, run these and commit the new list with the change:
+
+    python3 -I tools/board_manifest.py
+    python3 -I tools/board_i75w_test.py
+
+## Putting the files on a board by hand
+
+In Thonny, with the board connected (MicroPython (Raspberry Pi Pico) in the bottom right corner), open View, then
+Files. In the top half, go to this folder on the computer. Select everything in it except `README.md`, Control-click
+and choose "Upload to /". Unplug the board and plug it in again to start.
+
+## Where its data comes from
+
+The same as the Matrix Portal version: airplanes.live, then ADSB.lol, then adsb.fi for flights (or the house's own
+antenna first); adsb.im, then ADSB.lol for routes; the National Weather Service for weather; the time from the
+Date those servers send.
