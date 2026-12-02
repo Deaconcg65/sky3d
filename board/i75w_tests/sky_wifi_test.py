@@ -1,6 +1,6 @@
 # sky_wifi_test.py
 # skypuppy3d board, first test with no panels attached:
-# joins Wi-Fi, then asks airplanes.live for flights near Redding.
+# joins Wi-Fi, then asks each of the three free flight networks for flights near Redding.
 
 WIFI_NAME = ""
 WIFI_PASSWORD = ""
@@ -44,24 +44,36 @@ if not wlan.isconnected():
     print("TEST FAILED:", reasons.get(wlan.status(), "no answer after 30 seconds"))
 else:
     print("Connected. Board address:", wlan.ifconfig()[0])
-    print("Asking airplanes.live for flights within 10 miles of Redding...")
-    try:
-        r = requests.get("https://api.airplanes.live/v2/point/41.30/-73.38/10",
-                         headers={"User-Agent": "skypuppy3d-board-test"})
-        print("Answer code:", r.status_code)
-        for key in r.headers:
-            if key.lower() == "date":
-                print("Server time:", r.headers[key])
-        if r.status_code != 200:
-            raise OSError("airplanes.live answered " + str(r.status_code))
-        data = r.json()
-        r.close()
-        planes = data.get("ac") or []
-        print("Flights nearby:", len(planes))
-        for p in planes[:5]:
-            print("  ", (p.get("flight") or "no callsign").strip(), p.get("t", ""), p.get("alt_baro", ""))
+    # the three free flight networks the board uses, in the board's order; the test passes when any one answers
+    networks = (
+        ("airplanes.live", "https://api.airplanes.live/v2/point/41.30/-73.38/10"),
+        ("adsb.lol", "https://api.adsb.lol/v2/point/41.30/-73.38/10"),
+        ("adsb.fi", "https://opendata.adsb.fi/api/v2/lat/41.30/lon/-73.38/dist/10"),
+    )
+    passed = []
+    for name, url in networks:
+        print("Asking", name, "for flights within 10 miles of Redding...")
+        try:
+            r = requests.get(url, headers={"User-Agent": "skypuppy3d-board-test"})
+            print("  Answer code:", r.status_code)
+            for key in r.headers:
+                if key.lower() == "date":
+                    print("  Server time:", r.headers[key])
+            if r.status_code != 200:
+                r.close()
+                continue
+            data = r.json()
+            r.close()
+            planes = data.get("ac") or data.get("aircraft") or []
+            print("  Flights nearby:", len(planes))
+            for p in planes[:5]:
+                print("    ", (p.get("flight") or "no callsign").strip(), p.get("t", ""), p.get("alt_baro", ""))
+            passed.append(name)
+        except Exception as err:
+            print("  No answer:", err)
+    if passed:
         light(0, 255, 0)
-        print("TEST PASSED")
-    except Exception as err:
+        print("TEST PASSED. Answered:", ", ".join(passed))
+    else:
         light(255, 0, 0)
-        print("TEST FAILED while fetching:", err)
+        print("TEST FAILED: none of the flight networks answered")

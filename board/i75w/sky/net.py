@@ -18,6 +18,8 @@ NETWORKS = (
     ('adsb.lol', 'https://api.adsb.lol/v2/point/%.4f/%.4f/9'),
     ('adsb.fi', 'https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/9'),
 )
+REFUSED_WAIT = 6 * 3600     # a network that answers 403 (refused) is left alone this long
+BUSY_WAIT = 120             # one that answers 429 (too many requests) this long, or as long as it asks, up to an hour
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
@@ -40,6 +42,8 @@ class Net:
         self.utc_at, self.mono_at = None, 0
         self.network = 0            # which free network answered last
         self.network_since = 0
+        self.resting = [0] * len(NETWORKS)   # when each network may be asked again after refusing the board
+        self.status, self.wait = 0, 0        # the last answer's code, and how long it asked the board to wait
         self.source = ''
         self.routes = {}            # callsign: (route text, when to ask again)
         self.routes_asked = -999
@@ -101,10 +105,18 @@ class Net:
 
     def _json(self, method, url, body=None, timeout=8):
         r = None
+        self.status, self.wait = 0, 0
         try:
             r = self._ask(method, url, body, timeout)
             self._note_date(r)
+            self.status = r.status_code
             if r.status_code != 200:
+                for k, v in (r.headers or {}).items():
+                    if k.lower() == 'retry-after':
+                        try:
+                            self.wait = int(v)
+                        except ValueError:
+                            pass
                 return None
             return r.json()
         except (OSError, ValueError, MemoryError):
@@ -137,6 +149,8 @@ class Net:
             self.network = 0        # after half an hour on a fallback, try the first network again
         for step in range(len(NETWORKS)):
             i = (self.network + step) % len(NETWORKS)
+            if now < self.resting[i]:
+                continue            # it refused the board lately: the next network answers instead
             name, url = NETWORKS[i]
             data = self.get_json(url % (lat, lon))
             if data is not None:
@@ -144,6 +158,10 @@ class Net:
                     self.network, self.network_since = i, now
                 self.source = name
                 return logic.planes_from(data, lat, lon)
+            if self.status == 403:
+                self.resting[i] = now + REFUSED_WAIT
+            elif self.status == 429:
+                self.resting[i] = now + min(max(self.wait, BUSY_WAIT), 3600)
         return None
 
     def route(self, p):

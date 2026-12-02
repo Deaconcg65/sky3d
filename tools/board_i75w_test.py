@@ -1079,6 +1079,39 @@ check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1
 answers.clear()
 nt.planes(28.5384, -81.3789)
 check('adsb.lol' in answers[0], 'the network that answered is asked first next time')
+answers.clear()
+nt = netmod.Net()
+
+
+def refusing(method, url, data=None, headers=None, timeout=None):
+    answers.append(url)
+    if 'airplanes.live' in url:
+        return FakeResponse(403, b'Forbidden')
+    if 'adsb.lol/v2' in url:
+        return FakeResponse(429, b'', {'Retry-After': '300'})
+    if 'adsb.fi' in url:
+        return FakeResponse(200, json.dumps({'ac': [{'hex': 'a2', 'flight': 'AAL99', 'alt_baro': 9000,
+                                                     'lat': 28.55, 'lon': -81.38}]}).encode())
+    return FakeResponse(500, b'')
+
+
+sys.modules['requests'].request = refusing
+got = nt.planes(28.5384, -81.3789)
+check(got and got[0]['flight'] == 'AAL99' and nt.source == 'adsb.fi',
+      'a 403 from one flight network and a 429 from the next moves on to the third')
+check(nt.resting[0] - netmod.seconds() > 5 * 3600 and 250 < nt.resting[1] - netmod.seconds() <= 300,
+      'the refusing network rests six hours, the busy one as long as it asked')
+answers.clear()
+nt.network = 0
+nt.planes(28.5384, -81.3789)
+check(answers and all('adsb.fi' in a for a in answers), 'resting networks are not asked again meanwhile')
+nt.resting = [0, 0, 0]
+nt.network = 0
+answers.clear()
+sys.modules['requests'].request = lambda m, url, **k: (answers.append(url), FakeResponse(429, b'', {'Retry-After': '99999'}))[1]
+check(nt.planes(28.5384, -81.3789) is None and max(nt.resting) - netmod.seconds() <= 3600,
+      'when every network is busy the board shows none and waits at most an hour for any')
+sys.modules['requests'].request = fake_request
 nt.wlan.state = -3
 check(nt.connect('Home', 'pw', timeout=1) is False and nt.why_not() == 'Wrong password',
       'a wrong Wi-Fi password is reported plainly')

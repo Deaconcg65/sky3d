@@ -89,4 +89,6 @@ and choose "Upload to /". Unplug the board and plug it in again to start.
 
 The same as the Matrix Portal version: airplanes.live, then ADSB.lol, then adsb.fi for flights (or the house's own
 antenna first); adsb.im, then ADSB.lol for routes; the National Weather Service for weather; the time from the
-Date those servers send.
+Date those servers send. A flight network that refuses the board (403) is left alone for six hours and one that
+says it is busy (429) for two minutes, or as long as it asks up to an hour, while the next one answers. The order
+is NETWORKS in `sky/net.py`, an updatable file, so changing it is an ordinary update.
