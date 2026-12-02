@@ -32,7 +32,8 @@ Files that updates replace:
   `sky/setup.py` runs setup mode. `sky/store.py` reads and writes the board's settings.
 - `zips.bin` is the ZIP code table, built by `tools/board_zips.py`.
 - `manifest.json` lists every file updates may replace, with its size and SHA-256, built by
-  `tools/board_manifest.py`.
+  `tools/board_manifest.py`, and a version number. `manifest.sig` is its signature and `update_key.txt` the public
+  key boards check it with, both written by `tools/board_sign.py` (see Signing below).
 - `logos/` is where airline logos go, one file per airline named for its callsign prefix (`logos/dal.bin` for
   Delta), each a 40 by 40 picture stored as 4,800 bytes of red, green and blue, row by row. None ship yet; without
   one the board draws the badge.
@@ -76,6 +77,31 @@ Nothing ever connects in to the board, so the home router needs no change and no
 merged to main reaches every board within the hour, so every change to this folder goes through review first.
 `main.py`, `startup.py` and `sky/updater.py` only change over USB.
 
+### Signing
+
+The board holds no certificate list, so its secure connections cannot tell GitHub from an impostor on the way.
+So every update list is signed. `manifest.sig` is an RSA signature (3072-bit key, PKCS #1 v1.5, SHA-256) over
+`manifest.json` exactly as served, and the board checks it against `update_key.txt`, which goes on the board over
+USB and which updates can never replace. The board takes no update at all when:
+
+- it has no `update_key.txt`,
+- the signature is missing or doesn't check out,
+- or the list's version isn't higher than the one it has.
+
+Every file's checksum is in the signed list, so no file can be swapped on the way either. A `moved_to` counts
+only in a signed list, and the new address has to serve lists signed with the same key.
+
+The private key is made once, with openssl, and never goes in this repository. It lives in the repository secret
+`BOARD_SIGNING_KEY`, and `.github/workflows/board-sign.yml` signs the list on every change to this folder on main or
+board-i75w and commits `manifest.json`, `manifest.sig` and, the first time, `update_key.txt`. Keep a copy of the key
+somewhere safe. A lost key means every board has to be given a new `update_key.txt` over USB.
+
+To sign on a computer instead: `python3 -I tools/board_sign.py --key PATH_TO_KEY.pem`.
+
+`board/i75w_tests/sky_sign_test.py` times one signature check on a board that has its files.
+
+### After changing files
+
 After changing any file in this folder, run these and commit the new list with the change:
 
     python3 -I tools/board_manifest.py
@@ -85,7 +111,7 @@ After changing any file in this folder, run these and commit the new list with t
 
 In Thonny, with the board connected (MicroPython (Raspberry Pi Pico) in the bottom right corner), open View, then
 Files. In the top half, go to this folder on the computer. Select everything in it except `README.md`, Control-click
-and choose "Upload to /". Unplug the board and plug it in again to start.
+and choose "Upload to /". Make sure `update_key.txt` is among them, or the board will never take an update. Unplug the board and plug it in again to start.
 
 ## Where its data comes from
 

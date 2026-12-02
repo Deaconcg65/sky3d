@@ -5,6 +5,12 @@
 # it stops three starts in a row before that, startup.py puts the earlier version back and keeps the failed list as
 # manifest.refused, so the board does not fetch it again.
 #
+# Every update list is signed. The board holds no certificate list, so its TLS connections cannot tell the real
+# GitHub from an impostor on the way; instead the list (manifest.json) comes with manifest.sig, an RSA signature made
+# with a key only the owner holds, and the board checks it against the public half, update_key.txt, which goes on
+# the board over USB and is never changed by an update. A list that is not signed, or is older than the one the board
+# has, is not used, and every file's checksum is in the signed list, so no file can be changed on the way either.
+#
 # Like main.py and startup.py, this file is never changed by an update: it only changes over USB, so a broken update
 # can never stop the board from taking the next one. It imports nothing from the rest of the board for that reason.
 # Every request goes out from the board; nothing ever connects in, so the home router needs no change.
@@ -44,7 +50,17 @@ TODO = '/update.todo'
 NAME = 'abcdefghijklmnopqrstuvwxyz0123456789_'
 EXTENSIONS = ('py', 'mpy', 'json', 'bin', 'txt')
 NEVER_UPDATED = ('main.py', 'startup.py', 'sky/updater.py', 'boot.py', 'code.py', 'config.json', 'config.json.tmp',
-                 'manifest.json', 'manifest.refused', 'update.todo', 'update.trial', 'update.swap', 'update_from.txt')
+                 'manifest.json', 'manifest.refused', 'update.todo', 'update.trial', 'update.swap', 'update_from.txt',
+                 'update_key.txt', 'manifest.sig')
+
+# The signature on the update list: RSA with a 3072-bit key, PKCS #1 v1.5 padding and SHA-256 (RFC 8017), which any
+# openssl can make (tools/board_sign.py). Checking one takes one SHA-256 and seventeen big-number multiplications.
+KEY_FILE = '/update_key.txt'
+SIGNATURE = 'manifest.sig'
+KEY_KIND = 'rsa3072-sha256'
+KEY_BYTES = 384
+SHA256_PREFIX = '3031300d060960864801650304020105000420'   # the DigestInfo for SHA-256, RFC 8017 section 9.2
+HEX = '0123456789abcdef'
 
 
 # ---------- the rules for what an update may write ----------
@@ -129,6 +145,62 @@ def allowed_source(url):
 
 def hex_of(digest):
     return ''.join('%02x' % b for b in digest)
+
+
+# ---------- the signature on the update list ----------
+
+def _hex(text, length):
+    return isinstance(text, str) and len(text) == length and all(c in HEX for c in text)
+
+
+def load_key(path=KEY_FILE):
+    """The public key the board checks update lists with, from update_key.txt: the line rsa3072-sha256, then the
+    modulus and the exponent in hex. None when the file is missing or is not such a key; then no update is taken."""
+    try:
+        with open(path) as f:
+            words = f.read().lower().split()
+    except (OSError, ValueError):
+        return None
+    if len(words) != 3 or words[0] != KEY_KIND or not _hex(words[1], 2 * KEY_BYTES) or words[2] != '10001':
+        return None
+    n = int(words[1], 16)
+    if n >> (8 * KEY_BYTES - 1) != 1 or n % 2 == 0:
+        return None               # not a full 3072-bit modulus
+    return n, 0x10001
+
+
+def _power(b, e, m):
+    """b to the power e, modulo m, by squaring (not every MicroPython build has pow with three numbers)."""
+    r = 1
+    b %= m
+    while e:
+        if e & 1:
+            r = r * b % m
+        e >>= 1
+        if e:
+            b = b * b % m
+    return r
+
+
+def signed(key, data, signature):
+    """Whether signature (the hex text of manifest.sig) is the key owner's signature on data (the bytes of
+    manifest.json, exactly as served)."""
+    if key is None or hashlib is None or not isinstance(data, bytes) or not isinstance(signature, str):
+        return False
+    signature = signature.strip().lower()
+    if not _hex(signature, 2 * KEY_BYTES):
+        return False
+    n, e = key
+    s = int(signature, 16)
+    if not 0 < s < n:
+        return False
+    digest = hex_of(hashlib.sha256(data).digest())
+    block = '0001' + 'ff' * (KEY_BYTES - 3 - 19 - 32) + '00' + SHA256_PREFIX + digest
+    return _power(s, e, n) == int(block, 16)
+
+
+def _whole(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
 # ---------- the board's own files ----------
@@ -463,13 +535,23 @@ def _close(r):
             pass
 
 
-def _get_json(url):
+def _get_bytes(url, most):
+    """The whole answer from one address, or None when it did not answer 200 or sent more than most bytes."""
     r = None
     try:
         r = _get(url, 10)
         if r.status_code != 200:
             return None
-        return r.json()
+        parts, size = [], 0
+        while True:
+            chunk = r.read(1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > most:
+                return None
+            parts.append(chunk)
+        return b''.join(parts)
     except (OSError, ValueError, MemoryError, IndexError):
         return None
     finally:
@@ -509,20 +591,37 @@ def check():
     board should restart."""
     if update_on_trial() or hashlib is None:
         return False             # the last update has not proved itself yet, or files could not be checked
+    key = load_key()
+    if key is None:
+        return False             # no key was put on the board over USB, so no list can be trusted
     base = source()
-    remote = _get_json(base + 'manifest.json')
-    if isinstance(remote, dict):
-        moved = remote.get('moved_to')
-        if moved and moved != base and allowed_source(moved):
-            try:
-                with open(SOURCE_FILE + '.new', 'w') as f:
-                    f.write(moved)
-                remove(SOURCE_FILE)
-                os.rename(SOURCE_FILE + '.new', SOURCE_FILE)
-            except OSError:
-                pass
-            return False         # the next hourly look asks the new address
-    plan = plan_update(load_manifest(), remote, load_manifest(REFUSED))
+    raw = _get_bytes(base + 'manifest.json', 64 * 1024)
+    signature = _get_bytes(base + SIGNATURE, 2048) if raw is not None else None
+    if signature is None:
+        return False             # no list, or a list with no signature beside it
+    try:
+        if not signed(key, raw, signature.decode()):
+            return False         # not signed with the owner's key: changed on the way, or not from the owner
+        remote = json.loads(raw.decode())
+    except (ValueError, MemoryError):
+        return False
+    if not isinstance(remote, dict):
+        return False
+    local = load_manifest()
+    have = local.get('version', 0)
+    if not _whole(remote.get('version')) or remote['version'] <= (have if _whole(have) else 0):
+        return False             # not newer than the list the board has: an old signed list sent again
+    moved = remote.get('moved_to')
+    if moved and moved != base and allowed_source(moved):
+        try:
+            with open(SOURCE_FILE + '.new', 'w') as f:
+                f.write(moved)
+            remove(SOURCE_FILE)
+            os.rename(SOURCE_FILE + '.new', SOURCE_FILE)
+        except OSError:
+            pass
+        return False             # the next hourly look asks the new address, whose lists are signed the same way
+    plan = plan_update(local, remote, load_manifest(REFUSED))
     if not plan or not (plan[0] or plan[1]):
         return False
     fetch, gone = plan
@@ -535,7 +634,7 @@ def check():
                 remove('/' + p + '.new')
             return False
         done.append(path)
-    with open(MANIFEST + '.new', 'w') as f:
-        json.dump(remote, f)
+    with open(MANIFEST + '.new', 'wb') as f:
+        f.write(raw)             # the signed list exactly as it came, so its version is the one the board keeps
     write_list(TODO, ['put ' + p for p in done] + ['del ' + p for p in gone] + ['put manifest.json'])
     return True

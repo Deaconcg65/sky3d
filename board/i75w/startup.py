@@ -11,7 +11,8 @@ def plain(path):
     # the same shape the updater allows (sky/updater.py, safe_path), written out here because this file never
     # changes: up to two folders of lower-case letters, digits and _, then such a file with one dot and a known
     # extension, so no name can stand for another or for a ".new" or ".old" working file. boot.py is refused because
-    # MicroPython would run it before main.py; manifest.json is allowed here because the update itself replaces it
+    # MicroPython would run it before main.py, and update_key.txt because it holds the key update lists are checked
+    # with; manifest.json is allowed here because the update itself replaces it
     ok = 'abcdefghijklmnopqrstuvwxyz0123456789_'
     if not 0 < len(path) <= 80:
         return False
@@ -23,7 +24,7 @@ def plain(path):
         return False
     if bits[1] not in ('py', 'mpy', 'json', 'bin', 'txt'):
         return False
-    return path not in ('main.py', 'startup.py', 'sky/updater.py', 'boot.py', 'config.json')
+    return path not in ('main.py', 'startup.py', 'sky/updater.py', 'boot.py', 'config.json', 'update_key.txt')
 
 
 def folder(path):

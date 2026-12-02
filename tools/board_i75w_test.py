@@ -241,8 +241,9 @@ check(res.returncode == 0, 'board/i75w/manifest.json is up to date')
 with open(os.path.join(ROOT, 'manifest.json')) as f:
     man = json.load(f)
 check(updater.plan_update({}, man) is not None, 'the repository list passes the board\'s own checks')
-check(not any(k in man['files'] for k in ('main.py', 'startup.py', 'sky/updater.py', 'config.json')),
-      'the list never names main.py, startup.py, the updater or settings')
+check(not any(k in man['files'] for k in ('main.py', 'startup.py', 'sky/updater.py', 'config.json', 'update_key.txt',
+                                           'manifest.sig')),
+      'the list never names main.py, startup.py, the updater, settings, the key or the signature')
 
 # ---------- startup.py finishes an update ----------
 tree = ast.parse(open(os.path.join(ROOT, 'startup.py')).read())
@@ -849,12 +850,52 @@ def http_answer(status, body, headers=(), chunked=False, chunk=5):
     return (head + 'Content-Length: %d\r\n\r\n' % len(body)).encode() + body
 
 
-def serve_updates(files, manifest=None):
+# A throwaway signing key for these checks, made fresh by openssl on every run and deleted at the end; no private key
+# is ever kept in the repository. OTHER_PEM stands for anyone else's key.
+import atexit      # noqa: E402
+import shutil      # noqa: E402
+import importlib.util   # noqa: E402
+_spec = importlib.util.spec_from_file_location('board_sign', os.path.join(HERE, 'board_sign.py'))
+board_sign = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(board_sign)
+KEY_DIR = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, KEY_DIR, True)
+TEST_PEM, OTHER_PEM = os.path.join(KEY_DIR, 'test.pem'), os.path.join(KEY_DIR, 'other.pem')
+for _pem in (TEST_PEM, OTHER_PEM):
+    subprocess.run(['openssl', 'genrsa', '-out', _pem, '3072'], check=True, capture_output=True)
+TEST_KEY_TEXT = board_sign.public_key_text(TEST_PEM)
+next_version = [1000]
+
+
+def give_key(drive):
+    """Put the public key on a stand-in board, as loading the files over USB does."""
+    write(drive, 'update_key.txt', TEST_KEY_TEXT)
+
+
+def serve_updates(files, manifest=None, signature='good', version=None, tamper=None):
     """A stand-in for the board's source on the far side of the updater's own HTTP/1.1 client. The list comes in
-    chunks, the files with Content-Length."""
+    chunks, the files with Content-Length. The list is signed with TEST_PEM and gets a new, higher version each time,
+    unless signature says otherwise: 'missing' (no manifest.sig), 'other' (signed with someone else's key), or any
+    other text to send as it is. tamper changes the list's bytes after it was signed."""
     asked = []
-    man = manifest if manifest is not None else {'files': {
+    man = dict(manifest) if manifest is not None else {'files': {
         k: {'sha': __import__('hashlib').sha256(v).hexdigest(), 'size': len(v)} for k, v in files.items()}}
+    if version is None:
+        next_version[0] += 1
+        version = next_version[0]
+    if version is not False and 'version' not in man:
+        man['version'] = version
+    body = json.dumps(man).encode()
+    if signature == 'good':
+        sig = board_sign.sign(TEST_PEM, body).encode()
+    elif signature == 'other':
+        sig = board_sign.sign(OTHER_PEM, body).encode()
+    elif signature == 'missing':
+        sig = None
+    else:
+        sig = signature.encode()
+    if tamper:
+        body = tamper(body)
 
     def answer(host, sent):
         line = sent.split(b'\r\n', 1)[0].decode()
@@ -863,7 +904,9 @@ def serve_updates(files, manifest=None):
         if not line.endswith(' HTTP/1.1') or b'\r\nHost: ' + host.encode() + b'\r\n' not in sent:
             return http_answer('426 Upgrade Required', b'')
         if path == 'manifest.json':
-            return http_answer('200 OK', json.dumps(man).encode(), chunked=True, chunk=40)
+            return http_answer('200 OK', body, chunked=True, chunk=40)
+        if path == 'manifest.sig' and sig is not None:
+            return http_answer('200 OK', sig + b'\n')
         if path in files:
             return http_answer('200 OK', files[path])
         return http_answer('404 Not Found', b'')
@@ -884,7 +927,12 @@ with tempfile.TemporaryDirectory() as drive:
     write(drive, 'manifest.json', json.dumps(old_man))
     fake, asked = serve_updates({'sky/app.py': b'new app', 'sky/net.py': b'new net'})
     updater._connect = fake
-    check(updater.check() is True, 'a new version is downloaded and the board asks to restart')
+    check(updater.check() is False and asked == [] and read(drive, 'update.todo') is None,
+          'a board with no key loaded takes no update at all, and does not even ask')
+    give_key(drive)
+    check(updater.check() is True, 'a new version with a good signature is downloaded and the board asks to restart')
+    check(asked[:2] == [updater.DEFAULT_SOURCE + 'manifest.json', updater.DEFAULT_SOURCE + 'manifest.sig'],
+          'the board fetches the list and its signature')
     check(read(drive, 'sky/app.py.new') == 'new app' and read(drive, 'sky/net.py.new') == 'new net' and
           read(drive, 'sky/app.py') == 'old app', 'the new files wait beside the old ones')
     check(read(drive, 'update.todo') == 'put sky/app.py\nput sky/net.py\ndel sky/gone.py\nput manifest.json\nend\n',
@@ -895,11 +943,13 @@ with tempfile.TemporaryDirectory() as drive:
     check(updater.check() is False, 'no new update is fetched while one is on trial')
     updater.update_worked()
     asked.clear()
-    check(updater.check() is False and asked == [updater.DEFAULT_SOURCE + 'manifest.json'],
+    check(updater.check() is False and asked == [updater.DEFAULT_SOURCE + 'manifest.json',
+                                                  updater.DEFAULT_SOURCE + 'manifest.sig'],
           'once it proved itself, the next look finds nothing new and downloads nothing')
 
 with tempfile.TemporaryDirectory() as drive:
     store_on(drive)
+    give_key(drive)
     write(drive, 'sky/app.py', 'old app')
     man = {'files': {'sky/app.py': {'sha': 'e' * 64, 'size': 7}}}
     fake, asked = serve_updates({'sky/app.py': b'new app'}, man)
@@ -921,6 +971,84 @@ with tempfile.TemporaryDirectory() as drive:
     fake, asked = serve_updates({}, {'files': {}, 'moved_to': 'https://evil.example.com/x/'})
     updater._connect = fake
     check(updater.check() is False and read(drive, 'update_from.txt') is None, 'nor is a move to anywhere else')
+
+# ---------- the signature on the update list ----------
+APP = {'sky/app.py': b'new app'}
+APP_SHA = __import__('hashlib').sha256(b'new app').hexdigest()
+
+
+def nothing_taken(drive):
+    return read(drive, 'sky/app.py.new') is None and read(drive, 'update.todo') is None and \
+        read(drive, 'manifest.json.new') is None
+
+
+key = board_sign.key_from_text(TEST_KEY_TEXT)
+data = b'{"files": {}}'
+good = board_sign.sign(TEST_PEM, data)
+check(key is not None and updater.signed(key, data, good), 'a signature made by openssl checks out on the board')
+check(updater.signed(key, data, good.upper() + '\n'), 'whatever case it is written in')
+check(not updater.signed(key, data + b' ', good), 'a list changed by one byte fails its signature')
+check(not updater.signed(key, data, board_sign.sign(OTHER_PEM, data)), 'a signature from another key fails')
+for bad in ('', 'zz' * 384, good[:-2], good + '00', '00' * 384, 'ff' * 384, '0x' + good[2:], None):
+    check(not updater.signed(key, data, bad), 'a broken signature fails: %r' % (bad or '')[:12])
+check(not updater.signed(None, data, good), 'with no key, nothing checks out')
+for text in ('', 'rsa3072-sha256', TEST_KEY_TEXT.replace('10001', '3'), TEST_KEY_TEXT.replace('rsa3072', 'rsa2048'),
+             'rsa3072-sha256\n' + '1' * 768 + '\n10001\n', 'rsa3072-sha256\n7f' + 'f' * 766 + '\n10001\n',
+             'rsa3072-sha256\n' + 'g' * 768 + '\n10001\n', TEST_KEY_TEXT + 'extra'):
+    check(board_sign.key_from_text(text) is None, 'a key file that is not a full key is refused: %r' % text[:20])
+check(not updater.safe_path('update_key.txt') and not updater.safe_path('manifest.sig'),
+      'an update can never replace the key or the signature')
+
+_t = {}
+exec(compile(open(os.path.join(ROOT, '..', 'i75w_tests', 'sky_sign_test.py')).read().split('print(')[0].replace(
+    'from sky import updater', ''), 'sky_sign_test.py', 'exec'), {'updater': updater, 'time': None}, _t)
+check(updater.signed(_t['KEY'], _t['MESSAGE'], _t['SIGNATURE']), 'the board\'s signature timing test holds a good signature')
+
+with tempfile.TemporaryDirectory() as drive:
+    store_on(drive)
+    give_key(drive)
+    write(drive, 'sky/app.py', 'old app')
+    write(drive, 'manifest.json', json.dumps({'files': {'sky/app.py': {'sha': 'c' * 64, 'size': 7}}, 'version': 500}))
+
+    def tries(what, **kw):
+        fake, asked = serve_updates(APP, **kw)
+        updater._connect = fake
+        check(updater.check() is False and nothing_taken(drive), what)
+        return asked
+
+    tries('a list whose bytes were changed after signing is refused',
+          tamper=lambda b: b.replace(APP_SHA.encode(), b'e' * 64))
+    tries('a list with no signature beside it is refused', signature='missing')
+    tries('a list signed with someone else\'s key is refused', signature='other')
+    tries('a list with a signature that is not hex is refused', signature='not a signature')
+    tries('a signed list older than the one the board has is refused', version=400)
+    tries('so is the same version sent again', version=500)
+    tries('and a signed list with no version', version=False)
+    tries('a list that says the files moved is ignored unless it is signed', signature='missing',
+          manifest={'files': {}, 'moved_to': 'https://boards.skypuppy3d.com/i75w/'})
+    check(read(drive, 'update_from.txt') is None, 'so the board stays where it was')
+    fake, asked = serve_updates({'sky/app.py': b'not the app the list names'},
+                                {'files': {'sky/app.py': {'sha': APP_SHA, 'size': 7}}})
+    updater._connect = fake
+    check(updater.check() is False and nothing_taken(drive), 'a file changed on the way fails the signed checksum')
+    fake, asked = serve_updates(APP, version=501)
+    updater._connect = fake
+    check(updater.check() is True and read(drive, 'sky/app.py.new') == 'new app', 'a newer signed list is taken')
+    check(json.loads(read(drive, 'manifest.json.new'))['version'] == 501,
+          'and the board keeps the signed list exactly as it came')
+
+    # rollback still works with a signed update: three starts that stop early bring the earlier version back
+    for _ in range(4):
+        run_startup(drive)
+    check(read(drive, 'sky/app.py') == 'old app' and json.loads(read(drive, 'manifest.json'))['version'] == 500,
+          'a signed update that keeps failing is taken back, with the earlier list')
+    check(json.loads(read(drive, 'manifest.refused'))['version'] == 501, 'and the failed signed list is set aside')
+    updater._connect = fake
+    check(updater.check() is False and nothing_taken(drive), 'so the same signed list is not fetched again')
+    fake, asked = serve_updates({'sky/app.py': b'fixed app'}, version=502)
+    updater._connect = fake
+    check(updater.check() is True and read(drive, 'sky/app.py.new') == 'fixed app',
+          'and the next signed version is taken as usual')
 
 # ---------- the board's HTTP/1.1 client, in sky/http.py and the updater's own copy ----------
 from sky import http as httpmod   # noqa: E402

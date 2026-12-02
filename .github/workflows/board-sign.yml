@@ -1,0 +1,68 @@
+# Signs the Interstate 75 W boards' update list (board/i75w/manifest.json) whenever the board's files change, with the
+# private key kept in the repository secret BOARD_SIGNING_KEY, and commits the new list and its signature
+# (board/i75w/manifest.sig) back to the same branch. The boards take an update only when that signature checks out
+# against board/i75w/update_key.txt, the public half, which goes on each board over USB. See board/i75w/README.md.
+#
+# Until the secret exists this does nothing. The key is written to a private temporary file only for the signing
+# step and deleted straight after; it never reaches the repository or the log.
+name: Sign the board update list
+
+on:
+  push:
+    branches: [main, board-i75w]
+    paths:
+      - 'board/i75w/**'
+      - 'tools/board_manifest.py'
+      - 'tools/board_sign.py'
+      - '.github/workflows/board-sign.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: board-sign-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for the signing key
+        id: key
+        env:
+          BOARD_SIGNING_KEY: ${{ secrets.BOARD_SIGNING_KEY }}
+        run: |
+          if [ -z "$BOARD_SIGNING_KEY" ]; then
+            echo "The repository secret BOARD_SIGNING_KEY is not set yet, so the list is not signed."
+            echo "have=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.have == 'yes'
+
+      - name: Sign the list
+        if: steps.key.outputs.have == 'yes'
+        env:
+          BOARD_SIGNING_KEY: ${{ secrets.BOARD_SIGNING_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/board_signing_key.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$BOARD_SIGNING_KEY" > "$key"
+          python3 -I tools/board_sign.py --key "$key"
+
+      - name: Commit the signed list
+        if: steps.key.outputs.have == 'yes'
+        run: |
+          git add board/i75w/manifest.json board/i75w/manifest.sig board/i75w/update_key.txt
+          if git diff --cached --quiet; then
+            echo "The list was already signed and up to date."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Sign the board update list"
+          git push
