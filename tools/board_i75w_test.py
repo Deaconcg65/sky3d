@@ -1181,9 +1181,13 @@ class FakeI75:
     DISPLAY_INTERSTATE75_128X64 = 'd128x64'
     pushed = []
 
-    def __init__(self, display, panel_type=0):
+    COLOR_ORDER_RGB, COLOR_ORDER_RBG, COLOR_ORDER_GRB, COLOR_ORDER_GBR, COLOR_ORDER_BRG, COLOR_ORDER_BGR = range(6)
+    made = []
+
+    def __init__(self, display, panel_type=0, stb_invert=False, color_order=0):
         self.display = FakeGraphics()
         self.held = set()
+        FakeI75.made.append((panel_type, color_order))
 
     def update(self, g=None):
         FakeI75.pushed.append(list(self.display.calls))
@@ -1200,6 +1204,26 @@ for m in ('sky.screen', 'sky.setup', 'sky.net'):
     sys.modules.pop(m, None)
 from sky import screen as scr   # noqa: E402
 
+with tempfile.TemporaryDirectory() as d:
+    pf = os.path.join(d, 'panel.txt')
+    check(scr.panel_settings(pf) == ('generic', 'rgb'), 'with no panel.txt the board uses generic panels, red-green-blue')
+    for text, want in (('fm6126a bgr\n', ('fm6126a', 'bgr')), ('GENERIC GRB', ('generic', 'grb')),
+                       ('junk', ('generic', 'rgb')), ('fm6126a purple', ('fm6126a', 'rgb'))):
+        with open(pf, 'w') as f:
+            f.write(text)
+        check(scr.panel_settings(pf) == want, 'panel.txt %r is read as %r' % (text.strip(), want))
+    real_file = scr.PANEL_FILE
+    scr.PANEL_FILE = pf
+    scr.panel_settings.__defaults__ = (pf,)
+    with open(pf, 'w') as f:
+        f.write('fm6126a gbr\n')
+    scr.Screen()
+    check(FakeI75.made[-1] == (FakeI75.PANEL_FM6126A, FakeI75.COLOR_ORDER_GBR),
+          'the board drives the panels the way the panel test saved')
+    scr.PANEL_FILE = real_file
+    scr.panel_settings.__defaults__ = (real_file,)
+check(not updater.safe_path('panel.txt') or 'panel.txt' not in json.load(open(os.path.join(ROOT, 'manifest.json')))['files'],
+      'panel.txt is never in the update list')
 s = scr.Screen()
 s.flight(logic.badge_of(dal), *logic.card(dal, 'MCO>ATL', 0)[:2], 0, logic.colour_of(dal))
 texts = [c[1] for c in s.g.calls if c[0] == 'text']

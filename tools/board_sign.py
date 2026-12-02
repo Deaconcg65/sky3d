@@ -20,6 +20,8 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True   # leave no compiled files in board/i75w
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', 'board', 'i75w'))
 KEY_FILE = os.path.join(ROOT, 'update_key.txt')

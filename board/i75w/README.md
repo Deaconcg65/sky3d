@@ -39,6 +39,8 @@ Files that updates replace:
   one the board draws the badge.
 
 The board's own settings live only on the board, in `config.json`. That file is never in this repository.
+`panel.txt`, written by `board/i75w_tests/sky_panel_test.py`, holds the panel chip and colour order (for example
+`generic rgb`); without it the board uses generic panels, red-green-blue. Updates never touch either file.
 
 `board/i75w_tests/` sits outside this folder on purpose, so updates never send the tests to a board:
 `sky_wifi_test.py` (Wi-Fi and one flight fetch, no panels needed) and `sky_panel_test.py` (panel order, colours,

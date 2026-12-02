@@ -11,6 +11,12 @@ GREEN = 0x40d060
 BRIGHT = 0.6     # the brightest any light gets, which keeps two 64x64 panels well inside a 4 amp power supply
 NIGHT = 0.25     # late at night
 
+# The panel chip and colour order this board's panels need, saved in /panel.txt by board/i75w_tests/sky_panel_test.py
+# once its screens look right (for example "generic rgb"). Without that file: generic panels, red-green-blue. The file
+# is never in the update list, so updates never change it.
+PANEL_FILE = '/panel.txt'
+ORDERS = ('rgb', 'rbg', 'grb', 'gbr', 'brg', 'bgr')
+
 WIDTH, HEIGHT = 128, 64
 LEFT = 42                 # the left third, for the logo or badge
 LOGO = 40                 # logos are 40 by 40 (see logic.LOGO_SIZE)
@@ -28,11 +34,28 @@ def soft(colour, level):
     return (int(r * level) << 16) | (int(g * level) << 8) | int(b * level)
 
 
+def panel_settings(path=PANEL_FILE):
+    """(panel chip, colour order) from /panel.txt: ('generic' or 'fm6126a', one of ORDERS)."""
+    chip, order = 'generic', 'rgb'
+    try:
+        with open(path) as f:
+            words = f.read().lower().split()
+    except (OSError, ValueError):
+        words = []
+    if words and words[0] in ('generic', 'fm6126a'):
+        chip = words[0]
+    if len(words) > 1 and words[1] in ORDERS:
+        order = words[1]
+    return chip, order
+
+
 class Screen:
-    def __init__(self, panel_type=None):
-        if panel_type is None:
-            panel_type = Interstate75.PANEL_GENERIC
-        self.i75 = Interstate75(display=Interstate75.DISPLAY_INTERSTATE75_128X64, panel_type=panel_type)
+    def __init__(self):
+        chip, order = panel_settings()
+        self.i75 = Interstate75(
+            display=Interstate75.DISPLAY_INTERSTATE75_128X64,
+            panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
+            color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
         self.g = self.i75.display
         self.level = BRIGHT
         self.shown = None

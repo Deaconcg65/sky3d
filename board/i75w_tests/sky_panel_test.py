@@ -10,6 +10,9 @@
 #
 # If the panels stay dark or show noise, change PANEL_TYPE below to "fm6126a" and run it again.
 # If red and blue (or other colours) are swapped on screen 2, change COLOUR_ORDER below and run it again.
+# If LEFT 1 shows on the right, swap the two panels' places (the cables stay as they are).
+# Every run saves PANEL_TYPE and COLOUR_ORDER on the board in panel.txt, which the board program reads, so the last
+# run that looked right is what the board uses.
 
 PANEL_TYPE = "generic"      # "generic" or "fm6126a"
 COLOUR_ORDER = "rgb"        # "rgb", "rbg", "grb", "gbr", "brg" or "bgr"
@@ -17,6 +20,9 @@ BRIGHT = 0.6                # the same cap the board program uses
 
 import time
 from interstate75 import Interstate75, SWITCH_A
+
+with open("/panel.txt", "w") as f:
+    f.write(PANEL_TYPE + " " + COLOUR_ORDER + "\n")
 
 i75 = Interstate75(
     display=Interstate75.DISPLAY_INTERSTATE75_128X64,
