@@ -26,7 +26,9 @@ Files that updates replace:
 - `sky/app.py` is the board's program: flights, weather, the clock, night dimming and the hourly look for updates.
 - `sky/logic.py` holds every decision: which flight is overhead, what the card says, the turns, the time zone, the
   ZIP lookup. `sky/web.py` is the setup page. Both run on a computer too, for the checks.
-- `sky/net.py` asks the internet for flights, routes and weather. `sky/screen.py` draws on the panels.
+- `sky/net.py` asks the internet for flights, routes and weather, through `sky/http.py`, the board's own HTTP/1.1
+  client. The firmware's requests module speaks HTTP/1.0, which the flight networks refuse (403 and 426 on the first
+  board test). `sky/updater.py` keeps an identical copy of that client. `sky/screen.py` draws on the panels.
   `sky/setup.py` runs setup mode. `sky/store.py` reads and writes the board's settings.
 - `zips.bin` is the ZIP code table, built by `tools/board_zips.py`.
 - `manifest.json` lists every file updates may replace, with its size and SHA-256, built by
@@ -87,8 +89,8 @@ and choose "Upload to /". Unplug the board and plug it in again to start.
 
 ## Where its data comes from
 
-The same as the Matrix Portal version: airplanes.live, then ADSB.lol, then adsb.fi for flights (or the house's own
-antenna first); adsb.im, then ADSB.lol for routes; the National Weather Service for weather; the time from the
+ADSB.lol, then adsb.fi, then airplanes.live for flights (or the house's own antenna first). On the first board test
+airplanes.live refused the board, so it is the last fallback; adsb.im, then ADSB.lol for routes; the National Weather Service for weather; the time from the
 Date those servers send. A flight network that refuses the board (403) is left alone for six hours and one that
 says it is busy (429) for two minutes, or as long as it asks up to an hour, while the next one answers. The order
 is NETWORKS in `sky/net.py`, an updatable file, so changing it is an ordinary update.

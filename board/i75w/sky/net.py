@@ -4,19 +4,20 @@ import json
 import time
 
 import network
-import requests
 
-from sky import logic
+from sky import http, logic
 
 AGENT = 'skypuppy3d-board/2 (+https://github.com/Deaconcg65/sky3d)'
 WEATHER = 'https://api.weather.gov/'
 
 # The free flight networks, in the order the board tries them. Each allows personal use and about one request a
 # second; the board asks once every 10 seconds. A 9 nautical mile circle is a little over 10 statute miles.
+# ADSB.lol comes first: on the first board test (December 1) it answered the board, while airplanes.live answered
+# 403 Forbidden even in HTTP/1.1, so airplanes.live is only the last fallback.
 NETWORKS = (
-    ('airplanes.live', 'https://api.airplanes.live/v2/point/%.4f/%.4f/9'),
     ('adsb.lol', 'https://api.adsb.lol/v2/point/%.4f/%.4f/9'),
     ('adsb.fi', 'https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/9'),
+    ('airplanes.live', 'https://api.airplanes.live/v2/point/%.4f/%.4f/9'),
 )
 REFUSED_WAIT = 6 * 3600     # a network that answers 403 (refused) is left alone this long
 BUSY_WAIT = 120             # one that answers 429 (too many requests) this long, or as long as it asks, up to an hour
@@ -98,10 +99,9 @@ class Net:
         headers = {'User-Agent': AGENT, 'Accept': 'application/json'}
         if body is not None:
             headers['Content-Type'] = 'application/json'
-        try:
-            return requests.request(method, url, data=body, headers=headers, timeout=timeout)
-        except TypeError:   # an older requests with no timeout
-            return requests.request(method, url, data=body, headers=headers)
+        # the board's own HTTP/1.1 client (sky/http.py): the firmware's requests speaks HTTP/1.0, which the flight
+        # networks refuse
+        return http.request(method, url, body, headers, timeout)
 
     def _json(self, method, url, body=None, timeout=8):
         r = None
@@ -119,7 +119,7 @@ class Net:
                             pass
                 return None
             return r.json()
-        except (OSError, ValueError, MemoryError):
+        except (OSError, ValueError, MemoryError, IndexError):
             return None
         finally:
             if r is not None:

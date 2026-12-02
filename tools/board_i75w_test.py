@@ -818,21 +818,60 @@ class FakeResponse:
         pass
 
 
+class FakeSock:
+    """A stand-in for a TLS connection. It hands the request to answer(host, request bytes), then gives back the
+    answer a few bytes at a time, as a slow network would."""
+
+    def __init__(self, host, answer, step=7):
+        self.host, self.answer, self.step = host, answer, step
+        self.sent, self.out, self.closed = b'', None, False
+
+    def write(self, data):
+        self.sent += bytes(data)
+        return len(data)
+
+    def read(self, n):
+        if self.out is None:
+            self.out = self.answer(self.host, self.sent)
+        data, self.out = self.out[:min(n, self.step)], self.out[min(n, self.step):]
+        return data
+
+    def close(self):
+        self.closed = True
+
+
+def http_answer(status, body, headers=(), chunked=False, chunk=5):
+    head = 'HTTP/1.1 %s\r\n' % status + ''.join('%s: %s\r\n' % kv for kv in headers)
+    if chunked:
+        parts = b''.join(b'%x;ext=1\r\n' % len(body[i:i + chunk]) + body[i:i + chunk] + b'\r\n'
+                         for i in range(0, len(body), chunk))
+        return (head + 'Transfer-Encoding: chunked\r\n\r\n').encode() + parts + b'0\r\nX-Trailer: 1\r\n\r\n'
+    return (head + 'Content-Length: %d\r\n\r\n' % len(body)).encode() + body
+
+
 def serve_updates(files, manifest=None):
-    """A stand-in for the requests module that serves the given files at the board's source."""
+    """A stand-in for the board's source on the far side of the updater's own HTTP/1.1 client. The list comes in
+    chunks, the files with Content-Length."""
     asked = []
     man = manifest if manifest is not None else {'files': {
         k: {'sha': __import__('hashlib').sha256(v).hexdigest(), 'size': len(v)} for k, v in files.items()}}
 
-    def get(url, headers=None, timeout=None):
-        asked.append(url)
-        path = url.split('/board/i75w/', 1)[-1] if '/board/i75w/' in url else url.rsplit('/', 1)[-1]
+    def answer(host, sent):
+        line = sent.split(b'\r\n', 1)[0].decode()
+        asked.append('https://' + host + line.split(' ')[1])
+        path = line.split(' ')[1].split('/board/i75w/', 1)[-1]
+        if not line.endswith(' HTTP/1.1') or b'\r\nHost: ' + host.encode() + b'\r\n' not in sent:
+            return http_answer('426 Upgrade Required', b'')
         if path == 'manifest.json':
-            return FakeResponse(200, json.dumps(man).encode())
+            return http_answer('200 OK', json.dumps(man).encode(), chunked=True, chunk=40)
         if path in files:
-            return FakeResponse(200, files[path])
-        return FakeResponse(404, b'')
-    return types.SimpleNamespace(get=get), asked
+            return http_answer('200 OK', files[path])
+        return http_answer('404 Not Found', b'')
+
+    def connect(host, port, secure, timeout):
+        assert secure and port == 443
+        return FakeSock(host, answer)
+    return connect, asked
 
 
 with tempfile.TemporaryDirectory() as drive:
@@ -844,7 +883,7 @@ with tempfile.TemporaryDirectory() as drive:
     old_man = {'files': {'sky/app.py': {'sha': 'c' * 64, 'size': 7}, 'sky/gone.py': {'sha': 'd' * 64, 'size': 3}}}
     write(drive, 'manifest.json', json.dumps(old_man))
     fake, asked = serve_updates({'sky/app.py': b'new app', 'sky/net.py': b'new net'})
-    sys.modules['requests'] = fake
+    updater._connect = fake
     check(updater.check() is True, 'a new version is downloaded and the board asks to restart')
     check(read(drive, 'sky/app.py.new') == 'new app' and read(drive, 'sky/net.py.new') == 'new net' and
           read(drive, 'sky/app.py') == 'old app', 'the new files wait beside the old ones')
@@ -864,15 +903,15 @@ with tempfile.TemporaryDirectory() as drive:
     write(drive, 'sky/app.py', 'old app')
     man = {'files': {'sky/app.py': {'sha': 'e' * 64, 'size': 7}}}
     fake, asked = serve_updates({'sky/app.py': b'new app'}, man)
-    sys.modules['requests'] = fake
+    updater._connect = fake
     check(updater.check() is False and read(drive, 'sky/app.py.new') is None and read(drive, 'update.todo') is None,
           'a download whose checksum does not match is thrown away')
     fake, asked = serve_updates({'sky/app.py': b'a much longer file than the list says'},
                                 {'files': {'sky/app.py': {'sha': 'e' * 64, 'size': 7}}})
-    sys.modules['requests'] = fake
+    updater._connect = fake
     check(updater.check() is False and read(drive, 'sky/app.py.new') is None, 'and so is one longer than listed')
     fake, asked = serve_updates({}, {'files': {}, 'moved_to': 'https://boards.skypuppy3d.com/i75w/'})
-    sys.modules['requests'] = fake
+    updater._connect = fake
     check(updater.check() is False and read(drive, 'update_from.txt') == 'https://boards.skypuppy3d.com/i75w/',
           'a list that says the files moved is followed from the next look')
     check(updater.source() == 'https://boards.skypuppy3d.com/i75w/', 'and the board asks the new address')
@@ -880,9 +919,93 @@ with tempfile.TemporaryDirectory() as drive:
     check(updater.source() == updater.DEFAULT_SOURCE, 'an address that is not allowed is never followed')
     os.remove(os.path.join(drive, 'update_from.txt'))
     fake, asked = serve_updates({}, {'files': {}, 'moved_to': 'https://evil.example.com/x/'})
-    sys.modules['requests'] = fake
+    updater._connect = fake
     check(updater.check() is False and read(drive, 'update_from.txt') is None, 'nor is a move to anywhere else')
-sys.modules.pop('requests', None)
+
+# ---------- the board's HTTP/1.1 client, in sky/http.py and the updater's own copy ----------
+from sky import http as httpmod   # noqa: E402
+
+src = open(os.path.join(ROOT, 'sky', 'http.py')).read()
+check(src[src.index('LINE_MOST = '):] in open(os.path.join(ROOT, 'sky', 'updater.py')).read(),
+      "the updater's copy of the HTTP client matches sky/http.py")
+for name, mod in (('sky/http.py', httpmod), ('sky/updater.py', updater)):
+    sent = []
+
+    def using(answer, step=7):
+        def connect(host, port, secure, timeout):
+            sock = FakeSock(host, answer, step)
+            sent.append(sock)
+            return sock
+        mod._connect = connect
+
+    using(lambda h, req: http_answer('200 OK', b'{"ac": [1, 2]}', [('Date', 'Wed, 02 Dec 2026 00:10:36 GMT')]))
+    r = mod.request('GET', 'https://api.adsb.lol/v2/point/41.3000/-73.3800/9', None, {'User-Agent': 'x'}, 5)
+    req = sent[-1].sent.decode()
+    check(req.startswith('GET /v2/point/41.3000/-73.3800/9 HTTP/1.1\r\nHost: api.adsb.lol\r\n') and
+          'Connection: close' in req and 'User-Agent: x' in req and req.endswith('\r\n\r\n'),
+          name + ': asks in HTTP/1.1 with Host and Connection: close')
+    check(r.status_code == 200 and r.headers.get('date', '').startswith('Wed') and r.json() == {'ac': [1, 2]},
+          name + ': reads an answer sent with Content-Length')
+    body = b'{"files": {"a": "' + b'x' * 300 + b'"}}'
+    using(lambda h, req: http_answer('200 OK', body, chunked=True, chunk=17), step=3)
+    check(mod.request('GET', 'https://h/x').json()['files']['a'] == 'x' * 300,
+          name + ': reads an answer sent in chunks, with chunk extensions and a trailer')
+    using(lambda h, req: b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nuntil the end')
+    check(mod.request('GET', 'https://h/x').content == b'until the end', name + ': reads to the end with no length')
+    using(lambda h, req: http_answer('200 OK', b'abcdefghij' * 10, chunked=True, chunk=13))
+    r = mod.request('GET', 'https://h/x')
+    pieces = []
+    while True:
+        piece = r.raw.read(8)
+        if not piece:
+            break
+        pieces.append(piece)
+    check(b''.join(pieces) == b'abcdefghij' * 10 and max(len(x) for x in pieces) <= 8,
+          name + ': streams a chunked answer a piece at a time, for downloads')
+    using(lambda h, req: http_answer('200 OK', b'{"ok": 1}'))
+    mod.request('POST', 'https://h/api/0/routeset', '{"planes": []}', {'Content-Type': 'application/json'})
+    check(sent[-1].sent.endswith(b'Content-Length: 14\r\n\r\n{"planes": []}'), name + ': sends a body with its length')
+    using(lambda h, req: http_answer('200 OK', b'0123456789')[:-4])
+    r = mod.request('GET', 'https://h/x')
+    try:
+        r.content
+        cut = False
+    except OSError:
+        cut = True
+    check(cut, name + ': an answer cut short is an error, not half a file')
+    using(lambda h, req: b'HTTP/1.1 200 OK\r\nX: ' + b'y' * 5000 + b'\r\n\r\n')
+    try:
+        mod.request('GET', 'https://h/x')
+        refused = False
+    except OSError:
+        refused = True
+    check(refused, name + ': a header line that never ends is refused')
+    using(lambda h, req: http_answer('403 Forbidden', b'no'))
+    check(mod.request('GET', 'https://h/x').status_code == 403, name + ': a refusal comes back as its code')
+    hosts = []
+
+    def moved(h, req):
+        hosts.append(h + req.split(b' ')[1].decode())
+        if len(hosts) == 1:
+            return http_answer('301 Moved Permanently', b'', [('Location', '/points/41.3,-73.38')])
+        return http_answer('200 OK', b'{"properties": {}}')
+    using(moved)
+    r = mod.request('GET', 'https://api.weather.gov/points/41.3000,-73.3800')
+    check(r.json() == {'properties': {}} and hosts[-1] == 'api.weather.gov/points/41.3,-73.38',
+          name + ': follows a redirect on the same site')
+    r.close()
+    check(sent[-2].closed and sent[-1].closed, name + ': the redirect\'s connection and the answer\'s are closed')
+    using(lambda h, req: http_answer('302 Found', b'', [('Location', 'http://plain.example.com/')]))
+    try:
+        mod.request('GET', 'https://h/x')
+        followed = True
+    except OSError:
+        followed = False
+    check(not followed, name + ': never follows a redirect to a plain http address')
+    using(lambda h, req: http_answer('302 Found', b'', [('Location', 'https://elsewhere.example.com/x')]))
+    check(mod.request('GET', 'https://h/x', None, None, 5, 0).status_code == 302,
+          name + ': with redirects off, a redirect is just an answer')
+updater._connect = lambda *a: (_ for _ in ()).throw(OSError('no network in the checks'))
 
 # ---------- stand-ins for Pimoroni's modules, for the screen, setup and internet code ----------
 class FakeGraphics:
@@ -1058,60 +1181,60 @@ answers = []
 
 def fake_request(method, url, data=None, headers=None, timeout=None):
     answers.append(url)
-    if 'airplanes.live' in url:
+    if 'adsb.lol' in url:
         raise OSError('no answer')
-    if 'adsb.lol/v2' in url:
+    if 'adsb.fi' in url:
         return FakeResponse(200, json.dumps({'ac': [{'hex': 'a1', 'flight': 'DAL1234', 'alt_baro': 5000,
                                                      'lat': 28.55, 'lon': -81.38}]}).encode(),
                             {'Date': 'Sun, 22 Nov 2026 15:04:05 GMT'})
     return FakeResponse(500, b'')
 
 
-sys.modules['requests'] = types.SimpleNamespace(request=fake_request)
 from sky import net as netmod   # noqa: E402
+netmod.http = types.SimpleNamespace(request=fake_request)
 
 nt = netmod.Net()
 got = nt.planes(28.5384, -81.3789)
-check(got and got[0]['flight'] == 'DAL1234' and nt.source == 'adsb.lol',
-      'when the first flight network does not answer, the next one is asked')
+check(got and got[0]['flight'] == 'DAL1234' and nt.source == 'adsb.fi' and 'adsb.lol' in answers[0],
+      'ADSB.lol is asked first, and when it does not answer the next network is')
 check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1] == 'Sun Nov 22',
       'the time of day comes from the answer\'s Date')
 answers.clear()
 nt.planes(28.5384, -81.3789)
-check('adsb.lol' in answers[0], 'the network that answered is asked first next time')
+check('adsb.fi' in answers[0], 'the network that answered is asked first next time')
 answers.clear()
 nt = netmod.Net()
 
 
 def refusing(method, url, data=None, headers=None, timeout=None):
     answers.append(url)
-    if 'airplanes.live' in url:
+    if 'adsb.lol' in url:
         return FakeResponse(403, b'Forbidden')
-    if 'adsb.lol/v2' in url:
-        return FakeResponse(429, b'', {'Retry-After': '300'})
     if 'adsb.fi' in url:
+        return FakeResponse(429, b'', {'Retry-After': '300'})
+    if 'airplanes.live' in url:
         return FakeResponse(200, json.dumps({'ac': [{'hex': 'a2', 'flight': 'AAL99', 'alt_baro': 9000,
                                                      'lat': 28.55, 'lon': -81.38}]}).encode())
     return FakeResponse(500, b'')
 
 
-sys.modules['requests'].request = refusing
+netmod.http.request = refusing
 got = nt.planes(28.5384, -81.3789)
-check(got and got[0]['flight'] == 'AAL99' and nt.source == 'adsb.fi',
+check(got and got[0]['flight'] == 'AAL99' and nt.source == 'airplanes.live',
       'a 403 from one flight network and a 429 from the next moves on to the third')
 check(nt.resting[0] - netmod.seconds() > 5 * 3600 and 250 < nt.resting[1] - netmod.seconds() <= 300,
       'the refusing network rests six hours, the busy one as long as it asked')
 answers.clear()
 nt.network = 0
 nt.planes(28.5384, -81.3789)
-check(answers and all('adsb.fi' in a for a in answers), 'resting networks are not asked again meanwhile')
+check(answers and all('airplanes.live' in a for a in answers), 'resting networks are not asked again meanwhile')
 nt.resting = [0, 0, 0]
 nt.network = 0
 answers.clear()
-sys.modules['requests'].request = lambda m, url, **k: (answers.append(url), FakeResponse(429, b'', {'Retry-After': '99999'}))[1]
+netmod.http.request = lambda m, url, *a, **k: (answers.append(url), FakeResponse(429, b'', {'Retry-After': '99999'}))[1]
 check(nt.planes(28.5384, -81.3789) is None and max(nt.resting) - netmod.seconds() <= 3600,
       'when every network is busy the board shows none and waits at most an hour for any')
-sys.modules['requests'].request = fake_request
+netmod.http.request = fake_request
 nt.wlan.state = -3
 check(nt.connect('Home', 'pw', timeout=1) is False and nt.why_not() == 'Wrong password',
       'a wrong Wi-Fi password is reported plainly')
