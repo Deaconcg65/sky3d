@@ -46,6 +46,20 @@ The board's own settings live only on the board, in `config.json`. That file is 
 `sky_wifi_test.py` (Wi-Fi and one flight fetch, no panels needed) and `sky_panel_test.py` (panel order, colours,
 power and a sample card).
 
+## Power
+
+One 5 volt 4 amp supply (2.1 mm barrel plug, centre positive) per board, one plug in the wall. A barrel splitter
+(one socket to two plugs) feeds both parts: one plug goes into the barrel jack adapter with screw terminals that
+holds the panels' red (+) and black (-) power wires, and the other goes through a barrel socket to USB-C plug
+adapter into the controller's USB-C port. The controller needs only a fraction of an amp. Adafruit rates each
+panel at up to 4 amps fully white at full brightness, but the board program caps brightness at 0.6 and never
+lights more than a small part of the screen, so the supply has plenty to spare; the panel test's all-white screen
+runs at half that cap for the same reason.
+
+Pimoroni's pages don't say whether the controller's screw terminals connect to its USB-C power, so they are not
+used as a power input. To use Thonny, unplug the USB-C adapter from the controller first and plug in the Mac's
+cable; never have both on the controller at once.
+
 ## Buttons
 
 - **A** held while plugging in: setup mode.
