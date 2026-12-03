@@ -8,8 +8,26 @@ WHITE = 0xffffff
 GREY = 0x9aa4b0
 AMBER = 0xffb000
 GREEN = 0x40d060
-BRIGHT = 0.6     # the brightest any light gets, which keeps two 64x64 panels well inside a 4 amp power supply
-NIGHT = 0.25     # late at night
+
+# Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
+# 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps. Current
+# rises with how bright the lights are, so capping every colour at MAX_LEVEL of full keeps even an all-white screen
+# at 8 x 0.4 = 3.2 amps, and with half an amp for the controller and its Wi-Fi the worst any screen can ask is
+# 3.7 amps of the 4. Nothing brighter than MAX_LEVEL ever reaches the panels, whatever is drawn.
+SUPPLY_AMPS = 4.0        # the board's one power supply
+PANEL_AMPS = 4.0         # Adafruit's figure for one 64x64 panel, every light white at full brightness
+PANELS = 2
+CONTROLLER_AMPS = 0.5    # the Interstate 75 W with Wi-Fi on, with room to spare
+MAX_LEVEL = 0.4          # the brightest any colour of any light gets, as a share of full
+
+
+def worst_amps(level):
+    """The most the board can draw with every light white at this level: the panels plus the controller."""
+    return PANELS * PANEL_AMPS * min(level, MAX_LEVEL) + CONTROLLER_AMPS
+
+
+BRIGHT = MAX_LEVEL   # by day
+NIGHT = 0.25         # late at night
 
 # The panel chip and colour order this board's panels need, saved in /panel.txt by board/i75w_tests/sky_panel_test.py
 # once its screens look right (for example "generic rgb"). Without that file: generic panels, red-green-blue. The file
@@ -70,11 +88,12 @@ class Screen:
             self.shown = None    # draw again at the new brightness
 
     def pen(self, colour, lift=True):
+        level = min(self.level, MAX_LEVEL)   # the power cap: see MAX_LEVEL
         if lift:
-            colour = soft(colour, self.level)
+            colour = soft(colour, level)
         else:
-            colour = (int(((colour >> 16) & 255) * self.level) << 16 | int(((colour >> 8) & 255) * self.level) << 8
-                      | int((colour & 255) * self.level))
+            colour = (int(((colour >> 16) & 255) * level) << 16 | int(((colour >> 8) & 255) * level) << 8
+                      | int((colour & 255) * level))
         self.g.set_pen(self.g.create_pen((colour >> 16) & 255, (colour >> 8) & 255, colour & 255))
 
     def _fits(self, text, width, font='bitmap8', scale=1):

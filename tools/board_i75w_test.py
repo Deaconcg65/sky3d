@@ -11,6 +11,7 @@ import ast
 import io
 import json
 import os
+import re
 import py_compile
 import socket
 import sys
@@ -1250,6 +1251,24 @@ check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(25
       'late at night everything is dimmer')
 s.clock('10:04 AM', 'Sun Nov 22')
 check(not s.g.off, 'the clock fits the panels')
+# power: one 5 volt 4 amp supply runs the controller and both panels, so no screen may ask more than it gives
+check(scr.worst_amps(1.0) <= scr.SUPPLY_AMPS - 0.25,
+      'every light white at the cap stays a quarter amp inside the supply (%.2f of %.1f amps)'
+      % (scr.worst_amps(1.0), scr.SUPPLY_AMPS))
+check(scr.BRIGHT <= scr.MAX_LEVEL and scr.NIGHT <= scr.MAX_LEVEL, 'day and night brightness are under the power cap')
+s.level = 1.0    # even if something set full brightness, the cap holds
+s.page('WHITE', ['WHITE'])
+s.flight(('ZZ', 0xffffff, ''), ['WHITE'], 'WHITE', 0, 0xffffff)
+pens = [c[1] for c in s.g.calls if c[0] == 'pen']
+check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
+      'no light goes past the power cap even at full brightness')
+s.level = scr.BRIGHT
+s.shown = None
+_pt = open(os.path.join(ROOT, '..', 'i75w_tests', 'sky_panel_test.py')).read()
+_pt_bright = float(re.search(r'^BRIGHT = ([0-9.]+)', _pt, re.M).group(1))
+check(_pt_bright == scr.MAX_LEVEL and re.search(r'^ALL_WHITE = BRIGHT\b', _pt, re.M) is not None
+      and 'level = min(level, BRIGHT)' in _pt,
+      "the panel test uses the board's power cap, all-white screen included")
 with tempfile.TemporaryDirectory() as drive:
     os.makedirs(os.path.join(drive, 'logos'))
     with open(os.path.join(drive, 'logos', 'dal.bin'), 'wb') as f:

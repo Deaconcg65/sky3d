@@ -48,17 +48,20 @@ power and a sample card).
 
 ## Power
 
-One 5 volt 4 amp supply (2.1 mm barrel plug, centre positive) per board, one plug in the wall. A barrel splitter
-(one socket to two plugs) feeds both parts: one plug goes into the barrel jack adapter with screw terminals that
-holds the panels' red (+) and black (-) power wires, and the other goes through a barrel socket to USB-C plug
-adapter into the controller's USB-C port. The controller needs only a fraction of an amp. Adafruit rates each
-panel at up to 4 amps fully white at full brightness, but the board program caps brightness at 0.6 and never
-lights more than a small part of the screen, so the supply has plenty to spare; the panel test's all-white screen
-runs at half that cap for the same reason.
+One 5 volt 4 amp supply (2.1 mm barrel plug, centre positive) per board, one plug in the wall, and nothing else.
+The supply plugs into the barrel jack adapter with screw terminals. The panels' red (+) and black (-) power wires
+go on its terminals, and a short red and black pair runs from the same terminals to the controller's + and - screw
+terminals. Pimoroni's getting-started guide says the Interstate 75 and its panels can be powered through those
+screw terminals, so the controller needs no USB power once it is built. The first time the board is plugged in with
+no Mac attached, the controller starting up confirms it.
 
-Pimoroni's pages don't say whether the controller's screw terminals connect to its USB-C power, so they are not
-used as a power input. To use Thonny, unplug the USB-C adapter from the controller first and plug in the Mac's
-cable; never have both on the controller at once.
+Adafruit rates each 64x64 panel at up to 4 amps with every light fully white, 8 amps for two. The board program
+caps every colour at 0.4 of full (MAX_LEVEL in sky/screen.py), so even an all-white screen asks 3.2 amps for the
+panels, and with half an amp for the controller the worst case is 3.7 of the supply's 4 amps. The panel test uses
+the same cap, and its all-white screen shows that worst case so the supply can be checked. Don't raise the cap.
+
+To load files with Thonny, plug the Mac's USB-C cable into the controller. Pimoroni recommends keeping the panels'
+supply connected while programming, so the panels don't draw from the Mac.
 
 ## Buttons
 

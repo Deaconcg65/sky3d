@@ -5,9 +5,8 @@
 #   Screen 1: which panel is which. LEFT 1 in red should be on the left, RIGHT 2 in green on the right, both the
 #             right way up, with a white frame all the way round.
 #   Screen 2: colour bars. They should read red, green, blue, white, yellow, cyan, magenta from left to right.
-#   Screen 3: every light white at half the board's brightness cap, to check the power supply holds steady. Half,
-#             because two panels fully white at the full cap could ask more than the 5 volt 4 amp supply gives; the
-#             board program never lights more than a small part of the screen.
+#   Screen 3: every light white at the board's brightness cap, the most power the board can ever ask (about
+#             3.2 amps for the panels), to check the 5 volt 4 amp supply holds steady.
 #   Screen 4: a sample flight card, laid out the way the board will show flights.
 #
 # If the panels stay dark or show noise, change PANEL_TYPE below to "fm6126a" and run it again.
@@ -18,8 +17,8 @@
 
 PANEL_TYPE = "generic"      # "generic" or "fm6126a"
 COLOUR_ORDER = "rgb"        # "rgb", "rbg", "grb", "gbr", "brg" or "bgr"
-BRIGHT = 0.6                # the same cap the board program uses
-ALL_WHITE = 0.3             # screen 3, every light at once: kept well inside one 5 volt 4 amp supply
+BRIGHT = 0.4                # the same cap the board program uses (MAX_LEVEL in sky/screen.py); never raise it
+ALL_WHITE = BRIGHT          # screen 3, every light at once: two panels at this cap stay inside one 5 volt 4 amp supply
 
 import time
 from interstate75 import Interstate75, SWITCH_A
@@ -38,6 +37,7 @@ print("Panels:", W, "by", H, "lights.", "Panel type:", PANEL_TYPE, "Colour order
 
 
 def pen(r, g_, b, level=BRIGHT):
+    level = min(level, BRIGHT)   # the power cap
     return g.create_pen(int(r * level), int(g_ * level), int(b * level))
 
 
@@ -91,7 +91,7 @@ def screen_colours():
 def screen_white():
     g.set_pen(pen(255, 255, 255, ALL_WHITE))
     g.clear()
-    print("Screen 3: every light white at half the brightness cap. It should stay steady, with no flicker or dimming.")
+    print("Screen 3: every light white at the brightness cap. It should stay steady, with no flicker or dimming.")
 
 
 def screen_card():
