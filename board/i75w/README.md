@@ -3,10 +3,10 @@
 The same flight board as `board/CIRCUITPY`, moved to a Pimoroni Interstate 75 W (RP2350) running Pimoroni's own
 MicroPython, with two Adafruit 64x64 panels (product 4732, 3 mm pitch) chained side by side: 128 by 64 lights.
 
-A flight card puts the airline's logo, or a badge in its colour with its two-letter code, in the left third, and
-three lines in the right two thirds that stay put: the flight number, the airline, and the height with a climbing or
-descending mark. The bottom line takes turns every 3 seconds: from and to, how far and which way from the board
-("2.3 mi NW of you"), and which way it flies and how fast ("Flying NE at 251 kt"). A flight overhead, within 3 miles
+A flight card is laid out like the American, United and Southwest boards Chris picked: the airline's logo (40 by 40
+lights), or a badge in its colour with its two-letter code, top left; three lines beside it that stay put (the flight
+number, the route's airport codes such as "SFO-JFK", and the aircraft type such as "Boeing 737-800"); and two
+full-width lines under it that take turns every 3 seconds (see "The two lines under the logo"). A flight overhead, within 3 miles
 and below 12,000 feet, takes over the screen until it has passed and for at least the owner's overhead time.
 
 When no flight is showing, the screens take turns: the weather now (a picture, the temperature, the words for it,
@@ -93,11 +93,20 @@ with its number in amber and how far and which way it is from the board ("412 mi
 airline often flies under that airline's callsign (Delta 5012 as EDV5012), so the box takes callsigns too. On the
 setup page an empty Wi-Fi password keeps the saved one, so changing the flights needs no password.
 
-## The bottom line
+## The two lines under the logo
 
-A flight card's bottom line shows the towns its airports serve ("Orlando > Atlanta") when they fit, otherwise the
-airport codes; then how far the flight is and which way from the board; then which way it is flying and how fast. A
-turn with nothing to say (no heading heard yet) is skipped.
+They take turns, a pair every 3 seconds: the two airports by name ("San Francisco Intl" and "John F Kennedy Intl"; a
+name too long for the line gives the town); "Departed ~4 hr ago" and "Arriving in ~1.5 hr"; the height with its
+climbing or descending mark and which way it flies how fast ("Flying NE at 251 kt"); the airline's full name and how
+far and which way it is from the board ("2.3 mi NW of you"). With no route known, the airline takes the second line
+beside the logo and the airport and time turns are skipped. The card time defaults to 12 seconds so all four show.
+
+The aircraft type comes from the free flight networks (adsb.lol and the others send the type code, such as B738).
+None of the free networks or route services send departure or arrival times, so the departed and arriving lines are
+estimates (the ~ says so) worked out from how far the plane is from each airport and its speed now. They show only
+when the route service sends the airports' positions, the plane is on the route and moving faster than 80 knots.
+For a stopping flight the card shows the leg it is flying now. Real scheduled and actual times need a paid feed
+such as FlightAware's.
 
 ## Weather
 

@@ -43,6 +43,20 @@ AIRLINES = {
     'ARG': ('AR', 'Aerolineas', 0x1c75bc), 'GLO': ('G3', 'GOL', 0xf58220), 'AZU': ('AD', 'Azul', 0x1b4f9c),
 }
 PLAIN = 0xb0b0b0   # aircraft with no airline
+# The airline's full name where the short one above is not it, for the line that names the airline.
+FULL_NAMES = {
+    'AAL': 'American Airlines', 'DAL': 'Delta Air Lines', 'UAL': 'United Airlines', 'JBU': 'JetBlue Airways',
+    'SWA': 'Southwest Airlines', 'NKS': 'Spirit Airlines', 'FFT': 'Frontier Airlines', 'ASA': 'Alaska Airlines',
+    'HAL': 'Hawaiian Airlines', 'AAY': 'Allegiant Air', 'MXY': 'Breeze Airways', 'VXP': 'Avelo Airlines',
+    'RPA': 'Republic Airways', 'EDV': 'Endeavor Air', 'ENY': 'Envoy Air', 'JIA': 'PSA Airlines',
+    'PDT': 'Piedmont Airlines', 'ASH': 'Mesa Airlines', 'QXE': 'Horizon Air', 'BAW': 'British Airways',
+    'VIR': 'Virgin Atlantic', 'CPA': 'Cathay Pacific', 'JAL': 'Japan Airlines', 'THY': 'Turkish Airlines',
+    'QTR': 'Qatar Airways', 'SIA': 'Singapore Airlines', 'ANZ': 'Air New Zealand', 'EIN': 'Aer Lingus',
+    'SWR': 'Swiss', 'EDW': 'Edelweiss Air', 'AUA': 'Austrian Airlines', 'TAP': 'TAP Air Portugal',
+    'BEL': 'Brussels Airlines', 'ARG': 'Aerolineas Argentinas', 'CMP': 'Copa Airlines', 'BWA': 'Caribbean Airlines',
+    'KAL': 'Korean Air', 'EVA': 'EVA Air', 'ELY': 'El Al', 'FDX': 'FedEx', 'GTI': 'Atlas Air',
+}
+
 
 
 def miles_between(lat1, lon1, lat2, lon2):
@@ -281,39 +295,90 @@ def route_text(answer):
     return '>'.join(codes)
 
 
-def route_names(answer):
-    """The same route by the towns its airports serve, as "Orlando>Atlanta", or '' when the service gave no names
-    for every airport on it. Only routes of two to four airports, and only plain letters."""
-    if not isinstance(answer, dict) or answer.get('plausible') in (False, 0):
-        return ''
-    aps = answer.get('_airports')
-    if not isinstance(aps, list) or not 2 <= len(aps) <= 4:
-        return ''
-    names = []
-    for a in aps:
-        if not isinstance(a, dict):
-            return ''
-        n = _text_words(a.get('location')) or _text_words(a.get('name'))
-        n = n.replace('>', ' ')
-        if not n:
-            return ''
-        names.append(n)
-    if names[0] == names[-1]:
-        return ''
-    return '>'.join(names)
+def airport_short(name, town=''):
+    """An airport's name short enough for a line: "San Francisco International Airport" becomes "San Francisco
+    Intl". A name still too long gives way to the town it serves."""
+    n = ' ' + _text_words(name) + ' '
+    for long_, short in ((' International ', ' Intl '), (' Airport ', ' '), (' Regional ', ' Rgnl '),
+                         (' Municipal ', ' Muni '), (' Field ', ' Fld '), (' Airfield ', ' ')):
+        n = n.replace(long_, short)
+    n = ' '.join(n.split())
+    town = _text_words(town)
+    if len(n) > BOTTOM_WIDTH and town:
+        return town[:BOTTOM_WIDTH + 4]
+    return n[:BOTTOM_WIDTH + 4]
 
 
-BOTTOM_WIDTH = 20    # letters that fit along the bottom line
+def route_airports(answer):
+    """The airports of a route answer, two to four, each {'code', 'name', 'lat', 'lon'} (lat and lon None when the
+    service sent no position), or [] when there is no route worth showing."""
+    if not route_text(answer) or not 2 <= len(answer['_airports']) <= 4:
+        return []
+    out = []
+    for a in answer['_airports']:
+        code = (_text(a.get('iata'), 3) or _text(a.get('icao'), 4)).upper()
+        lat, lon = _num(a.get('lat')), _num(a.get('lon'))
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            lat = lon = None
+        out.append({'code': code, 'name': airport_short(a.get('name'), a.get('location')) or code,
+                    'lat': lat, 'lon': lon})
+    return out
 
 
-def bottom_text(route, names=''):
-    """The bottom line of a flight card: the towns ("Orlando > Atlanta") when they fit, otherwise the airport codes
-    ("MCO > ATL"), or "Route not known", never a guess."""
-    if names:
-        spelled = names.replace('>', ' > ')
-        if len(spelled) <= BOTTOM_WIDTH:
-            return spelled
-    return route.replace('>', ' > ') if route else 'Route not known'
+def leg_for(airports, p):
+    """The leg of a route the flight is flying now: {'codes': 'SFO-JFK', 'from': name, 'to': name, 'a': (lat, lon)
+    or None, 'b': ...}. With airport positions, the leg it is closest to being on; without, the whole route."""
+    if len(airports) < 2:
+        return None
+    i, j = 0, len(airports) - 1
+    if len(airports) > 2 and all(x['lat'] is not None for x in airports) and p.get('lat') is not None:
+        best = None
+        for k in range(len(airports) - 1):
+            x, y = airports[k], airports[k + 1]
+            off = (miles_between(x['lat'], x['lon'], p['lat'], p['lon']) +
+                   miles_between(p['lat'], p['lon'], y['lat'], y['lon']) -
+                   miles_between(x['lat'], x['lon'], y['lat'], y['lon']))
+            if best is None or off < best:
+                best, i, j = off, k, k + 1
+    a, b = airports[i], airports[j]
+    return {'codes': a['code'] + '-' + b['code'], 'from': a['name'], 'to': b['name'],
+            'a': (a['lat'], a['lon']) if a['lat'] is not None else None,
+            'b': (b['lat'], b['lon']) if b['lat'] is not None else None}
+
+
+def duration_text(hours):
+    """ "25 min", "1.5 hr", "4 hr", "11 hr"."""
+    m = int(round(hours * 60))
+    if m < 55:
+        return '%d min' % max(5, int(round(m / 5.0)) * 5)
+    if hours < 10:
+        half = int(round(hours * 2)) / 2.0
+        return ('%d hr' % half) if half == int(half) else ('%.1f hr' % half)
+    return '%d hr' % int(round(hours))
+
+
+def times_lines(p, leg):
+    """("Departed ~4 hr ago", "Arriving in ~1.5 hr"), worked out from how far the flight is from the airports it
+    left and is going to and its speed now, or None when that cannot be done honestly (no airport positions, no
+    speed, or a flight that is not between the two). The ~ says these are estimates: the free networks send no
+    schedule or departure times."""
+    if not leg or not leg['a'] or not leg['b'] or p.get('lat') is None or not p.get('speed'):
+        return None
+    if p['speed'] < 80:
+        return None
+    a, b = leg['a'], leg['b']
+    total = miles_between(a[0], a[1], b[0], b[1])
+    gone = miles_between(a[0], a[1], p['lat'], p['lon'])
+    left = miles_between(p['lat'], p['lon'], b[0], b[1])
+    if gone + left > total * 1.25 + 30:
+        return None
+    mph = p['speed'] * 1.15078
+    first = 'Just departed' if gone < 8 else 'Departed ~%s ago' % duration_text(gone / mph)
+    second = 'Arriving now' if left < 8 else 'Arriving in ~%s' % duration_text(left / mph)
+    return first, second
+
+
+BOTTOM_WIDTH = 20    # letters that fit on a full-width line in the normal font
 
 
 def live_text(p):
@@ -376,18 +441,21 @@ def follow_list(text):
 
 # Short names for common aircraft type codes, for the airline page. Codes not listed show as they are (B738).
 TYPES = {
-    'A319': 'A319', 'A320': 'A320', 'A321': 'A321', 'A19N': 'A319neo', 'A20N': 'A320neo', 'A21N': 'A321neo',
-    'A332': 'A330-200', 'A333': 'A330-300', 'A339': 'A330-900', 'A359': 'A350-900', 'A35K': 'A350-1000',
-    'A388': 'A380', 'BCS1': 'A220-100', 'BCS3': 'A220-300', 'B712': '717', 'B737': '737-700', 'B738': '737-800',
-    'B739': '737-900', 'B38M': '737 MAX 8', 'B39M': '737 MAX 9', 'B752': '757-200', 'B753': '757-300',
-    'B762': '767-200', 'B763': '767-300', 'B764': '767-400', 'B772': '777-200', 'B77W': '777-300ER',
-    'B77L': '777-200LR', 'B744': '747-400', 'B748': '747-8', 'B788': '787-8', 'B789': '787-9', 'B78X': '787-10',
-    'MD11': 'MD-11', 'E170': 'E170', 'E75L': 'E175', 'E75S': 'E175', 'E190': 'E190', 'E195': 'E195',
+    'A319': 'Airbus A319', 'A320': 'Airbus A320', 'A321': 'Airbus A321', 'A19N': 'Airbus A319neo',
+    'A20N': 'Airbus A320neo', 'A21N': 'Airbus A321neo', 'A332': 'Airbus A330-200', 'A333': 'Airbus A330-300',
+    'A339': 'Airbus A330-900', 'A359': 'Airbus A350-900', 'A35K': 'Airbus A350-1000', 'A388': 'Airbus A380',
+    'BCS1': 'Airbus A220-100', 'BCS3': 'Airbus A220-300', 'B712': 'Boeing 717', 'B737': 'Boeing 737-700',
+    'B738': 'Boeing 737-800', 'B739': 'Boeing 737-900', 'B38M': 'Boeing 737 MAX 8', 'B39M': 'Boeing 737 MAX 9',
+    'B752': 'Boeing 757-200', 'B753': 'Boeing 757-300', 'B762': 'Boeing 767-200', 'B763': 'Boeing 767-300',
+    'B764': 'Boeing 767-400', 'B772': 'Boeing 777-200', 'B77W': 'Boeing 777-300ER', 'B77L': 'Boeing 777-200LR',
+    'B744': 'Boeing 747-400', 'B748': 'Boeing 747-8', 'B788': 'Boeing 787-8', 'B789': 'Boeing 787-9',
+    'B78X': 'Boeing 787-10', 'MD11': 'MD-11', 'E170': 'Embraer 170', 'E75L': 'Embraer 175', 'E75S': 'Embraer 175',
+    'E190': 'Embraer 190', 'E195': 'Embraer 195', 'E290': 'Embraer E190-E2', 'E295': 'Embraer E195-E2',
     'CRJ2': 'CRJ200', 'CRJ7': 'CRJ700', 'CRJ9': 'CRJ900', 'DH8D': 'Dash 8-400', 'AT72': 'ATR 72', 'AT76': 'ATR 72',
-    'C172': 'Cessna 172', 'C182': 'Cessna 182', 'SR22': 'Cirrus SR22', 'PA28': 'Piper PA-28', 'PC12': 'PC-12',
-    'C25C': 'Citation CJ4', 'C56X': 'Citation XLS', 'C68A': 'Latitude', 'C700': 'Longitude', 'CL35': 'Challenger',
-    'GLF4': 'Gulfstream IV', 'GLF5': 'Gulfstream V', 'GLF6': 'G650', 'E55P': 'Phenom 300', 'B06': 'Bell 206',
-    'EC35': 'H135', 'S76': 'S-76',
+    'C172': 'Cessna 172', 'C182': 'Cessna 182', 'SR22': 'Cirrus SR22', 'PA28': 'Piper PA-28', 'PC12': 'Pilatus PC-12',
+    'C25C': 'Citation CJ4', 'C56X': 'Citation XLS', 'C68A': 'Citation Latitude', 'C700': 'Citation Longitude',
+    'CL35': 'Challenger 350', 'GLF4': 'Gulfstream IV', 'GLF5': 'Gulfstream V', 'GLF6': 'Gulfstream G650',
+    'E55P': 'Phenom 300', 'B06': 'Bell 206', 'EC35': 'Airbus H135', 'S76': 'Sikorsky S-76',
 }
 LOGO_SIZE = 40       # a logo file is a 40 by 40 picture, 3 bytes a light (red, green, blue), row by row
 
@@ -423,18 +491,38 @@ def miles_text(p):
     return ('%s mi %s of you' % (far, d)) if d else ('%s mi away' % far)
 
 
-def card(p, route, phase, names=''):
-    """The flight card. The right two thirds hold three lines that stay put: the flight number, the airline (or the
-    aircraft for a plane with no airline), and the height with its climb mark. The bottom line takes turns, one
-    each phase: where it flies from and to (see bottom_text), how far it is and which way from the board, and which
-    way it is going and how fast. Returns (lines, bottom, climb)."""
+def full_name(p):
+    """The airline's full name ("American Airlines"), or '' for a plane with no airline."""
     a = airline_of(p)
-    who = a[1] if a else (type_name(p['type']) if p['type'] else 'Private')
-    lines = [flight_name(p), who, height_text(p) or 'Height not known']
-    turns = [t for t in (bottom_text(route, names), miles_text(p), live_text(p)) if t]
-    return lines, turns[phase % len(turns)], climb_of(p)
+    if not a:
+        return ''
+    prefix = p['flight'][:3]
+    return FULL_NAMES.get(prefix, a[1])
 
 
+def card(p, leg, phase):
+    """The flight card, laid out like the boards Chris liked: the logo on the left, three lines beside it, and two
+    full-width lines under it. The three lines stay put: the flight number, the route's airport codes ("SFO-JFK", or
+    the airline when the route is not known), and the aircraft type. The two lines under them take turns, one pair
+    each phase: the airports' names; departed and arriving estimates; the height (with the climb mark) and which way
+    it flies how fast; the airline's full name and how far and which way it is from the board. A turn with nothing
+    to show is skipped. leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
+    for the height, given only on the turn that shows it."""
+    a = airline_of(p)
+    second = leg['codes'] if leg else (a[1] if a else 'Private')
+    third = type_name(p['type']) if p['type'] else (height_text(p) or '')
+    lines = [flight_name(p), second, third]
+    turns = []
+    if leg:
+        turns.append(((leg['from'], leg['to']), 0))
+        t = times_lines(p, leg)
+        if t:
+            turns.append((t, 0))
+    turns.append(((height_text(p) or 'Height not known', live_text(p)), climb_of(p)))
+    who = full_name(p) or 'Private plane'
+    turns.append(((who, miles_text(p)), 0))
+    under, climb = turns[phase % len(turns)]
+    return lines, under, climb
 
 
 # ---------- the apps, taking turns ----------
@@ -449,7 +537,7 @@ class Rotation:
     each, closest first), then the weather now, the next few days, weather around the country, and the clock. An app
     with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
 
-    def __init__(self, card_seconds=9, screen_seconds=8, credit_seconds=4):
+    def __init__(self, card_seconds=12, screen_seconds=8, credit_seconds=4):
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
         self.city_page = 0
@@ -755,7 +843,7 @@ SETTINGS = (
     # config key, settings page field, limits, default
     ('range_miles', 'range', RANGE_MILES, int(NEARBY_MILES)),
     ('overhead_seconds', 'overhead', OVERHEAD_LIMITS, OVERHEAD_SECONDS),
-    ('card_seconds', 'card', CARD_LIMITS, 9),
+    ('card_seconds', 'card', CARD_LIMITS, 12),
     ('screen_seconds', 'screens', SCREEN_LIMITS, 8),
 )
 

@@ -48,8 +48,8 @@ ORDERS = ('rgb', 'rbg', 'grb', 'gbr', 'brg', 'bgr')
 WIDTH, HEIGHT = 128, 64
 LEFT = 42                 # the left third, for the logo or badge
 LOGO = 40                 # logos are 40 by 40 (see logic.LOGO_SIZE)
-LINE_Y = (2, 16, 30)      # the three card lines on the right
-BOTTOM_Y = 52             # the route strip along the bottom
+LINE_Y = (3, 17, 31)      # the three card lines beside the logo
+UNDER_Y = (44, 55)        # the two full-width lines under the logo
 
 
 def soft(colour, level):
@@ -187,27 +187,27 @@ class Screen:
 
     # ---------- what the apps show ----------
 
-    def flight(self, badge, lines, bottom, climb=0, colour=WHITE, flash=False, bottom_colour=GREY):
-        """A flight card. badge is (text, colour, logo file) from logic.badge_of; lines and bottom come from
-        logic.card: the flight number (in colour), the airline, and the height, which carries the climb mark. flash
-        outlines the card in white for a flight that has just come overhead."""
-        key = ('f', badge, tuple(lines), bottom, climb, colour, flash, bottom_colour)
+    def flight(self, badge, lines, under, climb=0, colour=WHITE, flash=False):
+        """A flight card, laid out like the boards Chris picked: the badge or logo top left, three lines beside it
+        (the flight number in colour, the route codes, the aircraft type) and two full-width lines under it, from
+        logic.card. climb puts the climb mark after the first line under the logo (the height turn). flash outlines
+        the card in white for a flight that has just come overhead."""
+        under = tuple(under) + ('', '')
+        key = ('f', badge, tuple(lines), under[:2], climb, colour, flash)
         if not self._start(key):
             return
         self._badge(badge[0], badge[1], badge[2])
         x = LEFT + 2
         width = WIDTH - x - 1
         for i, text in enumerate(lines[:3]):
-            c = colour if i == 0 else WHITE
-            w = width - 9 if (i == 2 and climb) else width
-            self.line(text, x, LINE_Y[i], w, c)
-            if i == 2 and climb:
+            self.line(text, x, LINE_Y[i], width, colour if i == 0 else (WHITE if i == 1 else GREY))
+        for i, text in enumerate(under[:2]):
+            w = WIDTH - 4 - (9 if (i == 0 and climb) else 0)
+            self.line(text, 2, UNDER_Y[i], w, WHITE if i == 0 else GREY)
+            if i == 0 and climb and text:
                 self.g.set_font('bitmap8')
                 tw = min(self.g.measure_text(text, 1), w)
-                self._climb_mark(climb, x + tw + 2, LINE_Y[i] + 1)
-        self.pen(0x303840, lift=False)
-        self.g.rectangle(0, BOTTOM_Y - 4, WIDTH, 1)
-        self.line(bottom, 2, BOTTOM_Y, WIDTH - 4, bottom_colour)
+                self._climb_mark(climb, 2 + tw + 2, UNDER_Y[i] + 1)
         if flash:
             self.pen(WHITE)
             self.g.rectangle(0, 0, WIDTH, 1)

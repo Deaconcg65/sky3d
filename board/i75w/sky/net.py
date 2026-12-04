@@ -218,13 +218,10 @@ class Net:
                 out.append(p)
         return out
 
-    def route(self, p):
+    def leg(self, p):
+        """The leg of its route this flight is flying (logic.leg_for), or None when the route is not known."""
         r = self.routes.get(p['flight'])
-        return r[0] if r else ''
-
-    def route_names(self, p):
-        r = self.routes.get(p['flight'])
-        return r[1] if r else ''
+        return logic.leg_for(r[0], p) if r else None
 
     def ask_routes(self, planes):
         """Ask the route services where a few of the flights on the screen are going, at most once a minute. Only
@@ -232,7 +229,7 @@ class Net:
         now = seconds()
         if now - self.routes_asked < 60:
             return
-        for k in [k for k, v in self.routes.items() if v[2] < now]:
+        for k in [k for k, v in self.routes.items() if v[1] < now]:
             del self.routes[k]
         want = []
         for p in planes:
@@ -251,7 +248,7 @@ class Net:
                         answers[x['callsign']] = x
                 for w in want:
                     a = answers.get(w['callsign'])
-                    self.routes[w['callsign']] = (logic.route_text(a), logic.route_names(a), now + 1800)
+                    self.routes[w['callsign']] = (logic.route_airports(a), now + 1800)
                 return
 
     # ---------- weather ----------

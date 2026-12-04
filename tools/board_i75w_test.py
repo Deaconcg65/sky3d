@@ -837,27 +837,73 @@ check(run_main(False, app_fails=True)[-1] == 'reset', 'a board program that stop
 
 # ---------- the flight card ----------
 dal = dict(plane(flight='DAL1234', t='B738'), alt=12500, speed=251, miles=2.34, climb=1200, track=45, dir='SW')
-lines, bottom, climb = logic.card(dal, 'MCO>ATL', 0)
-check(lines == ['DL1234', 'Delta', '12,500 ft'] and bottom == 'MCO > ATL' and climb == 1,
-      'the card: flight number, airline and height (with its climbing mark), and the route along the bottom')
-check([logic.card(dal, 'MCO>ATL', ph, 'Orlando>Atlanta')[1] for ph in range(4)] ==
-      ['Orlando > Atlanta', '2.3 mi SW of you', 'Flying NE at 251 kt', 'Orlando > Atlanta'],
-      'the bottom line takes turns: from and to, how far and which way, which way it flies and how fast')
-check(logic.card(dal, 'MCO>ATL', 1)[0] == lines, 'the three lines stay put while the bottom line turns')
-check(logic.card(dal, '', 0)[1] == 'Route not known', 'no route is said plainly, never guessed')
+ans = {'_airports': [{'iata': 'MCO', 'location': 'Orlando', 'name': 'Orlando International Airport'},
+                     {'iata': 'ATL', 'location': 'Atlanta', 'name': 'Hartsfield-Jackson'}]}
+leg = logic.leg_for(logic.route_airports(ans), dal)
+check(leg == {'codes': 'MCO-ATL', 'from': 'Orlando Intl', 'to': 'Hartsfield-Jackson', 'a': None, 'b': None},
+      'a route gives the leg: its codes and the airports by short name')
+lines, under, climb = logic.card(dal, leg, 0)
+check(lines == ['DL1234', 'MCO-ATL', 'Boeing 737-800'] and under == ('Orlando Intl', 'Hartsfield-Jackson') and
+      climb == 0, 'the card: flight number, route codes and aircraft type beside the logo, the airports under it')
+check([logic.card(dal, leg, ph)[1:] for ph in range(4)] ==
+      [(('Orlando Intl', 'Hartsfield-Jackson'), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
+       (('Delta Air Lines', '2.3 mi SW of you'), 0), (('Orlando Intl', 'Hartsfield-Jackson'), 0)],
+      'the two lines under the logo take turns: the airports, the height and speed (with the climb mark), the '
+      'airline and how far away; no departed line without airport positions')
+check(logic.card(dal, leg, 1)[0] == lines, 'the three lines beside the logo stay put while the lines under it turn')
+check(logic.card(dal, None, 0)[0] == ['DL1234', 'Delta', 'Boeing 737-800'] and
+      [logic.card(dal, None, ph)[1][0] for ph in range(2)] == ['12,500 ft', 'Delta Air Lines'],
+      'no route: the airline takes the second line, and no airports are guessed')
 down = dict(dal, climb=-800)
-check(logic.card(down, '', 1)[2] == -1 and logic.card(dict(dal, climb=100), '', 1)[2] == 0 and
-      logic.card(dict(dal, climb=None), '', 1)[2] == 0, 'descending, level and unknown climbs')
+check(logic.card(down, None, 0)[2] == -1 and logic.card(dict(dal, climb=100), None, 0)[2] == 0 and
+      logic.card(dict(dal, climb=None), None, 0)[2] == 0 and logic.card(dal, None, 1)[2] == 0,
+      'descending, level and unknown climbs, and the mark only on the height turn')
 gen = dict(plane(flight='N172SP', t='C172'), reg='N172SP')
-check(logic.card(gen, '', 0)[0] == ['N172SP', 'Cessna 172', '5,000 ft'], 'a plane with no airline names its type')
-check(logic.card(dict(gen, type=''), '', 0)[0] == ['N172SP', 'Private', '5,000 ft'], 'or says Private')
-check(logic.card(dict(dal, alt=None), '', 1)[0][2] == 'Height not known', 'no height is said plainly')
+check(logic.card(gen, None, 0)[0] == ['N172SP', 'Private', 'Cessna 172'] and
+      logic.card(gen, None, 1)[1][0] == 'Private plane', 'a plane with no airline says Private and names its type')
+check(logic.card(dict(gen, type=''), None, 0)[0] == ['N172SP', 'Private', '5,000 ft'], 'or its height with no type')
+check(logic.card(dict(dal, alt=None), None, 0)[1][0] == 'Height not known', 'no height is said plainly')
 bare = dict(dal, track=None, speed=None, dir='')
-check([logic.card(bare, 'MCO>ATL', ph)[1] for ph in range(3)] == ['MCO > ATL', '2.3 mi away', 'MCO > ATL'],
-      'a turn with nothing to say is skipped')
+check([logic.card(bare, leg, ph)[1] for ph in range(3)] ==
+      [('Orlando Intl', 'Hartsfield-Jackson'), ('12,500 ft', ''), ('Delta Air Lines', '2.3 mi away')],
+      'a line with nothing to say is left blank')
+# airports with positions: the leg it is on, and departed and arriving estimates
+placed = {'_airports': [{'iata': 'MCO', 'name': 'Orlando International Airport', 'lat': 28.43, 'lon': -81.31},
+                        {'iata': 'ATL', 'name': 'Hartsfield-Jackson Atlanta International Airport',
+                         'location': 'Atlanta', 'lat': 33.64, 'lon': -84.43}]}
+mid = dict(dal, lat=31.0, lon=-82.9, speed=450)
+pleg = logic.leg_for(logic.route_airports(placed), mid)
+check(pleg['to'] == 'Atlanta' and pleg['a'] == (28.43, -81.31), 'an airport name too long for a line gives its town')
+t = logic.times_lines(mid, pleg)
+check(t and t[0].startswith('Departed ~') and t[0].endswith(' ago') and t[1].startswith('Arriving in ~') and
+      all(len(x) <= logic.BOTTOM_WIDTH for x in t), 'departed and arriving, marked as estimates, fit a line')
+check([logic.card(mid, pleg, ph)[1] for ph in range(5)][1] == t, 'with airport positions the times take a turn')
+check(logic.times_lines(dict(mid, lat=28.44, lon=-81.32), pleg)[0] == 'Just departed' and
+      logic.times_lines(dict(mid, lat=33.63, lon=-84.42), pleg)[1] == 'Arriving now', 'just off and nearly there')
+check(logic.times_lines(dict(mid, speed=None), pleg) is None and logic.times_lines(dict(mid, speed=40), pleg) is None
+      and logic.times_lines(dict(mid, lat=45.0, lon=-70.0), pleg) is None and logic.times_lines(mid, leg) is None
+      and logic.times_lines(mid, None) is None,
+      'no times without a speed, when slow, when off the route, or without airport positions')
+check([logic.duration_text(h) for h in (0.05, 0.4, 0.93, 1.5, 4.1, 11.4)] ==
+      ['5 min', '25 min', '1 hr', '1.5 hr', '4 hr', '11 hr'], 'how long reads plainly')
+three = logic.route_airports({'_airports': [{'iata': 'AAA', 'lat': 0, 'lon': 0}, {'iata': 'BBB', 'lat': 0, 'lon': 10},
+                                            {'iata': 'CCC', 'lat': 0, 'lon': 20}]})
+check(logic.leg_for(three, dict(mid, lat=0.1, lon=15))['codes'] == 'BBB-CCC' and
+      logic.leg_for(three, dict(mid, lat=0.1, lon=4))['codes'] == 'AAA-BBB', 'a stopping flight shows the leg it is on')
+check(logic.leg_for(logic.route_airports({'_airports': [{'iata': 'AAA'}, {'iata': 'BBB'}, {'iata': 'CCC'}]}),
+                    mid)['codes'] == 'AAA-CCC', 'without positions, first to last')
+check(logic.route_airports({'_airports': [{'iata': 'MCO', 'lat': 'x', 'lon': 200}, {'iata': 'ATL'}]})[0]['lat'] is None
+      and logic.route_airports(None) == [] and logic.route_airports({'_airports': [{'iata': 'MCO'}, {'iata': 'MCO'}]})
+      == [] and logic.route_airports({'plausible': False, '_airports': ans['_airports']}) == [],
+      'bad positions are dropped; no route for nothing, a loop, or one the service doubts')
+check(logic.airport_short('San Francisco International Airport') == 'San Francisco Intl' and
+      logic.airport_short('Dallas/Fort Worth International Airport', 'Dallas-Fort Worth') == 'Dallas-Fort Worth' and
+      logic.airport_short('<b>Bad\nName</b>') == '<b>Bad Name</b>'[:24], 'airport names made short')
+check(logic.full_name(dict(dal, flight='SWA12')) == 'Southwest Airlines' and logic.full_name(gen) == '',
+      "the airline's full name")
 check(logic.badge_of(dal) == ('DL', 0xc8102e, 'logos/dal.bin'), 'an airline badge: its code, colour and logo file')
 check(logic.badge_of(gen) == ('C172', logic.PLAIN, ''), 'anything else shows its type and no logo')
-check(logic.type_name('B77W') == '777-300ER' and logic.type_name('ZZZZ') == 'ZZZZ', 'aircraft type names')
+check(logic.type_name('B77W') == 'Boeing 777-300ER' and logic.type_name('ZZZZ') == 'ZZZZ', 'aircraft type names')
 check(logic.miles_text(dict(dal, miles=12.6)) == '13 mi SW of you' and
       logic.miles_text(dict(dal, miles=12.6, dir='')) == '13 mi away', 'far flights in whole miles')
 got = logic.planes_from({'ac': [{'hex': 'a', 'flight': 'DAL1', 'alt_baro': 3000, 'baro_rate': -960,
@@ -1297,22 +1343,25 @@ with tempfile.TemporaryDirectory() as d:
 check(not updater.safe_path('panel.txt') or 'panel.txt' not in json.load(open(os.path.join(ROOT, 'manifest.json')))['files'],
       'panel.txt is never in the update list')
 s = scr.Screen()
-s.flight(logic.badge_of(dal), *logic.card(dal, 'MCO>ATL', 0)[:2], 0, logic.colour_of(dal))
+s.flight(logic.badge_of(dal), *logic.card(dal, leg, 0)[:2], 0, logic.colour_of(dal))
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
-check('DL' in texts and 'DL1234' in texts and 'MCO > ATL' in texts, 'a flight card draws the badge, lines and route')
+check('DL' in texts and 'DL1234' in texts and 'MCO-ATL' in texts and 'Orlando Intl' in texts and
+      'Hartsfield-Jackson' in texts, 'a flight card draws the badge, the lines beside it and the two under it')
+check(all(c[3] >= scr.UNDER_Y[0] and c[2] < scr.LEFT for c in s.g.calls if c[0] == 'text' and
+          c[1] in ('Orlando Intl', 'Hartsfield-Jackson')), 'the two lines under the logo run the full width')
 check(not s.g.off, 'nothing on the flight card runs off the panels')
 check(any(c[0] == 'text' and c[1] == 'DL1234' and c[2] >= scr.LEFT for c in s.g.calls) and
       all(c[2] < scr.LEFT for c in s.g.calls if c[0] == 'text' and c[1] == 'DL'),
       'the badge sits in the left third and the flight in the right two thirds')
 n = len(FakeI75.pushed)
-s.flight(logic.badge_of(dal), *logic.card(dal, 'MCO>ATL', 0)[:2], 0, logic.colour_of(dal))
+s.flight(logic.badge_of(dal), *logic.card(dal, leg, 0)[:2], 0, logic.colour_of(dal))
 check(len(FakeI75.pushed) == n, 'the same card is not drawn again')
-s.flight(logic.badge_of(dal), *logic.card(dal, '', 1)[:2], 1, logic.colour_of(dal), True)
+s.flight(logic.badge_of(dal), *logic.card(dal, leg, 1)[:2], 1, logic.colour_of(dal), True)
 tri = [c for c in s.g.calls if c[0] == 'tri']
-check(tri and all(scr.LINE_Y[2] <= c[2] <= scr.LINE_Y[2] + 8 for c in tri) and not s.g.off,
-      'the climb mark sits on the height line, and the flash draws')
+check(tri and all(scr.UNDER_Y[0] <= c[2] <= scr.UNDER_Y[0] + 8 for c in tri) and not s.g.off,
+      'the climb mark sits after the height, and the flash draws')
 s.flight(('C172', logic.PLAIN, ''), ['A very long callsign line', 'Something long as well', 'And a third one'],
-         'KORL > KMCO > KTPA > KJAX > KATL', 0)
+         ('Dallas-Fort Worth International', 'Departed ~11 hr ago and more'), 0)
 check(not s.g.off, 'long lines are made smaller or cut so they stay on the panels')
 pens = [c[1] for c in s.g.calls if c[0] == 'pen']
 check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.BRIGHT),
@@ -1331,7 +1380,7 @@ check(scr.worst_amps(1.0) <= scr.SUPPLY_AMPS - 0.25,
 check(scr.BRIGHT <= scr.MAX_LEVEL and scr.NIGHT <= scr.MAX_LEVEL, 'day and night brightness are under the power cap')
 s.level = 1.0    # even if something set full brightness, the cap holds
 s.page('WHITE', ['WHITE'])
-s.flight(('ZZ', 0xffffff, ''), ['WHITE'], 'WHITE', 0, 0xffffff)
+s.flight(('ZZ', 0xffffff, ''), ['WHITE'], ('WHITE', 'WHITE'), 0, 0xffffff)
 pens = [c[1] for c in s.g.calls if c[0] == 'pen']
 check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
       'no light goes past the power cap even at full brightness')
@@ -1349,14 +1398,14 @@ with tempfile.TemporaryDirectory() as drive:
     real_open = open
     scr.open = lambda p, *a, **k: real_open(os.path.join(drive, p.lstrip('/')), *a, **k)
     s.night(False)
-    s.flight(logic.badge_of(dal), ['DL1234'], 'MCO > ATL', 0, logic.colour_of(dal))
+    s.flight(logic.badge_of(dal), ['DL1234'], ('MCO', 'ATL'), 0, logic.colour_of(dal))
     px = [c for c in s.g.calls if c[0] == 'px']
     check(len(px) == 1600 and all(0 < x <= 40 and 1 < y <= 42 for _, x, y in px),
           'a logo file is drawn 40 by 40 in the left third')
     with open(os.path.join(drive, 'logos', 'dal.bin'), 'wb') as f:
         f.write(b'short')
     s.logo_name = None
-    s.flight(logic.badge_of(dal), ['DL1234 '], 'MCO > ATL', 0, logic.colour_of(dal))
+    s.flight(logic.badge_of(dal), ['DL1234 '], ('MCO', 'ATL'), 0, logic.colour_of(dal))
     check(not [c for c in s.g.calls if c[0] == 'px'] and 'DL' in [c[1] for c in s.g.calls if c[0] == 'text'],
           'a broken logo file falls back to the badge')
     del scr.open
@@ -1494,21 +1543,7 @@ check(logic.follow_list('') == ([], ''), 'following nothing is fine')
 check(logic.follow_list('DL1, DL2, DL3, DL4')[0] == [] and 'three' in logic.follow_list('DL1, DL2, DL3, DL4')[1],
       'a fourth flight is refused')
 check(logic.follow_list('DL1234, <b>')[0] == [] and logic.follow_list('DL1234, <b>')[1], 'a bad entry is refused')
-ans = {'_airports': [{'iata': 'MCO', 'location': 'Orlando', 'name': 'Orlando International Airport'},
-                     {'iata': 'ATL', 'location': 'Atlanta', 'name': 'Hartsfield-Jackson'}]}
-check(logic.route_names(ans) == 'Orlando>Atlanta' and logic.route_text(ans) == 'MCO>ATL',
-      'a route gives the towns as well as the airport codes')
-check(logic.route_names({'_airports': [{'name': 'Vancouver Intl'}, {'location': 'Seattle'}]}) ==
-      'Vancouver Intl>Seattle', 'an airport with no town uses its name')
-check(logic.route_names({'_airports': [{'location': 'Orlando'}, {}]}) == '' and
-      logic.route_names({'_airports': [{'location': 'A'}, {'location': 'A'}]}) == '' and
-      logic.route_names({'plausible': False, '_airports': ans['_airports']}) == '' and
-      logic.route_names(None) == '', 'no towns for a route with a gap, a loop, or one the service doubts')
-check(logic.route_names({'_airports': [{'location': 'A>B'}, {'location': 'C'}]}) == 'A B>C',
-      'a town name cannot add a stop')
-check(logic.bottom_text('MCO>ATL', 'Orlando>Atlanta') == 'Orlando > Atlanta', 'the bottom line spells the towns')
-check(logic.bottom_text('FLL>ATL', 'Fort Lauderdale>Atlanta') == 'FLL > ATL', 'towns too long for it give codes')
-check(logic.bottom_text('', '') == 'Route not known', 'no route is said plainly')
+check(logic.route_text(ans) == 'MCO>ATL', 'a route reads its airport codes')
 close = dict(plane(miles=2.0), track=45, climb=1800)
 check(logic.live_text(close) == 'Flying NE at 250 kt', 'which way it flies and how fast')
 check(all(logic.live_text(dict(close, track=t, speed=v)).startswith('Flying ' + logic.compass(t)) and
@@ -1520,7 +1555,7 @@ check(logic.live_text(dict(close, track=None)) == 'Speed 250 kt' and
 check(logic.compass(logic.bearing(0, 0, 1, 0)) == 'N' and logic.compass(logic.bearing(0, 0, 0, 1)) == 'E' and
       logic.compass(logic.bearing(0, 0, -1, -1)) == 'SW' and logic.compass(None) == '', 'compass directions')
 far = dict(plane(miles=412.4), dir='NW')
-check(logic.card(far, '', 1)[1] == '412 mi NW of you' and logic.miles_text(dict(far, miles=1234.0)) ==
+check(logic.card(far, None, 1)[1][1] == '412 mi NW of you' and logic.miles_text(dict(far, miles=1234.0)) ==
       '1,234 mi NW of you', 'a followed flight far away says how far and which way')
 check(logic.miles_text(plane(miles=3.24)) == '3.2 mi away', 'a flight with no direction still says how far away')
 got = logic.planes_from({'ac': [{'hex': 'a1', 'flight': 'DAL1 ', 'lat': 29.55, 'lon': -81.38, 'track': 270,
@@ -1569,8 +1604,8 @@ nt.followed['DAL1234'] = (nt.followed['DAL1234'][0], netmod.seconds() - netmod.F
 check(nt.follow(28.54, -81.38, ['DAL1234', 'UAL9']) == [], 'a followed flight not heard of lately leaves the screen')
 check(nt.follow(28.54, -81.38, []) == [] and nt.followed == {}, 'flights no longer followed are forgotten')
 nt.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4)])
-check(nt.route({'flight': 'DAL1234'}) == 'MCO>ATL' and nt.route_names({'flight': 'DAL1234'}) == 'Orlando>Atlanta',
-      'routes are kept with their towns')
+check(nt.leg(dict(plane(), flight='DAL1234'))['codes'] == 'MCO-ATL' and nt.leg(dict(plane(), flight='UAL9')) is None,
+      'routes are kept with their airports, and a flight with none has no leg')
 
 good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'follow': 'DL1234, ua455'},
                             lookup)
@@ -1660,10 +1695,10 @@ check('board/i75w/logos/' in open(os.path.join(ROOT, '..', '..', '.gitignore')).
 
 
 # ---------- the owner's settings (December 4) ----------
-check(logic.board_settings({}) == {'range_miles': 10, 'overhead_seconds': 20, 'card_seconds': 9, 'screen_seconds': 8},
+check(logic.board_settings({}) == {'range_miles': 10, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
       'settings start at 10 miles, 20 seconds overhead, 9 seconds a flight, 8 seconds a screen')
 check(logic.board_settings({'range_miles': 25, 'overhead_seconds': 4, 'card_seconds': True, 'screen_seconds': '12'})
-      == {'range_miles': 25, 'overhead_seconds': 20, 'card_seconds': 9, 'screen_seconds': 8},
+      == {'range_miles': 25, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
       'saved settings outside their limits, or not whole numbers, fall back to the defaults')
 check(logic.read_settings({'range': '15', 'overhead': '45', 'card': '12', 'screens': ''}) ==
       ({'range_miles': 15, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 8}, ''),

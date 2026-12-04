@@ -12,7 +12,7 @@ import machine
 from sky import logic, store, updater, web
 from sky.screen import Screen, WHITE, GREY, AMBER
 
-VERSION = '3'
+VERSION = '4'
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 UPDATE_EVERY = 60 * 60
@@ -175,9 +175,9 @@ while True:
         if now < address_until:
             show_address(0 if address_until - now > ADDRESS_SECONDS // 2 or now - started < STARTUP_ADDRESS else 1)
         elif over:
-            lines, bottom, climb = logic.card(over, net.route(over), phase, net.route_names(over))
+            lines, under, climb = logic.card(over, net.leg(over), phase)
             flash = now - overhead.since < 3 and now % 2 == 0
-            screen.flight(logic.badge_of(over), lines, bottom, climb, logic.colour_of(over), flash, WHITE)
+            screen.flight(logic.badge_of(over), lines, under, climb, logic.colour_of(over), flash)
             was_overhead = True
         else:
             if was_overhead:
@@ -194,9 +194,9 @@ while True:
             kind, i = turns.frame(now, shown, have, len(far))
             if kind == 'flight' or kind == 'follow':
                 p = shown[i] if kind == 'flight' else far[i]
-                lines, bottom, climb = logic.card(p, net.route(p), phase, net.route_names(p))
+                lines, under, climb = logic.card(p, net.leg(p), phase)
                 # a followed flight's number shows in amber, a nearby one's in its airline's colour
-                screen.flight(logic.badge_of(p), lines, bottom, climb, AMBER if kind == 'follow' else logic.colour_of(p))
+                screen.flight(logic.badge_of(p), lines, under, climb, AMBER if kind == 'follow' else logic.colour_of(p))
             elif kind == 'weather':
                 screen.weather_now(weather)
             elif kind == 'forecast':
