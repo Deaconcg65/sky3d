@@ -69,11 +69,14 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               val('zip', old.get('zip', '')) + '"><div class="row">' +
               _number('range', 'Show flights within', val('range', str(nums['range_miles'])), logic.RANGE_MILES,
                       'miles') +
+              _number('planes', 'Flights to show', val('planes', str(nums['max_planes'])), logic.PLANES_LIMITS,
+                      'the nearest ones') +
+              '</div><div class="row">' +
               _number('overhead', 'Overhead flight stays', val('overhead', str(nums['overhead_seconds'])),
                       logic.OVERHEAD_LIMITS, 'seconds, at least') +
-              '</div><div class="row">' +
               _number('card', 'Each flight shows', val('card', str(nums['card_seconds'])), logic.CARD_LIMITS,
                       'seconds') +
+              '</div><div class="row">' +
               _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
                       logic.SCREEN_LIMITS, 'seconds each') +
               '</div><label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'

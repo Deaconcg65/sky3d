@@ -157,10 +157,13 @@ Once the board is on the home Wi-Fi it serves the same page there, so nobody has
 On a phone on the same Wi-Fi, open **http://skypuppy3d.local**. Or press button **A**: the board shows its address
 and a code for 30 seconds (and for 12 seconds each time it starts); point the camera at the code and tap the link.
 
-- **Flights** tab: ZIP code, how far out to show flights (2 to 25 miles, 10 to start), how long a flight overhead
-  stays (5 to 120 seconds, 20 to start), how long each flight card shows (5 to 30, 9 to start), how long the clock and
+- **Flights** tab: ZIP code, how far out to show flights (2 to 25 miles, 10 to start), how many flights to show
+  (the nearest 1 to 10, 5 to start), how long a flight overhead
+  stays (5 to 120 seconds, 20 to start), how long each flight card shows (5 to 30, 12 to start), how long the clock and
   each weather screen shows (5 to 30, 8 to start), flights to follow, and a house antenna.
 - **Wi-Fi** tab: the network and its password. Leave the password empty to keep it.
+  The board keeps only those nearest flights while it reads the flight list, one aircraft at a time, so a busy
+  sky (100 or more aircraft within 25 miles near New York) never has to fit in its memory at once.
 - **Help** tab: how to get back to the page, and how to move the board to a new Wi-Fi.
 
 Saving restarts the board with the new settings. The page only answers when it is asked for as skypuppy3d.local or

@@ -957,6 +957,9 @@ class FakeResponse:
         self.status_code, self.body, self.headers = status, body, headers or {}
         self.raw = io.BytesIO(body)
 
+    def read(self, n=1024):
+        return self.raw.read(min(n, 13))     # a few bytes at a time, as a slow network gives them
+
     def json(self):
         return json.loads(self.body)
 
@@ -1727,23 +1730,85 @@ check('board/i75w/logos/' in open(os.path.join(ROOT, '..', '..', '.gitignore')).
 
 
 # ---------- the owner's settings (December 4) ----------
-check(logic.board_settings({}) == {'range_miles': 10, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
-      'settings start at 10 miles, 20 seconds overhead, 9 seconds a flight, 8 seconds a screen')
-check(logic.board_settings({'range_miles': 25, 'overhead_seconds': 4, 'card_seconds': True, 'screen_seconds': '12'})
-      == {'range_miles': 25, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
+check(logic.board_settings({}) == {'range_miles': 10, 'max_planes': 5, 'overhead_seconds': 20, 'card_seconds': 12,
+                                   'screen_seconds': 8},
+      'settings start at 10 miles, the nearest 5 flights, 20 seconds overhead, 12 seconds a flight, 8 a screen')
+check(logic.board_settings({'range_miles': 25, 'max_planes': 11, 'overhead_seconds': 4, 'card_seconds': True,
+                            'screen_seconds': '12'})
+      == {'range_miles': 25, 'max_planes': 5, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
       'saved settings outside their limits, or not whole numbers, fall back to the defaults')
-check(logic.read_settings({'range': '15', 'overhead': '45', 'card': '12', 'screens': ''}) ==
-      ({'range_miles': 15, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 8}, ''),
+check(logic.read_settings({'range': '15', 'planes': '8', 'overhead': '45', 'card': '12', 'screens': ''}) ==
+      ({'range_miles': 15, 'max_planes': 8, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 8}, ''),
       'the settings page\'s numbers are read, and an empty box keeps the default')
-for field, value in (('range', '30'), ('range', '1'), ('overhead', '200'), ('card', 'ten'), ('screens', '-5'),
+for field, value in (('planes', '11'), ('planes', '0'), ('range', '30'), ('range', '1'), ('overhead', '200'), ('card', 'ten'), ('screens', '-5'),
                      ('range', '1e3'), ('overhead', '12345')):
     got, err = logic.read_settings({field: value})
     check(got is None and 'from' in err, 'a setting of %s=%s is refused with its limits' % (field, value))
 check(logic.search_radius(10) == 9 and logic.search_radius(25) == 22 and logic.search_radius(2) == 2,
       'the circle asked for covers the range in nautical miles')
 spread = [plane('r%d' % i, miles=m) for i, m in enumerate((1, 4, 9, 14, 24))]
-check([p['hex'] for p in logic.nearby(spread, 5)] == ['r0', 'r1'] and len(logic.nearby(spread, 25)) == 4,
-      'the range sets which flights show, closest four at most')
+check([p['hex'] for p in logic.nearby(spread, 5)] == ['r0', 'r1'] and len(logic.nearby(spread, 25)) == 5 and
+      len(logic.nearby(spread, 25, 3)) == 3,
+      'the range sets which flights show, the nearest five unless set otherwise')
+
+
+# ---------- only the nearest few are kept while the flight list is read (December 4) ----------
+def busy_sky(n=150):
+    import random
+    rnd = random.Random(7)
+    rows = []
+    for i in range(n):
+        a = {'hex': 'a%05x' % i, 'flight': 'TST%d   ' % i, 't': 'B738', 'r': 'N%dQ' % i,
+             'lat': 40.64 + rnd.uniform(-0.35, 0.35), 'lon': -73.78 + rnd.uniform(-0.45, 0.45),
+             'alt_baro': 'ground' if i % 9 == 0 else rnd.randint(500, 38000), 'gs': 250.5, 'track': 90.1,
+             'mlat': [], 'tisb': [], 'nav_modes': ['autopilot', 'tcas'], 'seen_pos': 1.2, 'dbFlags': 0,
+             'lastPosition': {'lat': 40.6, 'lon': -73.7, 'seen_pos': 3}, 'category': 'A3'}
+        if i == 3:
+            a['flight'] = 'Q\\"{[,'        # quotes, a backslash and brackets inside a name must not confuse it
+        rows.append(a)
+    return rows
+
+
+rows = busy_sky()
+whole = [p for p in logic.planes_from({'ac': rows}, 40.64, -73.78) if logic.airborne(p) and p['miles'] <= 25][:5]
+for text, label in ((json.dumps({'ac': rows, 'msg': 'No error', 'now': 1, 'total': len(rows)}), 'a network'),
+                    (json.dumps({'now': 1, 'messages': 9, 'aircraft': rows}, indent=1).replace('":', '" :'),
+                     'an antenna')):
+    body = text.encode()
+    for step in (1, 7, 1024):
+        rd = logic.NearestReader(40.64, -73.78, 25, 5)
+        most = 0
+        for i in range(0, len(body), step):
+            rd.feed(body[i:i + step])
+            most = max(most, len(rd._carry))
+        if step == 1024:
+            check([p['hex'] for p in rd.planes()] == [p['hex'] for p in whole] and rd.rows == len(rows),
+                  'from %s\'s list of %d aircraft (%d KB) only the nearest five in the air are kept' %
+                  (label, len(rows), len(body) // 1024))
+            check(most < 2 * logic.OBJECT_MOST, 'and no more than one aircraft\'s text is held at a time (%d bytes '
+                  'at most)' % most)
+        else:
+            check([p['hex'] for p in rd.planes()] == [p['hex'] for p in whole],
+                  '%s\'s list read %d bytes at a time gives the same five' % (label, step))
+rd = logic.NearestReader(40.64, -73.78, 25, 10)
+rd.feed(json.dumps({'ac': rows}).encode())
+check(len(rd.planes()) == 10 and all(not p['ground'] for p in rd.planes()), 'ten when ten are asked for, none on '
+      'the ground')
+rd = logic.NearestReader(40.64, -73.78, 2, 5)
+rd.feed(json.dumps({'ac': rows}).encode())
+check(all(p['miles'] <= logic.OVERHEAD_MILES for p in rd.planes()), 'a short range keeps flights out to 3 miles, '
+      'for the overhead screen')
+rd = logic.NearestReader(40.64, -73.78, 25, 5)
+rd.feed(json.dumps({'msg': 'No error', 'ac': [dict(rows[1], pad='x' * 9000), rows[2]]}).encode())
+check([p['hex'] for p in rd.planes()] == [rows[2]['hex']], 'one aircraft with far too much text is skipped')
+rd = logic.NearestReader(40.64, -73.78, 25, 5)
+rd.feed(b'{"msg":"No error","ac":[],"now":1}')
+check(rd.planes() == [], 'an empty sky reads as no flights')
+try:
+    logic.NearestReader(40.64, -73.78, 25, 5).feed(b'"' + b'x' * 9000)
+    check(False, 'a list that is not JSON is refused')
+except ValueError:
+    check(True, 'a list that is not JSON is refused')
 quick = logic.Overhead(seconds=5)
 quick.update(0, [plane('q1', miles=1, alt=2000)])
 check(quick.update(4, [])['hex'] == 'q1' and quick.update(6, []) is None,

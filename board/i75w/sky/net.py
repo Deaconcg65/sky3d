@@ -128,22 +128,54 @@ class Net:
         # networks refuse
         return http.request(method, url, body, headers, timeout)
 
+    def _refused(self, r):
+        """Note a refusal's status and how long it asks the board to wait."""
+        self.status = r.status_code
+        if r.status_code == 200:
+            return False
+        for k, v in (r.headers or {}).items():
+            if k.lower() == 'retry-after':
+                try:
+                    self.wait = int(v)
+                except ValueError:
+                    pass
+        return True
+
     def _json(self, method, url, body=None, timeout=8):
         r = None
         self.status, self.wait = 0, 0
         try:
             r = self._ask(method, url, body, timeout)
             self._note_date(r)
-            self.status = r.status_code
-            if r.status_code != 200:
-                for k, v in (r.headers or {}).items():
-                    if k.lower() == 'retry-after':
-                        try:
-                            self.wait = int(v)
-                        except ValueError:
-                            pass
+            if self._refused(r):
                 return None
             return r.json()
+        except (OSError, ValueError, MemoryError, IndexError):
+            return None
+        finally:
+            if r is not None:
+                try:
+                    r.close()
+                except Exception:   # the connection is already gone
+                    pass
+
+    def _nearest(self, url, lat, lon, miles, most, timeout=8):
+        """The nearest `most` aircraft in the air within miles from one flight list, read a piece at a time so the
+        whole list is never in memory (logic.NearestReader); None when it did not answer."""
+        r = None
+        self.status, self.wait = 0, 0
+        try:
+            r = self._ask('GET', url, None, timeout)
+            self._note_date(r)
+            if self._refused(r):
+                return None
+            reader = logic.NearestReader(lat, lon, miles, most)
+            while True:
+                data = r.read(1024)
+                if not data:
+                    break
+                reader.feed(data)
+            return reader.planes()
         except (OSError, ValueError, MemoryError, IndexError):
             return None
         finally:
@@ -161,21 +193,20 @@ class Net:
 
     # ---------- flights ----------
 
-    def planes(self, lat, lon, antenna='', miles=logic.NEARBY_MILES):
-        """The aircraft within miles of the board, closest first, or None when nothing answered. A board at a house
-        with its own antenna reads that first; every board falls back to the free networks."""
+    def planes(self, lat, lon, antenna='', miles=logic.NEARBY_MILES, most=logic.NEARBY_SHOWN):
+        """The nearest `most` aircraft in the air within miles of the board, closest first, or None when nothing
+        answered. A board at a house with its own antenna reads that first; every board falls back to the free
+        networks. Only those few are kept while the list is read, however many aircraft it holds."""
         if antenna:
-            data = self.get_json(antenna, timeout=4)
-            if data is not None:
+            got = self._nearest(antenna, lat, lon, miles, most, timeout=4)
+            if got is not None:
                 self.source = 'your antenna'
-                return logic.planes_from(data, lat, lon)
+                return got
         radius = logic.search_radius(miles)
-        data = self._from_networks([url % (lat, lon, radius) for _, url in NETWORKS])
-        if data is None:
-            return None
-        return logic.planes_from(data, lat, lon)
+        return self._from_networks([url % (lat, lon, radius) for _, url in NETWORKS],
+                                   lambda url: self._nearest(url, lat, lon, miles, most))
 
-    def _from_networks(self, urls):
+    def _from_networks(self, urls, fetch=None):
         """The first answer from the free networks, one address for each in NETWORKS order, or None. A network that
         refused the board lately is skipped, and after half an hour on a fallback the first network is tried again."""
         now = seconds()
@@ -185,7 +216,7 @@ class Net:
             i = (self.network + step) % len(NETWORKS)
             if now < self.resting[i]:
                 continue            # it refused the board lately: the next network answers instead
-            data = self.get_json(urls[i])
+            data = (fetch or self.get_json)(urls[i])
             if data is not None:
                 if i != self.network:
                     self.network, self.network_since = i, now

@@ -136,7 +136,7 @@ while True:
         if screen.button('A'):
             address_until = now + ADDRESS_SECONDS
         if now - planes_at >= FLIGHTS_EVERY:
-            got = net.planes(lat, lon, antenna, chosen['range_miles'])
+            got = net.planes(lat, lon, antenna, chosen['range_miles'], chosen['max_planes'])
             planes_at = now
             if got is not None:
                 planes, failures = got, 0
@@ -166,7 +166,7 @@ while True:
             hour = logic.local_hour(utc, net.zone)
             screen.night(hour >= 23 or hour < 6)
 
-        shown = logic.nearby(planes, chosen['range_miles'])
+        shown = logic.nearby(planes, chosen['range_miles'], chosen['max_planes'])
         over = overhead.update(now, planes)
         near = set(p['hex'] for p in shown)
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby

@@ -419,3 +419,15 @@ endpoint); a military flag wins over a look-alike airline code. Regional airline
 show its logo and brand; Republic and SkyWest keep their own. Other aircraft get a helicopter, business jet or
 small plane picture from type or size category. NetJets, Flexjet and Wheels Up have their own logos. Logo files
 (about 56, 4,800 bytes each, about 270 KB) stay out of this repository.
+
+## Board features: only the nearest few flights (December 4, 2026, afternoon)
+
+- Chris: "let's limit how many we show...maybe setable on phone app but 5 or 10 (TOPS) of nearest aircraft" and
+  "This isn't meant to be air traffic control". New setting max_planes (Flights tab "Flights to show"), 1 to 10,
+  default 5; it replaces NEARBY_SHOWN (was 4) in logic.nearby.
+- logic.NearestReader reads the flight list as it arrives (net.Net._nearest, 1 KB pieces) and keeps only the
+  nearest `most` aircraft in the air within the range (at least 3 miles, for the overhead screen). Each aircraft's
+  text is cut out by counting brackets outside strings and parsed on its own; one over 4 KB is skipped. The free
+  networks have no way to ask for fewer aircraft, so this is where the memory is saved. Antenna lists go the same way.
+- Tests: 150 aircraft (49 KB network, 64 KB antenna layout) read 1, 7 and 1024 bytes at a time give the same five as
+  reading the whole list; at most one aircraft's text is held (under 500 bytes). Not yet timed on the board.

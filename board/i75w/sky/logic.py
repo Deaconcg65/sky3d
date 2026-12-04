@@ -1,13 +1,16 @@
 # The LED board's decisions, kept apart from the hardware so they can be tested on a computer
 # (tools/board_i75w_test.py). Everything here runs on MicroPython too: no os.path, no bisect, no dataclasses.
 # The rules for updates live in sky/updater.py, which updates never change.
+import json
 import math
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
 OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long (a setting: 5 to 120)
 NEARBY_MILES = 10.0       # the circle of flights the board shows (a setting: 2 to 25 miles)
-NEARBY_SHOWN = 4          # how many nearby flights the flights app shows, closest first
+NEARBY_SHOWN = 5          # how many nearby flights the board keeps and shows, closest first (a setting: 1 to 10)
+PLANES_LIMITS = (1, 10)   # the settings page's limits for that number
+OBJECT_MOST = 4096        # one aircraft's text in a flight list longer than this is skipped
 FOLLOW_MOST = 3           # flights the owner can follow wherever they are, set on the settings page
 RANGE_MILES = (2, 25)     # the settings page's limits for the range
 OVERHEAD_LIMITS = (5, 120)   # and for how long a flight overhead stays on the screen
@@ -129,32 +132,139 @@ def planes_from(data, lat, lon):
         return []
     out = []
     for a in rows:
-        if not isinstance(a, dict):
-            continue
-        la, lo = _num(a.get('lat')), _num(a.get('lon'))
-        if la is None or lo is None or abs(la) > 90 or abs(lo) > 180:
-            continue
-        age = _num(a.get('seen_pos'))
-        if age is not None and age > STALE_SECONDS:
-            continue   # its position is old: it has likely gone, and must not hold the overhead screen
-        alt = a.get('alt_baro')
-        ground = alt == 'ground'
-        alt = _num(alt)
-        if alt is None:
-            alt = _num(a.get('alt_geom'))
-        hexid = _text(a.get('hex'), 8).lower()
-        if not hexid:
-            continue
-        out.append({
-            'hex': hexid, 'flight': _text(a.get('flight'), 8).upper(), 'type': _text(a.get('t'), 4).upper(),
-            'reg': _text(a.get('r'), 8).upper(), 'alt': None if ground else alt, 'ground': ground,
-            'speed': _num(a.get('gs')), 'climb': _num(a.get('baro_rate')), 'lat': la, 'lon': lo,
-            'track': _num(a.get('track')), 'miles': miles_between(lat, lon, la, lo),
-            'dir': compass(bearing(lat, lon, la, lo)),
-            'cat': _text(a.get('category'), 2).upper(), 'mil': _military(hexid, a.get('dbFlags')),
-        })
+        p = plane_from(a, lat, lon)
+        if p is not None:
+            out.append(p)
     out.sort(key=lambda p: p['miles'])
     return out
+
+
+def plane_from(a, lat, lon):
+    """One aircraft from a network's or an antenna's list, or None when it has no position, its position is older
+    than a minute, or it has no address. Text is limited to plain characters."""
+    if not isinstance(a, dict):
+        return None
+    la, lo = _num(a.get('lat')), _num(a.get('lon'))
+    if la is None or lo is None or abs(la) > 90 or abs(lo) > 180:
+        return None
+    age = _num(a.get('seen_pos'))
+    if age is not None and age > STALE_SECONDS:
+        return None   # its position is old: it has likely gone, and must not hold the overhead screen
+    alt = a.get('alt_baro')
+    ground = alt == 'ground'
+    alt = _num(alt)
+    if alt is None:
+        alt = _num(a.get('alt_geom'))
+    hexid = _text(a.get('hex'), 8).lower()
+    if not hexid:
+        return None
+    return {
+        'hex': hexid, 'flight': _text(a.get('flight'), 8).upper(), 'type': _text(a.get('t'), 4).upper(),
+        'reg': _text(a.get('r'), 8).upper(), 'alt': None if ground else alt, 'ground': ground,
+        'speed': _num(a.get('gs')), 'climb': _num(a.get('baro_rate')), 'lat': la, 'lon': lo,
+        'track': _num(a.get('track')), 'miles': miles_between(lat, lon, la, lo),
+        'dir': compass(bearing(lat, lon, la, lo)),
+        'cat': _text(a.get('category'), 2).upper(), 'mil': _military(hexid, a.get('dbFlags')),
+    }
+
+
+class NearestReader:
+    """Reads a flight list as it arrives, a piece at a time (feed), and keeps only the nearest few aircraft in the
+    air within miles (planes). The whole list, which near a big airport can hold 100 or more aircraft and well over
+    100 KB, is never held at once: each aircraft's text is read on its own, turned into a plane, and dropped unless
+    it is one of the nearest. The list is the "ac" array of a network's answer or the "aircraft" array of an
+    antenna's."""
+
+    NAMES = (b'ac', b'aircraft')
+
+    def __init__(self, lat, lon, miles, most):
+        self.lat, self.lon = lat, lon
+        self.miles = max(miles, OVERHEAD_MILES)     # an overhead flight counts even with a range under 3 miles
+        self.most = most
+        self.kept = []          # nearest first, at most `most`
+        self.rows = 0           # aircraft read
+        self._depth = 0
+        self._key = None        # the last name read in the answer's outer object
+        self._in_list = False
+        self._carry = b''       # text from the last piece still being read
+        self._start = -1        # where the aircraft being read starts in the carried text, or -1
+        self._resume = 0        # where reading goes on in the carried text
+
+    def feed(self, chunk):
+        buf = self._carry + chunk if self._carry else chunk
+        n, i, start = len(buf), self._resume, self._start
+        cut = -1                # where an unfinished string starts, at the end of this piece
+        while i < n:
+            c = buf[i]
+            if c == 34:                             # a string: jump to its closing quote
+                j = i + 1
+                while True:
+                    j = buf.find(b'"', j)
+                    if j < 0:
+                        break
+                    k, slashes = j - 1, 0
+                    while buf[k] == 92:
+                        slashes += 1
+                        k -= 1
+                    if not slashes % 2:
+                        break
+                    j += 1
+                if j < 0:
+                    cut = i
+                    break
+                if self._depth == 1:
+                    self._key = buf[i + 1:j]
+                i = j + 1
+                continue
+            if c == 123 or c == 91:                 # { or [
+                self._depth += 1
+                if self._depth == 2 and c == 91 and self._key in self.NAMES:
+                    self._in_list = True
+                elif self._depth == 3 and c == 123 and self._in_list:
+                    start = i
+            elif c == 125 or c == 93:               # } or ]
+                if self._depth == 3 and c == 125 and start >= 0:
+                    self._row(buf[start:i + 1])
+                    start = -1
+                elif self._depth == 2 and c == 93:
+                    self._in_list = False
+                self._depth -= 1
+                if self._depth < 0:
+                    raise ValueError('not a flight list')
+            elif c == 44 and self._depth == 1:      # , between names in the outer object
+                self._key = None
+            i += 1
+        if start >= 0 and n - start > OBJECT_MOST:
+            start = -1                              # one aircraft far too long: skip it, keep reading
+        keep = start if start >= 0 else (cut if cut >= 0 else n)
+        self._carry = buf[keep:]
+        if len(self._carry) > OBJECT_MOST:
+            raise ValueError('flight list text too long')
+        self._resume = (cut if cut >= 0 else n) - keep
+        self._start = 0 if start >= 0 else -1
+
+    def _row(self, text):
+        if len(text) > OBJECT_MOST:
+            return
+        try:
+            a = json.loads(text)
+        except ValueError:
+            return
+        self.rows += 1
+        p = plane_from(a, self.lat, self.lon)
+        if p is None or not airborne(p) or p['miles'] > self.miles:
+            return
+        kept = self.kept
+        if len(kept) >= self.most and p['miles'] >= kept[-1]['miles']:
+            return
+        at = len(kept)
+        while at and kept[at - 1]['miles'] > p['miles']:
+            at -= 1
+        kept.insert(at, p)
+        del kept[self.most:]
+
+    def planes(self):
+        return self.kept
 
 
 def _military(hexid, flags):
@@ -178,9 +288,9 @@ def is_overhead(p, miles=OVERHEAD_MILES):
     return airborne(p) and p['miles'] <= miles and p['alt'] < OVERHEAD_FEET
 
 
-def nearby(planes, miles=NEARBY_MILES):
-    """The flights the flights app shows: airborne, inside the owner's range, closest first."""
-    return [p for p in planes if airborne(p) and p['miles'] <= miles][:NEARBY_SHOWN]
+def nearby(planes, miles=NEARBY_MILES, most=NEARBY_SHOWN):
+    """The flights the flights app shows: airborne, inside the owner's range, the nearest `most`, closest first."""
+    return [p for p in planes if airborne(p) and p['miles'] <= miles][:most]
 
 
 def setting_number(text, limits, default):
@@ -913,6 +1023,7 @@ def city_page(readings, page):
 SETTINGS = (
     # config key, settings page field, limits, default
     ('range_miles', 'range', RANGE_MILES, int(NEARBY_MILES)),
+    ('max_planes', 'planes', PLANES_LIMITS, NEARBY_SHOWN),
     ('overhead_seconds', 'overhead', OVERHEAD_LIMITS, OVERHEAD_SECONDS),
     ('card_seconds', 'card', CARD_LIMITS, 12),
     ('screen_seconds', 'screens', SCREEN_LIMITS, 8),
@@ -920,7 +1031,7 @@ SETTINGS = (
 
 
 def board_settings(c):
-    """The four numbers the owner can set, from saved settings, each a whole number inside its limits; anything
+    """The five numbers the owner can set, from saved settings, each a whole number inside its limits; anything
     missing or out of range is its default."""
     out = {}
     c = c if isinstance(c, dict) else {}
@@ -932,9 +1043,9 @@ def board_settings(c):
 
 
 def read_settings(fields):
-    """The four numbers from the settings page. Returns (settings, error)."""
+    """The five numbers from the settings page. Returns (settings, error)."""
     out = {}
-    names = {'range': 'The range', 'overhead': 'How long a flight overhead stays',
+    names = {'range': 'The range', 'planes': 'How many flights to show', 'overhead': 'How long a flight overhead stays',
              'card': 'How long each flight shows', 'screens': 'How long each other screen shows'}
     for key, field, limits, default in SETTINGS:
         n, ok = setting_number(fields.get(field), limits, default)
