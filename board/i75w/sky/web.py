@@ -20,7 +20,38 @@ STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;pad
          'margin:0;padding:10px 0;border-radius:8px;background:#111c2e;border:1px solid #33445c;font-weight:600}'
          '.pane{display:none}#t1:checked~.tabs .l1,#t2:checked~.tabs .l2,#t3:checked~.tabs .l3{background:#3b82f6;'
          'border-color:#3b82f6}#t1:checked~form .p1,#t2:checked~form .p2,#t3:checked~.p3{display:block}'
-         '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}')
+         '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}.wait{display:block;margin:24px auto 8px}')
+
+# The SkyPuppy3D puppy, with the white ball going round its orange-red collar when it moves (the waiting spinner).
+COLLAR_BACK = 'M86.56 61.75A36.8 9.14 0 0 0 13 61.75'
+COLLAR_FRONT = 'M13 61.75A36.8 9.14 0 0 0 86.56 61.75'
+COLLAR_LOOP = 'M86.56 61.75A36.8 9.14 0 0 1 13 61.75A36.8 9.14 0 0 1 86.56 61.75'
+
+
+def _ball(front):
+    shown = ("<animate attributeName='opacity' values='1;0' keyTimes='0;0.5' dur='1.2s' calcMode='discrete' "
+             "repeatCount='indefinite'/>" if front else '')
+    return ("<circle r='3.4' fill='#f6f1e7'>%s<animateMotion dur='1.2s' repeatCount='indefinite' path='%s'/>"
+            "</circle>" % (shown, COLLAR_LOOP))
+
+
+def _puppy_svg(size, moving=False, extra=''):
+    return ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='%d' height='%d'%s>"
+            "<circle cx='50' cy='50' r='50' fill='#16304f'/>"
+            "<path d='%s' fill='none' stroke='#c4562e' stroke-width='3'/>%s"
+            "<ellipse cx='21' cy='38.5' rx='18' ry='10' fill='#7fb2e5' transform='rotate(-10 21 38.5)'/>"
+            "<ellipse cx='79' cy='38.5' rx='18' ry='10' fill='#7fb2e5' transform='rotate(10 79 38.5)'/>"
+            "<ellipse cx='49.6' cy='43.7' rx='19.5' ry='18.5' fill='#f6f1e7'/>"
+            "<circle cx='57' cy='42.3' r='6' fill='#7fb2e5'/>"
+            "<circle cx='42.5' cy='42.5' r='2.8' fill='#16304f'/><circle cx='57' cy='42.3' r='2.8' fill='#16304f'/>"
+            "<path d='M46.4 49.4h6.4l-3.2 3.4z' fill='#16304f'/>"
+            "<path d='M45 56.2q4.6 3 9.2 0' fill='none' stroke='#16304f' stroke-width='1.6' stroke-linecap='round'/>"
+            "<path d='%s' fill='none' stroke='#ff7a45' stroke-width='3'/>%s</svg>"
+            % (size, size, extra, COLLAR_BACK, _ball(False) if moving else '', COLLAR_FRONT,
+               _ball(True) if moving else "<circle cx='86.56' cy='61.75' r='3.4' fill='#f6f1e7'/>"))
+
+
+SPINNER = _puppy_svg(96, True, " class='wait' role='img' aria-label='Working'")
 
 
 def page(title, inner):
@@ -125,10 +156,10 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
 
 def done_page(ssid, home=False, wifi_changed=True):
     if home and not wifi_changed:
-        return page('Saved', '<h1>Saved</h1><p>The board restarts with the new settings and is back in about half a '
-                    'minute. To change them again, open <b>http://' + NAME + '.local</b> or press button A on the '
+        return page('Saved', SPINNER + '<h1>Saved</h1><p>The board restarts with the new settings and is back in '
+                    'about half a minute. To change them again, open <b>http://' + NAME + '.local</b> or press button A on the '
                     'board.</p>')
-    return page('Saved', '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
+    return page('Saved', SPINNER + '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
                 '</b>. Watch its screen. If it cannot join, it opens its setup network again by itself, and you can '
                 'join ' + SETUP_NETWORK + ' to fix it.</p><p>Later, with your phone on ' + logic.escape(ssid) +
                 ', open <b>http://' + NAME + '.local</b> or press button A on the board to come back here.</p>')

@@ -72,8 +72,9 @@ class Net:
 
     # ---------- plumbing ----------
 
-    def connect(self, ssid, password, timeout=20):
-        """Join the Wi-Fi, or stay on it. Returns True once the board is on it, False when it gave up."""
+    def connect(self, ssid, password, timeout=20, tick=None):
+        """Join the Wi-Fi, or stay on it. Returns True once the board is on it, False when it gave up. While it waits it
+        calls tick, if given, about ten times a second (the waiting puppy's ball goes round)."""
         if self.wlan.isconnected():
             return True
         if self.wlan.status() != network.STAT_CONNECTING:
@@ -87,7 +88,10 @@ class Net:
                 return True
             if self.wlan.status() in FAILED:
                 return False
-            time.sleep(0.5)
+            for _ in range(5):
+                if tick:
+                    tick()
+                time.sleep(0.1)
         return self.wlan.isconnected()
 
     def address(self):

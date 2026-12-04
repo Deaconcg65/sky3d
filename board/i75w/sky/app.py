@@ -39,7 +39,7 @@ def wrap(text, width=20, most=3):
 screen = Screen()
 screen.led(0, 0, 0)
 setup_asked = screen.button('A')
-screen.show('skypuppy3d', 'flight board v' + VERSION)
+screen.waiting('Starting', 'v' + VERSION)
 config = store.load_config()
 
 if config is None or setup_asked:
@@ -49,9 +49,9 @@ if config is None or setup_asked:
 from sky.net import Net, seconds   # noqa: E402  (setup mode does not need the internet code)
 
 net = Net()
-screen.show('Joining Wi-Fi', config['ssid'])
+screen.waiting('Joining Wi-Fi', config['ssid'])
 tries = 0
-while not net.connect(config['ssid'], config['password']):
+while not net.connect(config['ssid'], config['password'], tick=screen.spin):
     tries += 1
     if config.get('fresh') and tries >= 4:
         # the settings were just typed and do not work: back to setup, so the phone can fix them
@@ -59,7 +59,7 @@ while not net.connect(config['ssid'], config['password']):
         setup.run(screen, config, "Couldn't join that Wi-Fi. Check the name and password.")
     screen.page("Can't join Wi-Fi", [net.why_not(), 'Trying again soon', 'Hold A + replug: setup'], AMBER)
     time.sleep(20)
-    screen.show('Joining Wi-Fi', config['ssid'])
+    screen.waiting('Joining Wi-Fi', config['ssid'])
 if config.get('fresh'):
     config['fresh'] = False
     try:
@@ -125,8 +125,8 @@ def serve_settings():
         screen.show("Can't save settings", 'Try again', AMBER)
         time.sleep(5)
         return
-    screen.show('Saved', 'Restarting', WHITE)
-    time.sleep(2)
+    screen.waiting('Saved', 'Restarting')
+    screen.spin_for(2)
     machine.reset()
 
 while True:
@@ -158,8 +158,8 @@ while True:
             update_at = now + UPDATE_EVERY
             gc.collect()
             if updater.check():
-                screen.show('Updating', 'back in a moment')
-                time.sleep(2)
+                screen.waiting('Updated', 'Restarting')
+                screen.spin_for(2)
                 machine.reset()
         utc = net.utc()
         if utc is not None:
@@ -207,7 +207,8 @@ while True:
                 screen.page('Flights from', [net.source or 'free networks'], GREY, GREY)
             else:
                 if utc is None:
-                    screen.show('skypuppy3d', 'Waiting for time', WHITE, GREY)
+                    screen.waiting('Waiting for', 'the time')
+                    screen.spin()
                 else:
                     a, b = logic.clock_lines(utc, net.zone)
                     screen.clock(a, b)

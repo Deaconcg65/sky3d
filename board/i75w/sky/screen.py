@@ -2,7 +2,11 @@
 # Interstate 75 W through Pimoroni's PicoGraphics. A flight card puts the airline's logo, or a coloured badge with its
 # code, in the left third and three short lines in the right two thirds, with the route along the bottom. Weather,
 # the clock and messages use the whole width.
+import time
+
 from interstate75 import Interstate75, SWITCH_A, SWITCH_B
+
+from sky import logic
 
 try:
     import qrcode        # Pimoroni's firmware has it; without it the pages that show a code show words only
@@ -51,6 +55,15 @@ LOGO = 40                 # logos are 40 by 40 (see logic.LOGO_SIZE)
 LINE_Y = (3, 17, 31)      # the three card lines beside the logo
 UNDER_Y = (44, 55)        # the two full-width lines under the logo
 
+# Chris's SkyPuppy3D puppy for the waiting screen, from a file the update list carries (made from his artwork, kept
+# with it outside the repo): 40 by 40, raw red-green-blue.
+BRAND_DIR = '/brand/'
+PUPPY_FILE = 'puppy.bin'
+PUPPY = 40
+PUPPY_AT = (4, 12)        # where the puppy sits on the waiting screen
+BALL = 0xf6f1e7           # the collar's white ball
+SHOWS_BEHIND = (0x000000, 0x16304f, 0xff7a45, 0xc4562e)   # puppy colours the ball shows over round the back
+
 
 def soft(colour, level):
     r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
@@ -88,6 +101,8 @@ class Screen:
         self.level = BRIGHT
         self.shown = None
         self.logo_name, self.logo = None, None
+        self.puppy, self.puppy_tried, self.face = None, False, None
+        self.step, self.ball = 0, None
 
     # ---------- small helpers ----------
 
@@ -402,6 +417,101 @@ class Screen:
             for i, t in enumerate(lines[:4]):
                 self.line(t, 2, 18 + 12 * i, WIDTH - 4, GREY)
         self._finish()
+
+    # ---------- the waiting puppy ----------
+
+    def _runs(self, data, width, x0, y0, rows):
+        """Draw a raw picture a row at a time, each run of one colour as one rectangle; black is left dark."""
+        for y in range(rows):
+            base = y * width * 3
+            x = 0
+            while x < width:
+                i = base + x * 3
+                r, g, b = data[i], data[i + 1], data[i + 2]
+                end = x + 1
+                while end < width and data[base + end * 3] == r and data[base + end * 3 + 1] == g and \
+                        data[base + end * 3 + 2] == b:
+                    end += 1
+                if r or g or b:
+                    self.pen((r << 16) | (g << 8) | b, lift=False)
+                    self.g.rectangle(x0 + x, y0 + y, end - x, 1)
+                x = end
+
+    def _load_puppy(self):
+        if not self.puppy_tried:
+            self.puppy_tried = True
+            try:
+                with open(BRAND_DIR + PUPPY_FILE, 'rb') as f:
+                    data = f.read(PUPPY * PUPPY * 3 + 1)
+                if len(data) == PUPPY * PUPPY * 3:
+                    self.puppy = data
+                    self.face = logic.face_spans(data, PUPPY)
+            except (OSError, MemoryError):
+                pass
+        return self.puppy
+
+    def _puppy_at(self, x, y):
+        i = (y * PUPPY + x) * 3
+        d = self.puppy
+        return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
+
+    def _hidden(self, x, y, under):
+        """Whether the ball, round the back of the collar, is out of sight here: behind his head (anywhere across his
+        face on that row, so the nose never lights up) or behind his ears."""
+        span = self.face[y]
+        return under not in SHOWS_BEHIND or (span is not None and span[0] <= x <= span[1])
+
+    def _ball(self, draw):
+        """Draw the collar's ball where it is now (draw True), or put back the puppy under it (draw False)."""
+        if self.ball is None:
+            return
+        bx, by, behind = self.ball
+        for y in range(by - 1, by + 2):
+            for x in range(bx - 1, bx + 2):
+                if not (0 <= x < PUPPY and 0 <= y < PUPPY):
+                    continue
+                under = self._puppy_at(x, y)
+                colour = under
+                if draw and not (behind and self._hidden(x, y, under)):
+                    colour = BALL
+                if colour:
+                    self.pen(colour, lift=False)
+                else:
+                    self.g.set_pen(self.g.create_pen(0, 0, 0))
+                self.g.pixel(PUPPY_AT[0] + x, PUPPY_AT[1] + y)
+
+    def waiting(self, top, bottom='', colour=WHITE):
+        """A waiting screen (starting up, joining the Wi-Fi, updating, restarting): Chris's puppy, whose collar ball
+        goes round each time spin is called, with two lines beside it. Without the puppy's file, a plain message."""
+        if self._load_puppy() is None:
+            self.show(top, bottom, colour)
+            return
+        if not self._start(('wait', top, bottom, colour)):
+            return
+        self._runs(self.puppy, PUPPY, PUPPY_AT[0], PUPPY_AT[1], PUPPY)
+        x = PUPPY_AT[0] + PUPPY + 6
+        self.line(top, x, 22, WIDTH - x - 1, colour)
+        self.line(bottom, x, 34, WIDTH - x - 1, GREY)
+        self.ball = logic.ball_spot(self.step)
+        self._ball(True)
+        self._finish()
+
+    def spin(self):
+        """Move the ball one step round the collar, if the waiting screen is showing."""
+        if not self.shown or self.shown[0] != 'wait' or self.puppy is None:
+            return
+        self._ball(False)
+        self.step += 1
+        self.ball = logic.ball_spot(self.step)
+        self._ball(True)
+        self._finish()
+
+    def spin_for(self, seconds, every=0.1):
+        """Keep the ball going round for this long, instead of a plain wait."""
+        steps = max(1, int(seconds / every))
+        for _ in range(steps):
+            self.spin()
+            time.sleep(every)
 
     def show(self, top, bottom='', top_colour=WHITE, bottom_colour=GREY):
         """Two lines, the way the 64 tall board shows a message: kept so every message reads the same."""

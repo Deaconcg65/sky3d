@@ -141,6 +141,12 @@ for t in range(0, 200):
 check(seen[:6] == [('flight', 0), ('weather', 0), ('forecast', 0), ('cities', 0), ('clock', 0), ('flight', 0)] and
       ('cities', 1) in seen and ('cities', 2) in seen,
       'with everything to show: flights, weather now, the next days, the cities (a new page each round), the clock')
+spots = [logic.ball_spot(i) for i in range(logic.WAIT_STEPS)]
+check(len(set(spots)) == logic.WAIT_STEPS and logic.ball_spot(logic.WAIT_STEPS) == spots[0] and
+      all(0 <= x - 1 and x + 1 < 40 and 0 <= y - 1 and y + 1 < 40 for x, y, _ in spots),
+      'the collar ball has twelve places round the collar, all inside the puppy, and comes back round')
+check([b for _, _, b in spots] == [False] * 7 + [True] * 5 and spots[0][0] > 30 and spots[6][0] < 10,
+      'the ball goes round the front of the collar, then behind the neck')
 r2 = logic.Rotation()
 check(r2.frame(0, [], False) == ('clock', 0), 'with no flights and no weather the clock shows')
 r3 = logic.Rotation(card_seconds=6)
@@ -1421,6 +1427,66 @@ check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(25
       'no light goes past the power cap even at full brightness')
 s.level = scr.BRIGHT
 s.shown = None
+# ---------- the waiting puppy ----------
+real_brand = scr.BRAND_DIR
+scr.BRAND_DIR = os.path.join(d0 := tempfile.mkdtemp(), 'none') + '/'
+b = scr.Screen()
+b.waiting('Joining Wi-Fi', 'Home')
+check([c[1] for c in b.g.calls if c[0] == 'text'] == ['Joining Wi-Fi', 'Home'],
+      'without the puppy\'s file a waiting screen is a plain message')
+n = len(FakeI75.pushed)
+b.spin()
+check(len(FakeI75.pushed) == n, 'with no puppy there is nothing to spin')
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+check(os.path.getsize(scr.BRAND_DIR + scr.PUPPY_FILE) == 40 * 40 * 3, 'the puppy file is whole')
+b = scr.Screen()
+b.waiting('Joining Wi-Fi', 'Home')
+rects = [c for c in b.g.calls if c[0] == 'rect']
+pens = [c[1] for c in b.g.calls if c[0] == 'pen']
+check(len(rects) > 40 and not b.g.off and all(c[4] == 1 for c in rects), 'the puppy draws a row at a time')
+check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
+      'the puppy stays under the power cap')
+texts = [c for c in b.g.calls if c[0] == 'text']
+check([c[1] for c in texts] == ['Joining Wi-Fi', 'Home'] and all(c[2] == 50 for c in texts) and not b.g.off,
+      'the waiting screen shows the puppy with its two lines beside it')
+first_ball = b.ball
+moves = []
+for _ in range(logic.WAIT_STEPS):
+    n = len(b.g.calls)
+    b.spin()
+    moves.append(b.g.calls[n:])
+check(b.ball == first_ball and b.ball != logic.ball_spot(1), 'twelve spins take the ball once round the collar')
+check(all(m and all(c[0] in ('pen', 'px') for c in m) and len([c for c in m if c[0] == 'px']) <= 18 for m in moves),
+      'each spin only redraws where the ball was and where it is')
+
+
+def scaled(colour, level=scr.BRIGHT):
+    return (int(((colour >> 16) & 255) * level) << 16 | int(((colour >> 8) & 255) * level) << 8 |
+            int((colour & 255) * level))
+
+
+face_lit = []
+for step, m in enumerate(moves, 1):
+    pen = None
+    for c in m:
+        if c[0] == 'pen':
+            pen = c[1]
+        elif c[0] == 'px':
+            x, y = c[1] - scr.PUPPY_AT[0], c[2] - scr.PUPPY_AT[1]
+            span = b.face[y]
+            if span and span[0] <= x <= span[1] and pen != scaled(b._puppy_at(x, y)):
+                face_lit.append((step, x, y))
+check(not face_lit and any(sp for sp in b.face), 'as the ball goes round, no light of his face, nose or mouth changes')
+check(all(scr.PUPPY_AT[0] <= c[1] < scr.PUPPY_AT[0] + 40 and scr.PUPPY_AT[1] <= c[2] < scr.PUPPY_AT[1] + 40
+          for m in moves for c in m if c[0] == 'px'), 'the ball stays on the puppy')
+n = len(FakeI75.pushed)
+b.waiting('Joining Wi-Fi', 'Home')
+check(len(FakeI75.pushed) == n, 'asking for the same waiting screen again keeps the ball going instead of redrawing')
+b.clock('10:04 AM', 'Sun Nov 22')
+n = len(FakeI75.pushed)
+b.spin()
+check(len(FakeI75.pushed) == n, 'spin does nothing once another screen shows')
+scr.BRAND_DIR = real_brand
 _pt = open(os.path.join(ROOT, '..', 'i75w_tests', 'sky_panel_test.py')).read()
 _pt_bright = float(re.search(r'^BRIGHT = ([0-9.]+)', _pt, re.M).group(1))
 check(_pt_bright == scr.MAX_LEVEL and re.search(r'^ALL_WHITE = BRIGHT\b', _pt, re.M) is not None
@@ -1566,6 +1632,16 @@ netmod.http.request = fake_request
 nt.wlan.state = -3
 check(nt.connect('Home', 'pw', timeout=1) is False and nt.why_not() == 'Wrong password',
       'a wrong Wi-Fi password is reported plainly')
+ticks = []
+nt.wlan.state = 1
+real_now = netmod.seconds
+clock_now = [0.0]
+netmod.seconds = lambda: clock_now[0]
+real_nap = netmod.time.sleep
+netmod.time.sleep = lambda t: clock_now.__setitem__(0, clock_now[0] + t)
+check(nt.connect('Home', 'pw', timeout=2, tick=lambda: ticks.append(1)) is False and 15 <= len(ticks) <= 25,
+      'while it waits for the Wi-Fi it calls the waiting screen about ten times a second')
+netmod.seconds, netmod.time.sleep = real_now, real_nap
 # ---------- following flights, airport towns and the live line ----------
 check([logic.follow_callsign(t) for t in ('DL1234', 'dl1234', 'B61234', 'UA0045', 'DAL1234', 'N12345', 'EDV5012')]
       == ['DAL1234', 'DAL1234', 'JBU1234', 'UAL45', 'DAL1234', 'N12345', 'EDV5012'],
@@ -1824,6 +1900,12 @@ check('should be a whole number from 2 to 25' in web.read_choice({'pick': 'Home'
 saved_cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, 'lon': -81.38,
              'follow': ['DAL1234'], 'range_miles': 15}
 pg = web.form_page([], saved_cfg, '', True, TOKEN)
+check('animateMotion' not in pg, 'the settings page has no spinner')
+done = web.done_page('Home')
+check('animateMotion' in done and done.count('<svg') == 1, 'the saved page shows the puppy with its ball going round')
+import xml.dom.minidom   # noqa: E402
+xml.dom.minidom.parseString(web._puppy_svg(96, True))
+check(True, 'the spinning puppy picture is well formed')
 check('id="t1" checked' in pg and 'value="15"' in pg and 'value="Home"' in pg and 'savedpass1' not in pg and
       'The board is on <b>Home</b>' in pg, 'on the home Wi-Fi the page opens on Flights, shows the saved settings '
       'and the network, and never the password')
@@ -2109,7 +2191,8 @@ cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, '
 texts, saved, how = run_app(400, cfg, presses=(200,))
 flat = [t for frame in texts for t in frame]
 check(how == 'steps done' and not any('Oops' in t for t in flat), 'the board program runs on a pretend board, no errors')
-check(texts[1] == ['Joining Wi-Fi', 'Home'] and 'Settings:' in texts[2] and 'skypuppy3d' in texts[2],
+check(texts[0][0] == 'Starting' and texts[1] == ['Joining Wi-Fi', 'Home'] and
+      'Settings:' in texts[2] and 'skypuppy3d' in texts[2],
       'after joining the Wi-Fi it shows how to reach settings')
 check('72F' in flat and 'High 81  Low 62' in flat and 'Sat' in flat and 'New York' in flat and
       any(t.endswith(', November 22') or ',' in t for t in flat), 'with no flights it shows weather, days, cities, clock')

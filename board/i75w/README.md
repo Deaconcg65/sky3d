@@ -41,6 +41,8 @@ Files that updates replace:
 - `logos/` is where airline logos go on a board, one file per airline named for its callsign prefix
   (`logos/dal.bin` for Delta), each a 40 by 40 picture stored as 4,800 bytes of red, green and blue, row by row.
   Without one the board draws the airline's coloured badge. See Airline logos below.
+- `brand/puppy.bin` is Chris's SkyPuppy3D puppy for the waiting screen, 40 by 40, made from his artwork and stored
+  the same way as a logo. Unlike airline logos it comes with updates. Without it the board shows its waits in words.
 
 The board's own settings live only on the board, in `config.json`. That file is never in this repository.
 `panel.txt`, written by `board/i75w_tests/sky_panel_test.py`, holds the panel chip and colour order (for example
@@ -131,6 +133,13 @@ looked up from its ZIP code; the reading and forecast are asked every 15 minutes
 from their airport stations (`logic.CITIES`), so the whole country is fresh every 12 minutes. The pictures are drawn
 in code from the Weather Service's words (`logic.sky_kind`): sun or moon, partly cloudy, cloudy, rain, storm, snow,
 fog, wind.
+
+## Waiting screen
+
+Any time the board waits (starting, joining the Wi-Fi, waiting for the time, restarting after a save or an update)
+it shows the SkyPuppy3D puppy with a line or two beside it, and the white ball goes round the puppy's orange collar
+about once a second. Round the back it hides behind his head and comes out the other side. Each step redraws only
+the ball. The phone's page after a save shows the same puppy as a spinner.
 
 ## Buttons
 

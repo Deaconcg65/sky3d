@@ -709,8 +709,41 @@ def card(p, leg, phase):
 # ---------- the apps, taking turns ----------
 
 IDLE = ('weather', 'forecast', 'cities', 'clock')   # the screens for when no flight is showing, in turn
+
+# The waiting screen: Chris's SkyPuppy3D puppy with the white ball going round its collar (sky/screen.py waiting).
+# The collar is an ellipse in the 40 by 40 puppy picture (brand/puppy.bin), round (19.9, 24.7), 14.7 lights to each
+# side and 3.7 up and down; the ball takes WAIT_STEPS steps to go round, starting at the right and coming forward.
+WAIT_STEPS = 12
+COLLAR = (19.9, 24.7, 14.7, 3.7)
+
+
+def ball_spot(step):
+    """(x, y, behind) for the collar's ball at this step: where it is in the puppy picture, and whether it is round
+    the back of the collar, where the face and ears hide it."""
+    a = 2 * math.pi * (step % WAIT_STEPS) / WAIT_STEPS
+    cx, cy, rx, ry = COLLAR
+    return int(round(cx + rx * math.cos(a))), int(round(cy + ry * math.sin(a))), math.sin(a) < -0.01
+
+
 CARD_LIMITS = (5, 30)      # the settings page's limits for how long each flight card shows, in seconds
 SCREEN_LIMITS = (5, 30)    # and for each of the other screens
+
+
+def face_spans(data, size, face=(246, 241, 231)):
+    """For each row of the puppy picture (raw red-green-blue, size by size), the first and last light of its face
+    colour, or None. Round the back of the collar the ball hides anywhere in that span, so it goes behind his whole
+    head, nose and mouth included, and comes out the other side."""
+    spans = []
+    for y in range(size):
+        lo = hi = None
+        for x in range(size):
+            i = (y * size + x) * 3
+            if (data[i], data[i + 1], data[i + 2]) == face:
+                if lo is None:
+                    lo = x
+                hi = x
+        spans.append(None if lo is None else (lo, hi))
+    return spans
 
 
 class Rotation:
