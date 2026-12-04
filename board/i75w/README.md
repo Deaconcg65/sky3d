@@ -55,6 +55,11 @@ terminals. Pimoroni's getting-started guide says the Interstate 75 and its panel
 screw terminals, so the controller needs no USB power once it is built. The first time the board is plugged in with
 no Mac attached, the controller starting up confirms it.
 
+Wiring notes from the first board. The panels' power cables end in spade forks that don't fit the barrel jack
+adapter's terminals, so cut the forks off and put the bare wire ends in the terminals. Lay the panels face down with
+the arrows down the middle of the backs pointing from the panel the controller sits on toward the other panel (the
+arrows along the sides point to the top of the picture); that way the short ribbon cable reaches between them.
+
 Adafruit rates each 64x64 panel at up to 4 amps with every light fully white, 8 amps for two. The board program
 caps every colour at 0.4 of full (MAX_LEVEL in sky/screen.py), so even an all-white screen asks 3.2 amps for the
 panels, and with half an amp for the controller the worst case is 3.7 of the supply's 4 amps. The panel test uses
@@ -129,8 +134,11 @@ After changing any file in this folder, run these and commit the new list with t
 ## Putting the files on a board by hand
 
 In Thonny, with the board connected (MicroPython (Raspberry Pi Pico) in the bottom right corner), open View, then
-Files. In the top half, go to this folder on the computer. Select everything in it except `README.md`, Control-click
-and choose "Upload to /". Make sure `update_key.txt` is among them, or the board will never take an update. Unplug the board and plug it in again to start.
+Files. In the top half, go to this folder on the computer. Upload each item on its own: Control-click it and choose
+"Upload to /", and wait for the progress window to close before the next. On the first board, selecting several items
+at once uploaded only `zips.bin`. The items are `main.py`, `startup.py`, `manifest.json`, `zips.bin`, the `sky`
+folder and, once signing is set up, `update_key.txt` (without it the board never takes an update). Leave out
+`README.md`. Unplug the board and plug it in again to start.
 
 ## Where its data comes from
 
