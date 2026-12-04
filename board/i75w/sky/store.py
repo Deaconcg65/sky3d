@@ -34,6 +34,8 @@ def load_config():
         return None
     c.setdefault('password', '')
     c.setdefault('antenna', '')
+    if not isinstance(c.get('follow'), list):
+        c['follow'] = []
     return c
 
 

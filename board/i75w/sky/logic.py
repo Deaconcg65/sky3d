@@ -8,6 +8,8 @@ OVERHEAD_FEET = 12000     # and only when it is lower than this
 OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long
 NEARBY_MILES = 10.0       # the circle the board asks the free network about
 NEARBY_SHOWN = 4          # how many nearby flights the flights app shows, closest first
+CLOSE_MILES = 5.0         # a flight this close shows its live numbers along the bottom of its flight page
+FOLLOW_MOST = 3           # flights the owner can follow wherever they are, set on the setup page
 
 # Airline callsign prefixes: (two-letter code, short name, colour). Taken from src/airlines.js, U.S. and nearby
 # carriers only, to keep the board small.
@@ -36,6 +38,24 @@ def miles_between(lat1, lon1, lat2, lon2):
     r = math.radians
     a = math.sin(r(lat2 - lat1) / 2) ** 2 + math.cos(r(lat1)) * math.cos(r(lat2)) * math.sin(r(lon2 - lon1) / 2) ** 2
     return 3958.8 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    """The direction from the first place to the second, in degrees clockwise from north."""
+    r = math.radians
+    y = math.sin(r(lon2 - lon1)) * math.cos(r(lat2))
+    x = math.cos(r(lat1)) * math.sin(r(lat2)) - math.sin(r(lat1)) * math.cos(r(lat2)) * math.cos(r(lon2 - lon1))
+    return math.degrees(math.atan2(y, x)) % 360
+
+
+POINTS = ('N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW')
+
+
+def compass(degrees):
+    """N, NE, E and so on for a direction in degrees, or '' when it is not known."""
+    if degrees is None:
+        return ''
+    return POINTS[int((degrees % 360) / 45 + 0.5) % 8]
 
 
 def _num(v):
@@ -89,7 +109,8 @@ def planes_from(data, lat, lon):
             'hex': hexid, 'flight': _text(a.get('flight'), 8).upper(), 'type': _text(a.get('t'), 4).upper(),
             'reg': _text(a.get('r'), 8).upper(), 'alt': None if ground else alt, 'ground': ground,
             'speed': _num(a.get('gs')), 'climb': _num(a.get('baro_rate')), 'lat': la, 'lon': lo,
-            'miles': miles_between(lat, lon, la, lo),
+            'track': _num(a.get('track')), 'miles': miles_between(lat, lon, la, lo),
+            'dir': compass(bearing(lat, lon, la, lo)),
         })
     out.sort(key=lambda p: p['miles'])
     return out
@@ -227,6 +248,103 @@ def route_text(answer):
     return '>'.join(codes)
 
 
+def route_names(answer):
+    """The same route by the towns its airports serve, as "Orlando>Atlanta", or '' when the service gave no names
+    for every airport on it. Only routes of two to four airports, and only plain letters."""
+    if not isinstance(answer, dict) or answer.get('plausible') in (False, 0):
+        return ''
+    aps = answer.get('_airports')
+    if not isinstance(aps, list) or not 2 <= len(aps) <= 4:
+        return ''
+    names = []
+    for a in aps:
+        if not isinstance(a, dict):
+            return ''
+        n = _text_words(a.get('location')) or _text_words(a.get('name'))
+        n = n.replace('>', ' ')
+        if not n:
+            return ''
+        names.append(n)
+    if names[0] == names[-1]:
+        return ''
+    return '>'.join(names)
+
+
+BOTTOM_WIDTH = 20    # letters that fit along the bottom line
+
+
+def bottom_text(route, names=''):
+    """The bottom line of a flight card: the towns ("Orlando > Atlanta") when they fit, otherwise the airport codes
+    ("MCO > ATL"), or "Route not known", never a guess."""
+    if names:
+        spelled = names.replace('>', ' > ')
+        if len(spelled) <= BOTTOM_WIDTH:
+            return spelled
+    return route.replace('>', ' > ') if route else 'Route not known'
+
+
+def climb_rate_text(p):
+    """The climb rate for the live line: "+1,800 fpm", "-900 fpm", "level", or '' when not known."""
+    c = p.get('climb')
+    if c is None:
+        return ''
+    if abs(c) < 300:
+        return 'level'
+    return ('+' if c > 0 else '-') + thousands(int(round(abs(c) / 100.0)) * 100) + ' fpm'
+
+
+def live_text(p):
+    """The live line for a close flight: which way it is flying and how fast it climbs, such as
+    "Flying NE  +1,800 fpm". '' when the track is not known."""
+    if p.get('track') is None:
+        return ''
+    left, right = 'Flying ' + compass(p['track']), climb_rate_text(p)
+    if len(left) + 1 + len(right) > BOTTOM_WIDTH:
+        right = right.replace(' fpm', '')
+    return two_columns(left, right, BOTTOM_WIDTH)
+
+
+# ---------- flights the owner follows ----------
+
+def follow_callsign(text):
+    """The callsign a followed flight sends, from what the owner typed: an airline flight number (DL1234 or DL 1234
+    becomes DAL1234), an airline callsign (DAL1234), or any other callsign or tail number (N12345). '' when the text
+    can be none of these."""
+    t = ''.join(c for c in (text or '').upper() if c not in ' -')
+    if not 2 <= len(t) <= 8 or not all('A' <= c <= 'Z' or '0' <= c <= '9' for c in t):
+        return ''
+    code, number = t[:2], t[2:]
+    if number and number[:1].isdigit() and (number.isdigit() or (number[:-1].isdigit() and number[-1].isalpha())):
+        for prefix, a in AIRLINES.items():
+            if a[0] == code:
+                number = number.lstrip('0') or '0'
+                return (prefix + number)[:8]
+    return t
+
+
+def follow_list(text):
+    """Up to three callsigns from the setup page's follow box, typed with commas or spaces between them. Returns
+    (callsigns, error)."""
+    words = (text or '').replace(',', ' ').replace(';', ' ').split()
+    # "DL 1234" is one flight: a two-letter airline code followed by its number
+    joined = []
+    for w in words:
+        if joined and w[:1].isdigit() and len(joined[-1]) == 2:
+            joined[-1] += w
+        else:
+            joined.append(w)
+    out = []
+    for w in joined:
+        cs = follow_callsign(w)
+        if not cs:
+            return [], 'Type flights to follow like DL1234 or AAL100, with commas between them.'
+        if cs not in out:
+            out.append(cs)
+    if len(out) > FOLLOW_MOST:
+        return [], 'The board can follow up to three flights.'
+    return out, ''
+
+
 # ---------- the flight card on the 128 by 64 screen ----------
 # The left third (42 lights) holds the airline's mark: its logo when the board has a logo file for it, otherwise a
 # badge in the airline's colour with its two-letter code. The right two thirds take turns between an airline page
@@ -273,15 +391,23 @@ def climb_of(p):
 
 
 def miles_text(p):
+    """How far the flight is: "3.2 mi away" nearby, or with its direction from the board farther out ("412 mi NW"),
+    which is how a followed flight reads."""
     m = p['miles']
-    return ('%.1f mi away' % m) if m < 10 else ('%d mi away' % int(round(m)))
+    if m < 10:
+        return '%.1f mi away' % m
+    d = p.get('dir') or ''
+    if m >= NEARBY_MILES and d:
+        return '%s mi %s' % (thousands(int(round(m))), d)
+    return '%d mi away' % int(round(m))
 
 
-def card(p, route, phase):
+def card(p, route, phase, names=''):
     """The flight card for the right two thirds and the bottom. Even turns show the airline page (flight number,
     airline, aircraft), odd turns the flight page (height, speed, distance). Returns (lines, bottom, climb): up to
-    three short lines, the route for the bottom line ("MCO > ATL", or "Route not known", never a guess), and the
-    climb mark for the height line on the flight page."""
+    three short lines, the bottom line, and the climb mark for the height line on the flight page. The bottom line
+    is the route (see bottom_text), except on the flight page of a close flight, where it is the live line
+    (heading and climb rate)."""
     a = airline_of(p)
     name = flight_name(p)
     if phase % 2 == 0:
@@ -291,23 +417,26 @@ def card(p, route, phase):
     else:
         lines = [height_text(p) or 'Height not known', speed_text(p), miles_text(p)]
         climb = climb_of(p)
-    bottom = route.replace('>', ' > ') if route else 'Route not known'
+    bottom = bottom_text(route, names)
+    if phase % 2 == 1 and p['miles'] <= CLOSE_MILES:
+        bottom = live_text(p) or bottom
     return [x for x in lines if x], bottom, climb
 
 
 # ---------- the apps, taking turns ----------
 
 class Rotation:
-    """The apps take turns on the screen: nearby flights (one card each, closest first), then weather, then the
-    clock. An app with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
+    """The apps take turns on the screen: the flights the owner follows that are in the air, nearby flights (one card
+    each, closest first), then weather, then the clock. An app with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
 
     def __init__(self, card_seconds=6, weather_seconds=10, clock_seconds=8, credit_seconds=4):
         self.card_seconds, self.weather_seconds = card_seconds, weather_seconds
         self.clock_seconds, self.credit_seconds = clock_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
 
-    def _plan(self, flights, have_weather):
-        q = [('flight', i, self.card_seconds) for i in range(len(flights))]
+    def _plan(self, flights, have_weather, followed=0):
+        q = [('follow', i, self.card_seconds) for i in range(followed)]
+        q += [('flight', i, self.card_seconds) for i in range(len(flights))]
         if have_weather:
             q.append(('weather', 0, self.weather_seconds))
         q.append(('clock', 0, self.clock_seconds))
@@ -316,17 +445,20 @@ class Rotation:
             q.append(('credit', 0, self.credit_seconds))
         return q
 
-    def frame(self, now, flights, have_weather):
-        """What to show now: ('flight', index), ('weather', 0), ('clock', 0) or ('credit', 0)."""
+    def frame(self, now, flights, have_weather, followed=0):
+        """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
+        ('clock', 0) or ('credit', 0). Each round starts with the followed flights that are in the air."""
         if self.current is not None and now < self.until:
             kind, i = self.current
-            if kind != 'flight' or i < len(flights):
+            if (kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed):
                 return self.current
         while True:
             if not self.queue:
-                self.queue = self._plan(flights, have_weather)
+                self.queue = self._plan(flights, have_weather, followed)
             kind, i, secs = self.queue.pop(0)
             if kind == 'flight' and i >= len(flights):
+                continue
+            if kind == 'follow' and i >= followed:
                 continue
             if kind == 'weather' and not have_weather:
                 continue

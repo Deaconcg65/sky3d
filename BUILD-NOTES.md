@@ -10,6 +10,26 @@ The audience is plane geeks, and detail is key to them. For shapes, captions and
 
 A self-contained 3D web page that shows live aircraft from a home Raspberry Pi ADS-B receiver (readsb and tar1090). Two editions are built from one source: the home edition (antenna only) and the network edition (antenna plus public flight networks, through the relay in relay/relay.py). The page is shared on the internet at skypuppy3d.com through a Cloudflare tunnel, so treat every viewer as untrusted.
 
+## Board features: logos, followed flights, the bottom line (December 4, 2026)
+
+Branch board-features, from board-i75w after board 1 ran on real panels (December 3: panel test passed, all-white
+steady on the 5 V 4 A supply at the 0.4 cap, first flight card shown). Chris: "yes, hold but I want these functions
+built into it".
+- Airline logos: tools/board_logos.py turns pictures named DL.png, Delta.png or dal.png into 40 by 40 logo files,
+  reading them through the Mac's own sips (no installs). Logos are trademarks and the repository is public, so
+  board/i75w/logos/ is git-ignored and left out of the update list; logos go on over USB only. The board already
+  read logos/<prefix>.bin and falls back to the badge.
+- Following flights: up to three flight numbers on the setup page (logic.follow_list, follow_callsign), asked by
+  callsign from ADSB.lol, adsb.fi, airplanes.live (/v2/callsign/...) every 30 s in turn (Net.follow). Followed
+  flights in the air open each round of cards with the number in amber and "412 mi NW". An empty password on the
+  setup page keeps the saved one for the same network.
+- Bottom line: towns from the route answer's _airports (location, else name) when they fit 20 letters, else codes;
+  on the flight page of a flight within 5 miles, the live line "Flying NE  +1,800 fpm" (track and climb rate).
+- Defaults to confirm at BUILD: a followed flight shows once each round; the live line only within 5 miles and only
+  on the flight page; towns shown when they fit, codes otherwise.
+- Not yet on a board: the callsign endpoints, the towns from the route services and the fonts for the new lines
+  have only met stand-ins. 386 checks.
+
 ## Gift board on the Interstate 75 W (December 1, 2026)
 
 Branch board-i75w, built on board-gift. Chris moved the board to a Pimoroni Interstate 75 W (RP2350) with two Adafruit 64x64 panels (product 4732, 3 mm), 128 by 64 lights, on Pimoroni's MicroPython (interstate75 firmware v0.0.5, the newest on December 1). The software is in board/i75w; board/CIRCUITPY stays for reference. Chris also asked how updates reach the boards ("if I make updates to the app, or add new apps, how do I push updates"), so the port is built around the updater.

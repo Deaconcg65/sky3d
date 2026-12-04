@@ -4,7 +4,8 @@ Interstate 75 W boards, and board/CIRCUITPY/manifest.json for the earlier Adafru
 Every file under the board's folder is listed with its size and its SHA-256 (and SHA-1 for the Matrix Portal),
 except the files a board never replaces (main.py, startup.py and sky/updater.py on the Interstate 75 W; boot.py and
 code.py on the Matrix Portal), the owner's own settings (config.json, settings.toml), the Interstate 75 W's key and
-signature files (update_key.txt, manifest.sig) and anything whose name starts with a dot. The Interstate 75 W list
+signature files (update_key.txt, manifest.sig), the Interstate 75 W's logos folder (airline logos are trademarks,
+loaded over USB only; see tools/board_logos.py) and anything whose name starts with a dot. The Interstate 75 W list
 keeps the version number it has: tools/board_sign.py raises it when it signs the list. Run it after changing any
 board file, and commit the new lists with the change:
 
@@ -47,7 +48,8 @@ def listing(name, version=None):
     SKIP, sha1 = BOARDS[name]
     files = {}
     for folder, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d != '__pycache__')
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d != '__pycache__' and
+                         not (folder == root and d == 'logos'))   # airline logos stay on the boards only
         for n in sorted(names):
             path = os.path.relpath(os.path.join(folder, n), root).replace(os.sep, '/')
             if n.startswith('.') or path in SKIP or n.endswith('.pyc'):

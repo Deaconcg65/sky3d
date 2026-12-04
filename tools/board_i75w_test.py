@@ -1409,6 +1409,189 @@ netmod.http.request = fake_request
 nt.wlan.state = -3
 check(nt.connect('Home', 'pw', timeout=1) is False and nt.why_not() == 'Wrong password',
       'a wrong Wi-Fi password is reported plainly')
+# ---------- following flights, airport towns and the live line ----------
+check([logic.follow_callsign(t) for t in ('DL1234', 'dl1234', 'B61234', 'UA0045', 'DAL1234', 'N12345', 'EDV5012')]
+      == ['DAL1234', 'DAL1234', 'JBU1234', 'UAL45', 'DAL1234', 'N12345', 'EDV5012'],
+      'flight numbers become the callsigns planes send; callsigns and tail numbers stay as typed')
+check([logic.follow_callsign(t) for t in ('', 'X', 'DL12;rm', 'ABCDEFGHI', 'DL/12', '../x')] == [''] * 6,
+      'anything but letters and digits, or too short or long, is not a flight to follow')
+check(logic.follow_list('DL1234, UA 455') == (['DAL1234', 'UAL455'], ''), 'two flights, one typed with a space')
+check(logic.follow_list('DL1234 dl1234') == (['DAL1234'], ''), 'the same flight twice is followed once')
+check(logic.follow_list('') == ([], ''), 'following nothing is fine')
+check(logic.follow_list('DL1, DL2, DL3, DL4')[0] == [] and 'three' in logic.follow_list('DL1, DL2, DL3, DL4')[1],
+      'a fourth flight is refused')
+check(logic.follow_list('DL1234, <b>')[0] == [] and logic.follow_list('DL1234, <b>')[1], 'a bad entry is refused')
+ans = {'_airports': [{'iata': 'MCO', 'location': 'Orlando', 'name': 'Orlando International Airport'},
+                     {'iata': 'ATL', 'location': 'Atlanta', 'name': 'Hartsfield-Jackson'}]}
+check(logic.route_names(ans) == 'Orlando>Atlanta' and logic.route_text(ans) == 'MCO>ATL',
+      'a route gives the towns as well as the airport codes')
+check(logic.route_names({'_airports': [{'name': 'Vancouver Intl'}, {'location': 'Seattle'}]}) ==
+      'Vancouver Intl>Seattle', 'an airport with no town uses its name')
+check(logic.route_names({'_airports': [{'location': 'Orlando'}, {}]}) == '' and
+      logic.route_names({'_airports': [{'location': 'A'}, {'location': 'A'}]}) == '' and
+      logic.route_names({'plausible': False, '_airports': ans['_airports']}) == '' and
+      logic.route_names(None) == '', 'no towns for a route with a gap, a loop, or one the service doubts')
+check(logic.route_names({'_airports': [{'location': 'A>B'}, {'location': 'C'}]}) == 'A B>C',
+      'a town name cannot add a stop')
+check(logic.bottom_text('MCO>ATL', 'Orlando>Atlanta') == 'Orlando > Atlanta', 'the bottom line spells the towns')
+check(logic.bottom_text('FLL>ATL', 'Fort Lauderdale>Atlanta') == 'FLL > ATL', 'towns too long for it give codes')
+check(logic.bottom_text('', '') == 'Route not known', 'no route is said plainly')
+close = dict(plane(miles=2.0), track=45, climb=1800)
+check(logic.live_text(close) == 'Flying NE +1,800 fpm', 'the live line: which way it flies and its climb rate')
+check(all(logic.live_text(dict(close, track=t, climb=c)).startswith('Flying ' + logic.compass(t) + ' ') and
+          len(logic.live_text(dict(close, track=t, climb=c))) <= logic.BOTTOM_WIDTH
+          for t in range(0, 360, 15) for c in (-12000, -950, 0, 400, 9999, 15000)),
+      'the live line never cuts the direction and always fits')
+check(logic.climb_rate_text(dict(close, climb=100)) == 'level' and logic.climb_rate_text(dict(close, climb=-950)) ==
+      '-1,000 fpm' and logic.climb_rate_text(dict(close, climb=None)) == '', 'climb rates read plainly')
+check(logic.live_text(dict(close, track=None)) == '', 'no live line without a heading')
+check(logic.card(close, 'MCO>ATL', 1, 'Orlando>Atlanta')[1].startswith('Flying NE') and
+      logic.card(close, 'MCO>ATL', 0, 'Orlando>Atlanta')[1] == 'Orlando > Atlanta',
+      'a close flight shows its live line on the flight page and its towns on the airline page')
+check(logic.card(dict(close, miles=8.0), 'MCO>ATL', 1, 'Orlando>Atlanta')[1] == 'Orlando > Atlanta',
+      'a flight farther out keeps its route on both pages')
+check(logic.card(dict(close, track=None), 'MCO>ATL', 1)[1] == 'MCO > ATL', 'no heading: the route stays')
+check(logic.compass(logic.bearing(0, 0, 1, 0)) == 'N' and logic.compass(logic.bearing(0, 0, 0, 1)) == 'E' and
+      logic.compass(logic.bearing(0, 0, -1, -1)) == 'SW' and logic.compass(None) == '', 'compass directions')
+far = dict(plane(miles=412.4), dir='NW')
+check(logic.card(far, '', 1)[0][2] == '412 mi NW' and logic.miles_text(dict(far, miles=1234.0)) == '1,234 mi NW',
+      'a followed flight far away says how far and which way')
+check(logic.miles_text(plane(miles=3.24)) == '3.2 mi away', 'a nearby flight still says how far away')
+got = logic.planes_from({'ac': [{'hex': 'a1', 'flight': 'DAL1 ', 'lat': 29.55, 'lon': -81.38, 'track': 270,
+                                 'alt_baro': 30000}]}, 28.54, -81.38)
+check(got[0]['track'] == 270 and got[0]['dir'] == 'N' and 69 < got[0]['miles'] < 71,
+      'each aircraft carries its heading and its direction from the board')
+rf = logic.Rotation(card_seconds=1, weather_seconds=1, clock_seconds=1, credit_seconds=1)
+kinds = [rf.frame(t, [plane()], True, 2)[0] for t in range(0, 10, 1)]
+check(kinds[:5] == ['follow', 'follow', 'flight', 'weather', 'clock'], 'each round starts with the followed flights')
+rf = logic.Rotation(card_seconds=5)
+check(rf.frame(0, [], False, 1) == ('follow', 0) and rf.frame(1, [], False, 0)[0] != 'follow',
+      'a followed flight that lands leaves the screen at once')
+
+follow_asked = []
+
+
+def follow_answer(method, url, data=None, headers=None, timeout=None):
+    follow_asked.append(url)
+    if '/callsign/DAL1234' in url:
+        return FakeResponse(200, json.dumps({'ac': [{'hex': 'b1', 'flight': 'DAL1234 ', 'alt_baro': 35000,
+                                                     'lat': 33.64, 'lon': -84.43, 'track': 10}]}).encode())
+    if '/callsign/UAL9' in url:
+        return FakeResponse(200, json.dumps({'ac': [{'hex': 'b2', 'flight': 'UAL9', 'alt_baro': 'ground',
+                                                     'lat': 33.64, 'lon': -84.43}]}).encode())
+    if '/callsign/' in url:
+        return FakeResponse(200, b'{"ac": []}')
+    if 'routeset' in url:
+        return FakeResponse(200, json.dumps([{'callsign': 'DAL1234', '_airports': ans['_airports']}]).encode())
+    return FakeResponse(500, b'')
+
+
+netmod.http.request = follow_answer
+nt = netmod.Net()
+got = nt.follow(28.54, -81.38, ['DAL1234', 'UAL9'])
+check(len(got) == 1 and got[0]['flight'] == 'DAL1234' and got[0]['dir'] in ('N', 'NW') and
+      follow_asked == ['https://api.adsb.lol/v2/callsign/DAL1234'],
+      'a followed flight is asked for by its callsign only, and found far from the board')
+follow_asked.clear()
+check(nt.follow(28.54, -81.38, ['DAL1234', 'UAL9']) == got and not follow_asked,
+      'followed flights are asked after at most every half minute')
+nt.follow_asked = -999
+nt.follow(28.54, -81.38, ['DAL1234', 'UAL9'])
+check(follow_asked == ['https://api.adsb.lol/v2/callsign/UAL9'] and len(nt.follow(28.54, -81.38, ['DAL1234', 'UAL9']))
+      == 1, 'the followed flights are asked after in turn, and one on the ground is not shown')
+nt.followed['DAL1234'] = (nt.followed['DAL1234'][0], netmod.seconds() - netmod.FOLLOW_GONE - 1)
+check(nt.follow(28.54, -81.38, ['DAL1234', 'UAL9']) == [], 'a followed flight not heard of lately leaves the screen')
+check(nt.follow(28.54, -81.38, []) == [] and nt.followed == {}, 'flights no longer followed are forgotten')
+nt.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4)])
+check(nt.route({'flight': 'DAL1234'}) == 'MCO>ATL' and nt.route_names({'flight': 'DAL1234'}) == 'Orlando>Atlanta',
+      'routes are kept with their towns')
+
+good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'follow': 'DL1234, ua455'},
+                            lookup)
+check(good and good['follow'] == ['DAL1234', 'UAL455'] and not err, 'the setup page takes flights to follow')
+check(web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'follow': 'DL1;x'}, lookup)[0] is None,
+      'a flight to follow that is not one is refused')
+old = {'ssid': 'Home', 'password': 'savedpass1'}
+check(web.read_choice({'pick': 'Home', 'password': '', 'zip': '32801'}, lookup, old)[0]['password'] == 'savedpass1',
+      'an empty password on the same network keeps the saved one')
+check(web.read_choice({'pick': 'Other', 'password': '', 'zip': '32801'}, lookup, old)[0]['password'] == '',
+      'an empty password on another network is not taken from the old one')
+pg = web.form_page(['Home'], '32801', '', '', '"><script>', True)
+check('&quot;&gt;&lt;script&gt;' in pg and 'leave empty to keep the saved one' in pg and 'name="follow"' in pg,
+      'the follow box is on the form, and what is typed in it cannot add to the page')
+html, choice = ask(b'GET / HTTP/1.1\r\n\r\n', old={'ssid': 'Home', 'follow': ['DAL1234']})
+check('value="DAL1234"' in html, 'the form shows the flights already followed')
+
+# ---------- airline logo files (tools/board_logos.py) ----------
+import struct   # noqa: E402
+spec = importlib.util.spec_from_file_location('board_logos', os.path.join(HERE, 'board_logos.py'))
+board_logos = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(board_logos)
+spec = importlib.util.spec_from_file_location('board_manifest_t', os.path.join(HERE, 'board_manifest.py'))
+board_manifest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(board_manifest)
+
+
+def bmp24(w, h, colour):
+    stride = ((24 * w + 31) // 32) * 4
+    row = bytes(colour[::-1]) * w + b'\0' * (stride - 3 * w)
+    pixels = row * h
+    return (b'BM' + struct.pack('<IHHI', 54 + len(pixels), 0, 0, 54) +
+            struct.pack('<IiiHHIIiiII', 40, w, h, 1, 24, 0, len(pixels), 2835, 2835, 0, 0) + pixels)
+
+
+def bmp32_alpha(w, h):
+    """Top half opaque red, bottom half see-through green, top-down rows, with an alpha mask."""
+    pixels = b''
+    for y in range(h):
+        for x in range(w):
+            pixels += struct.pack('<I', 0xffff0000 if y < h // 2 else 0x0000ff00)
+    head = struct.pack('<IiiHHIIiiII', 108, w, -h, 1, 32, 3, len(pixels), 2835, 2835, 0, 0)
+    head += struct.pack('<IIII', 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000) + b'\0' * (108 - 56)
+    return b'BM' + struct.pack('<IHHI', 14 + len(head) + len(pixels), 0, 0, 14 + len(head)) + head + pixels
+
+
+with tempfile.TemporaryDirectory() as d:
+    src, out = os.path.join(d, 'pictures'), os.path.join(d, 'out')
+    os.makedirs(src)
+    for name, data in (('DL.bmp', bmp24(80, 40, (200, 16, 46))), ('United.bmp', bmp32_alpha(20, 20)),
+                       ('dal_copy.bmp', bmp24(4, 4, (1, 2, 3))), ('notes.txt', b'x'), ('jbu.bmp', b'BMnot really')):
+        with open(os.path.join(src, name), 'wb') as f:
+            f.write(data)
+    so = io.StringIO()
+    real_stdout, sys.stdout = sys.stdout, so
+    try:
+        board_logos.main([src, out])
+    finally:
+        sys.stdout = real_stdout
+    made = sorted(os.listdir(os.path.join(out, 'logos')))
+    check(made == ['dal.bin', 'ual.bin'], 'logo pictures named DL or United become dal.bin and ual.bin; others skipped')
+    report = so.getvalue()
+    check('dal_copy.bmp: not an airline' in report and 'jbu.bmp:' in report and 'notes.txt' not in report,
+          'the tool says which pictures it skipped and why')
+    dl = open(os.path.join(out, 'logos', 'dal.bin'), 'rb').read()
+    check(len(dl) == logic.LOGO_SIZE ** 2 * 3, 'a logo file is 40 by 40 lights, 3 bytes each')
+    check(dl[:3] == b'\0\0\0' and dl[(20 * 40 + 20) * 3:(20 * 40 + 20) * 3 + 3] == bytes((200, 16, 46)),
+          'a wide picture keeps its shape: centred on black, its colours as drawn')
+    ua = open(os.path.join(out, 'logos', 'ual.bin'), 'rb').read()
+    check(ua[(5 * 40 + 20) * 3:(5 * 40 + 20) * 3 + 3] == bytes((255, 0, 0)) and
+          ua[(35 * 40 + 20) * 3:(35 * 40 + 20) * 3 + 3] == b'\0\0\0',
+          'see-through parts of a picture stay dark')
+    logos_dir = os.path.join(ROOT, 'logos')
+    made_dir = not os.path.exists(logos_dir)
+    try:
+        os.makedirs(logos_dir, exist_ok=True)
+        with open(os.path.join(logos_dir, 'zzz.bin'), 'wb') as f:
+            f.write(b'x')
+        check(not any(p.startswith('logos/') for p in board_manifest.listing('i75w')['files']),
+              'logos on a build computer are never put in the update list')
+    finally:
+        os.remove(os.path.join(logos_dir, 'zzz.bin'))
+        if made_dir:
+            os.rmdir(logos_dir)
+check('board/i75w/logos/' in open(os.path.join(ROOT, '..', '..', '.gitignore')).read(),
+      'git ignores the logos folder, so logos never reach the public repository')
+
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)
 

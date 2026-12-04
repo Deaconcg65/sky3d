@@ -64,6 +64,8 @@ if config.get('fresh'):
 
 lat, lon = config['lat'], config['lon']
 antenna = config.get('antenna', '')
+follows = [cs for cs in config.get('follow', []) if isinstance(cs, str) and logic.follow_callsign(cs) == cs][:3]
+followed = []
 overhead = logic.Overhead()
 turns = logic.Rotation()
 planes, planes_at = [], -999
@@ -90,6 +92,8 @@ while True:
                 planes = []          # a minute with no answer: stop showing flights that may have gone
             if not net.connect(config['ssid'], config['password'], timeout=10):
                 screen.show("Can't reach Wi-Fi", 'Trying again', AMBER)
+        if follows:
+            followed = net.follow(lat, lon, follows)
         if now - weather_at >= WEATHER_EVERY:
             weather_at = now
             w = net.weather(lat, lon)
@@ -109,10 +113,12 @@ while True:
 
         shown = logic.nearby(planes)
         over = overhead.update(now, planes)
-        net.ask_routes(([over] if over else []) + shown)
+        near = set(p['hex'] for p in shown)
+        far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
+        net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
         if over:
-            lines, bottom, climb = logic.card(over, net.route(over), phase)
+            lines, bottom, climb = logic.card(over, net.route(over), phase, net.route_names(over))
             flash = now - overhead.since < 3 and now % 2 == 0
             screen.flight(logic.badge_of(over), lines, bottom, climb, logic.colour_of(over), flash, WHITE)
             was_overhead = True
@@ -120,11 +126,12 @@ while True:
             if was_overhead:
                 turns.restart()
                 was_overhead = False
-            kind, i = turns.frame(now, shown, weather is not None)
-            if kind == 'flight':
-                p = shown[i]
-                lines, bottom, climb = logic.card(p, net.route(p), phase)
-                screen.flight(logic.badge_of(p), lines, bottom, climb, logic.colour_of(p))
+            kind, i = turns.frame(now, shown, weather is not None, len(far))
+            if kind == 'flight' or kind == 'follow':
+                p = shown[i] if kind == 'flight' else far[i]
+                lines, bottom, climb = logic.card(p, net.route(p), phase, net.route_names(p))
+                # a followed flight's number shows in amber, a nearby one's in its airline's colour
+                screen.flight(logic.badge_of(p), lines, bottom, climb, AMBER if kind == 'follow' else logic.colour_of(p))
             elif kind == 'weather':
                 screen.page(weather[0], wrap(weather[1]), WHITE, GREY)
             elif kind == 'credit':

@@ -20,9 +20,11 @@ def page(title, inner):
             '</style></head><body>' + inner + '</body></html>')
 
 
-def form_page(networks, zipcode='', antenna='', error=''):
+def form_page(networks, zipcode='', antenna='', error='', follow='', saved=False):
     """The setup form: the home Wi-Fi (picked from the networks the board can hear, or typed), its password, the ZIP
-    code where the board hangs, and, for a board at a house with its own antenna, that antenna's address."""
+    code where the board hangs, up to three flights to follow wherever they are, and, for a board at a house with
+    its own antenna, that antenna's address. saved: the board already has Wi-Fi settings, so an empty password keeps
+    the saved one."""
     opts = ''.join('<option value="%s">%s</option>' % (logic.escape(n), logic.escape(n)) for n in networks)
     inner = '<h1>Set up your flight board</h1><p>Tell it your home Wi-Fi and ZIP code. It restarts and starts ' \
             'showing the flights over you.</p>'
@@ -36,11 +38,17 @@ def form_page(networks, zipcode='', antenna='', error=''):
     else:
         inner += '<label for="ssid">Wi-Fi network name</label>'
     inner += ('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off">'
-              '<label for="password">Wi-Fi password</label>'
+              '<label for="password">Wi-Fi password' + (' (leave empty to keep the saved one)' if saved else '') +
+              '</label>'
               '<input id="password" name="password" type="password" maxlength="63" autocomplete="off">'
               '<label for="zip">ZIP code where the board is</label>'
               '<input id="zip" name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" value="' +
               logic.escape(zipcode) + '">'
+              '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
+              '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
+              logic.escape(follow) + '" autocapitalize="characters" autocomplete="off">'
+              '<p class="small">The board shows these wherever they are while they fly. For a flight run by a '
+              'regional airline, type the callsign it flies under, such as EDV5012.</p>'
               '<label for="antenna">Your own antenna (leave empty if you have none)</label>'
               '<input id="antenna" name="antenna" maxlength="21" placeholder="192.168.1.20" value="' +
               logic.escape(antenna) + '" autocapitalize="none" autocomplete="off">'
@@ -56,10 +64,16 @@ def done_page(ssid):
                 'join its network again.</p>')
 
 
-def read_choice(fields, zip_lookup):
-    """Check a submitted form. Returns (settings, error): the settings to save, or an error to show on the form."""
+def read_choice(fields, zip_lookup, old=None):
+    """Check a submitted form. Returns (settings, error): the settings to save, or an error to show on the form. An
+    empty password for the Wi-Fi network the board already has keeps its saved password, so changing the flights to
+    follow does not mean typing the password again."""
+    old = old if isinstance(old, dict) else {}
     ssid = (fields.get('ssid') or '').strip() or (fields.get('pick') or '').strip()
     password = fields.get('password') or ''
+    if not password and ssid and ssid == old.get('ssid') and isinstance(old.get('password'), str):
+        password = old['password']
+    follow, follow_error = logic.follow_list(fields.get('follow'))
     zipcode = (fields.get('zip') or '').strip()
     antenna = logic.antenna_address(fields.get('antenna'))
     if not ssid or len(ssid.encode('utf-8')) > 32:
@@ -71,8 +85,10 @@ def read_choice(fields, zip_lookup):
         return None, 'That ZIP code is not one the board knows. Type the five digits of the ZIP where it hangs.'
     if antenna is None:
         return None, 'The antenna address should look like 192.168.1.20, on your home network.'
+    if follow_error:
+        return None, follow_error
     return {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
-            'antenna': antenna, 'fresh': True}, ''
+            'antenna': antenna, 'follow': follow, 'fresh': True}, ''
 
 
 def read_request(conn):
@@ -138,15 +154,18 @@ def handle(conn, networks, old, zip_lookup):
         return None
     method, path, body = req
     zipcode, antenna = old.get('zip', ''), old.get('antenna_typed', '')
+    follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
+    saved = bool(old.get('ssid'))
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
-        choice, error = read_choice(fields, zip_lookup)
+        choice, error = read_choice(fields, zip_lookup, old)
         if choice is None:
-            send(conn, '200 OK', form_page(networks, fields.get('zip', zipcode), fields.get('antenna', antenna), error))
+            send(conn, '200 OK', form_page(networks, fields.get('zip', zipcode), fields.get('antenna', antenna), error,
+                                           fields.get('follow', follow), saved))
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
         send(conn, '200 OK', done_page(choice['ssid']))
         return choice
     # every other address shows the form, so a phone that asks for anything lands on it
-    send(conn, '200 OK', form_page(networks, zipcode, antenna, old.get('error', '')))
+    send(conn, '200 OK', form_page(networks, zipcode, antenna, old.get('error', ''), follow, saved))
     return None

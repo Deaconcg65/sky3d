@@ -19,6 +19,14 @@ NETWORKS = (
     ('adsb.fi', 'https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/9'),
     ('airplanes.live', 'https://api.airplanes.live/v2/point/%.4f/%.4f/9'),
 )
+# The same networks asked for one flight by its callsign, wherever it is: for the flights the owner follows.
+FOLLOW_URLS = (
+    'https://api.adsb.lol/v2/callsign/%s',
+    'https://opendata.adsb.fi/api/v2/callsign/%s',
+    'https://api.airplanes.live/v2/callsign/%s',
+)
+FOLLOW_EVERY = 30           # seconds between asks for a followed flight (one flight each time, in turn)
+FOLLOW_GONE = 180           # a followed flight not heard of for this long is taken off the screen
 REFUSED_WAIT = 6 * 3600     # a network that answers 403 (refused) is left alone this long
 BUSY_WAIT = 120             # one that answers 429 (too many requests) this long, or as long as it asks, up to an hour
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
@@ -46,7 +54,9 @@ class Net:
         self.resting = [0] * len(NETWORKS)   # when each network may be asked again after refusing the board
         self.status, self.wait = 0, 0        # the last answer's code, and how long it asked the board to wait
         self.source = ''
-        self.routes = {}            # callsign: (route text, when to ask again)
+        self.routes = {}            # callsign: (route codes, route towns, when to ask again)
+        self.followed = {}          # callsign: (the flight, or None when it is not in the air, when last heard)
+        self.follow_turn, self.follow_asked = 0, -999
         self.routes_asked = -999
         self.wx_place = None        # (forecast address, station address, time zone, when to look again)
         self.wx_station = None
@@ -144,29 +154,61 @@ class Net:
             if data is not None:
                 self.source = 'your antenna'
                 return logic.planes_from(data, lat, lon)
+        data = self._from_networks([url % (lat, lon) for _, url in NETWORKS])
+        if data is None:
+            return None
+        return logic.planes_from(data, lat, lon)
+
+    def _from_networks(self, urls):
+        """The first answer from the free networks, one address for each in NETWORKS order, or None. A network that
+        refused the board lately is skipped, and after half an hour on a fallback the first network is tried again."""
         now = seconds()
         if self.network and now - self.network_since > 1800:
-            self.network = 0        # after half an hour on a fallback, try the first network again
+            self.network = 0
         for step in range(len(NETWORKS)):
             i = (self.network + step) % len(NETWORKS)
             if now < self.resting[i]:
                 continue            # it refused the board lately: the next network answers instead
-            name, url = NETWORKS[i]
-            data = self.get_json(url % (lat, lon))
+            data = self.get_json(urls[i])
             if data is not None:
                 if i != self.network:
                     self.network, self.network_since = i, now
-                self.source = name
-                return logic.planes_from(data, lat, lon)
+                self.source = NETWORKS[i][0]
+                return data
             if self.status == 403:
                 self.resting[i] = now + REFUSED_WAIT
             elif self.status == 429:
                 self.resting[i] = now + min(max(self.wait, BUSY_WAIT), 3600)
         return None
 
+    def follow(self, lat, lon, callsigns):
+        """Ask after one of the flights the owner follows, in turn, at most every FOLLOW_EVERY seconds, and return
+        the ones in the air, in the owner's order. Only the callsign is sent."""
+        now = seconds()
+        for cs in [cs for cs in self.followed if cs not in callsigns]:
+            del self.followed[cs]
+        if callsigns and now - self.follow_asked >= FOLLOW_EVERY:
+            self.follow_asked = now
+            cs = callsigns[self.follow_turn % len(callsigns)]
+            self.follow_turn += 1
+            data = self._from_networks([url % cs for url in FOLLOW_URLS])
+            if data is not None:
+                found = [p for p in logic.planes_from(data, lat, lon) if p['flight'] == cs and logic.airborne(p)]
+                self.followed[cs] = (found[0] if found else None, now)
+        out = []
+        for cs in callsigns:
+            p, heard = self.followed.get(cs, (None, 0))
+            if p is not None and now - heard < FOLLOW_GONE:
+                out.append(p)
+        return out
+
     def route(self, p):
         r = self.routes.get(p['flight'])
         return r[0] if r else ''
+
+    def route_names(self, p):
+        r = self.routes.get(p['flight'])
+        return r[1] if r else ''
 
     def ask_routes(self, planes):
         """Ask the route services where a few of the flights on the screen are going, at most once a minute. Only
@@ -174,7 +216,7 @@ class Net:
         now = seconds()
         if now - self.routes_asked < 60:
             return
-        for k in [k for k, v in self.routes.items() if v[1] < now]:
+        for k in [k for k, v in self.routes.items() if v[2] < now]:
             del self.routes[k]
         want = []
         for p in planes:
@@ -192,7 +234,8 @@ class Net:
                     if isinstance(x, dict) and isinstance(x.get('callsign'), str):
                         answers[x['callsign']] = x
                 for w in want:
-                    self.routes[w['callsign']] = (logic.route_text(answers.get(w['callsign'])), now + 1800)
+                    a = answers.get(w['callsign'])
+                    self.routes[w['callsign']] = (logic.route_text(a), logic.route_names(a), now + 1800)
                 return
 
     # ---------- weather ----------

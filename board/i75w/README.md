@@ -34,9 +34,9 @@ Files that updates replace:
 - `manifest.json` lists every file updates may replace, with its size and SHA-256, built by
   `tools/board_manifest.py`, and a version number. `manifest.sig` is its signature and `update_key.txt` the public
   key boards check it with, both written by `tools/board_sign.py` (see Signing below).
-- `logos/` is where airline logos go, one file per airline named for its callsign prefix (`logos/dal.bin` for
-  Delta), each a 40 by 40 picture stored as 4,800 bytes of red, green and blue, row by row. None ship yet; without
-  one the board draws the badge.
+- `logos/` is where airline logos go on a board, one file per airline named for its callsign prefix
+  (`logos/dal.bin` for Delta), each a 40 by 40 picture stored as 4,800 bytes of red, green and blue, row by row.
+  Without one the board draws the airline's coloured badge. See Airline logos below.
 
 The board's own settings live only on the board, in `config.json`. That file is never in this repository.
 `panel.txt`, written by `board/i75w_tests/sky_panel_test.py`, holds the panel chip and colour order (for example
@@ -67,6 +67,33 @@ the same cap, and its all-white screen shows that worst case so the supply can b
 
 To load files with Thonny, plug the Mac's USB-C cable into the controller. Pimoroni recommends keeping the panels'
 supply connected while programming, so the panels don't draw from the Mac.
+
+## Airline logos
+
+Airline logos are trademarks, and this repository is public, so logos are never kept here and never travel in an
+update. `tools/board_logos.py` turns pictures on the Mac into logo files:
+
+    python3 -I tools/board_logos.py ~/skypuppy3d-logos/pictures ~/skypuppy3d-logos
+
+Name each picture for its airline (`DL.png`, `Delta.png` or `dal.png`). A see-through or black background looks
+best, because black lights stay off. It writes `~/skypuppy3d-logos/logos/dal.bin` and so on; upload that `logos`
+folder to the board with Thonny. Git ignores `board/i75w/logos/` and the update list leaves it out, so updates
+neither carry logos nor remove them.
+
+## Following flights
+
+The setup page takes up to three flights to follow, such as `DL1234, UA 455`. The board turns each flight number
+into the callsign the plane sends (DL1234 becomes DAL1234) and asks the same free networks for it every 30 seconds,
+one flight in turn, sending only the callsign. While a followed flight is in the air it opens every round of cards,
+with its number in amber and how far and which way it is from the board ("412 mi NW"). A flight run by a regional
+airline often flies under that airline's callsign (Delta 5012 as EDV5012), so the box takes callsigns too. On the
+setup page an empty Wi-Fi password keeps the saved one, so changing the flights needs no password.
+
+## The bottom line
+
+A flight card's bottom line shows the towns its airports serve ("Orlando > Atlanta") when they fit, otherwise the
+airport codes. On the flight page of a flight within 5 miles it shows which way the flight is going and its climb
+rate instead ("Flying NE  +1,800 fpm").
 
 ## Buttons
 
