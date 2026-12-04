@@ -30,6 +30,7 @@ AIRLINES = {
     'BWA': ('BW', 'Caribbean', 0x00a1de), 'BAW': ('BA', 'British', 0x1d3f7a), 'VIR': ('VS', 'Virgin Atl', 0xc8102e),
     'DLH': ('LH', 'Lufthansa', 0x0a1d5c), 'AFR': ('AF', 'Air France', 0x1b3f8f), 'KLM': ('KL', 'KLM', 0x00a1de),
     'EJA': ('', 'NetJets', 0x9a9a9a), 'LXJ': ('', 'Flexjet', 0x9a3f4b), 'SIL': ('3M', 'Silver', 0x8a94a0),
+    'AWI': ('ZW', 'Air Wisconsin', 0x2a6ebb), 'WUP': ('', 'Wheels Up', 0x2a5bd7),
     # airlines from farther away that fly over the U.S. East Coast and Florida, so their logos can be named too
     'CPA': ('CX', 'Cathay', 0x006564), 'JAL': ('JL', 'JAL', 0xcc0000), 'ANA': ('NH', 'ANA', 0x13448f),
     'KAL': ('KE', 'Korean Air', 0x00256c), 'SIA': ('SQ', 'Singapore', 0x1d2c5e), 'EVA': ('BR', 'EVA Air', 0x007a53),
@@ -43,6 +44,19 @@ AIRLINES = {
     'ARG': ('AR', 'Aerolineas', 0x1c75bc), 'GLO': ('G3', 'GOL', 0xf58220), 'AZU': ('AD', 'Azul', 0x1b4f9c),
 }
 PLAIN = 0xb0b0b0   # aircraft with no airline
+# Regional airlines that fly only for one big airline show that airline's logo, colour and brand. Republic and
+# SkyWest fly for several, and the flight data does not say which, so they keep their own.
+PARENTS = {'EDV': 'DAL', 'ENY': 'AAL', 'JIA': 'AAL', 'PDT': 'AAL', 'AWI': 'AAL', 'ASH': 'UAL', 'GJS': 'UAL',
+           'UCA': 'UAL', 'QXE': 'ASA'}
+BRANDS = {'DAL': 'Delta Connection', 'AAL': 'American Eagle', 'UAL': 'United Express', 'ASA': 'Alaska Airlines'}
+US_MILITARY = (0xADF7C8, 0xAFFFFF)   # the block of aircraft addresses the U.S. gives its military
+HELICOPTERS = ('B06', 'B407', 'B412', 'B429', 'B505', 'EC20', 'EC30', 'EC35', 'EC45', 'EC55', 'EC75', 'AS50',
+               'AS55', 'AS65', 'A109', 'A119', 'A139', 'A169', 'AW09', 'S76', 'S92', 'R22', 'R44', 'R66', 'H60',
+               'UH1', 'MD52', 'MD60', 'H500', 'BK17')
+BUSINESS_JETS = ('C25', 'C50', 'C51', 'C52', 'C55', 'C56', 'C65', 'C68', 'C70', 'C75', 'CL30', 'CL35', 'CL60',
+                 'GL5T', 'GL6T', 'GL7T', 'GLEX', 'GLF', 'G150', 'G280', 'E50P', 'E55P', 'E545', 'E550', 'LJ',
+                 'H25', 'FA', 'F2TH', 'F900', 'PC24', 'HDJT', 'PRM1', 'SF50', 'EA50', 'BE40', 'ASTR', 'GALX')
+
 # The airline's full name where the short one above is not it, for the line that names the airline.
 FULL_NAMES = {
     'AAL': 'American Airlines', 'DAL': 'Delta Air Lines', 'UAL': 'United Airlines', 'JBU': 'JetBlue Airways',
@@ -137,9 +151,23 @@ def planes_from(data, lat, lon):
             'speed': _num(a.get('gs')), 'climb': _num(a.get('baro_rate')), 'lat': la, 'lon': lo,
             'track': _num(a.get('track')), 'miles': miles_between(lat, lon, la, lo),
             'dir': compass(bearing(lat, lon, la, lo)),
+            'cat': _text(a.get('category'), 2).upper(), 'mil': _military(hexid, a.get('dbFlags')),
         })
     out.sort(key=lambda p: p['miles'])
     return out
+
+
+def _military(hexid, flags):
+    """'us' for an aircraft of the U.S. military (its address is in the military block, or the network's database
+    marks it military and its address is American), 'other' for another country's military, '' otherwise."""
+    try:
+        n = int(hexid, 16)
+    except ValueError:
+        n = -1
+    marked = isinstance(flags, int) and not isinstance(flags, bool) and flags & 1
+    if US_MILITARY[0] <= n <= US_MILITARY[1] or (marked and 0xA00000 <= n <= 0xAFFFFF):
+        return 'us'
+    return 'other' if marked else ''
 
 
 def airborne(p):
@@ -219,14 +247,51 @@ def flight_name(p):
 
 def airline_of(p):
     cs = p['flight']
-    if len(cs) > 3 and cs[3:4].isdigit():
+    if len(cs) > 3 and cs[3:4].isdigit() and not p.get('mil'):
         return AIRLINES.get(cs[:3])
     return None
 
 
+def brand_prefix(p):
+    """The callsign prefix whose logo and colour the flight shows: a regional airline's parent (EDV gives DAL), or
+    its own. '' for a flight with no airline."""
+    if not airline_of(p):
+        return ''
+    prefix = p['flight'][:3]
+    return PARENTS.get(prefix, prefix)
+
+
+def kind_of(p):
+    """What sort of aircraft: 'airline', 'military', 'helicopter', 'jet' (a business jet) or 'plane' (anything else,
+    usually a small private plane). From the airline code, the military flag, the type and the size category."""
+    if p.get('mil'):
+        return 'military'
+    if airline_of(p):
+        return 'airline'
+    t = p.get('type') or ''
+    if p.get('cat') == 'A7' or t in HELICOPTERS:
+        return 'helicopter'
+    if any(t.startswith(x) for x in BUSINESS_JETS):
+        return 'jet'
+    if not t and p.get('cat') in ('A2', 'A3'):
+        return 'jet'
+    return 'plane'
+
+
+KIND_NAMES = {'military': 'Military', 'helicopter': 'Helicopter', 'jet': 'Private jet', 'plane': 'Private'}
+KIND_LOGOS = {'helicopter': 'logos/gen_heli.bin', 'jet': 'logos/gen_jet.bin', 'plane': 'logos/gen_prop.bin'}
+
+
+def kind_name(p):
+    """The second line for an aircraft with no airline: "US Military", "Helicopter", "Private jet" or "Private"."""
+    if p.get('mil') == 'us':
+        return 'US Military'
+    return KIND_NAMES.get(kind_of(p), 'Private')
+
+
 def colour_of(p):
-    a = airline_of(p)
-    return a[2] if a else PLAIN
+    b = brand_prefix(p)
+    return AIRLINES[b][2] if b else PLAIN
 
 
 def fit(text, width=21):
@@ -466,12 +531,16 @@ def type_name(code):
 
 def badge_of(p):
     """What the left third shows: (text, colour, logo file). An airline gets its two-letter code and a logo file named
-    for its callsign prefix (logos/dal.bin); anything else gets its type code and no logo."""
-    a = airline_of(p)
-    if a:
-        prefix = p['flight'][:3]
-        return (a[0] or prefix, a[2], 'logos/' + prefix.lower() + '.bin')
-    return (p['type'] or 'AIR', PLAIN, '')
+    for its callsign prefix (logos/dal.bin; a regional airline gets its parent's); the U.S. military gets the roundel
+    (logos/mil.bin); anything else its type code and a picture of a helicopter, business jet or small plane. With no
+    file the board draws the code on a block of the colour."""
+    b = brand_prefix(p)
+    if b:
+        a = AIRLINES[b]
+        return (a[0] or b, a[2], 'logos/' + b.lower() + '.bin')
+    if p.get('mil') == 'us':
+        return ('MIL', PLAIN, 'logos/mil.bin')
+    return (p['type'] or 'AIR', PLAIN, KIND_LOGOS.get(kind_of(p), ''))
 
 
 def climb_of(p):
@@ -497,6 +566,8 @@ def full_name(p):
     if not a:
         return ''
     prefix = p['flight'][:3]
+    if prefix in PARENTS:
+        return BRANDS.get(PARENTS[prefix], a[1])
     return FULL_NAMES.get(prefix, a[1])
 
 
@@ -509,7 +580,7 @@ def card(p, leg, phase):
     to show is skipped. leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
     for the height, given only on the turn that shows it."""
     a = airline_of(p)
-    second = leg['codes'] if leg else (a[1] if a else 'Private')
+    second = leg['codes'] if leg else (a[1] if a else kind_name(p))
     third = type_name(p['type']) if p['type'] else (height_text(p) or '')
     lines = [flight_name(p), second, third]
     turns = []
@@ -519,7 +590,7 @@ def card(p, leg, phase):
         if t:
             turns.append((t, 0))
     turns.append(((height_text(p) or 'Height not known', live_text(p)), climb_of(p)))
-    who = full_name(p) or 'Private plane'
+    who = full_name(p) or kind_name(p)
     turns.append(((who, miles_text(p)), 0))
     under, climb = turns[phase % len(turns)]
     return lines, under, climb

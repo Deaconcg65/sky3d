@@ -410,3 +410,12 @@ two full-width lines under it that take turns: airport names, departed and arriv
 airline full name and distance. Times are estimates from distance and speed because the free sources send no
 schedule; they show only when the route answer carries airport positions. Card time default 9 to 12 seconds.
 Logos stay 40 by 40 PNGs through tools/board_logos.py and never go in this repository.
+
+## Board features: military, regional airlines, private aircraft (December 4, 2026, afternoon)
+
+Chris asked for the U.S. military and for private planes and charters. Military comes from the U.S. military
+address block or the readsb dbFlags military bit (documented in readsb's README-json; adsb.fi also lists a /v2/mil
+endpoint); a military flag wins over a look-alike airline code. Regional airlines that fly for one big airline
+show its logo and brand; Republic and SkyWest keep their own. Other aircraft get a helicopter, business jet or
+small plane picture from type or size category. NetJets, Flexjet and Wheels Up have their own logos. Logo files
+(about 56, 4,800 bytes each, about 270 KB) stay out of this repository.

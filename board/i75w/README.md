@@ -93,6 +93,22 @@ with its number in amber and how far and which way it is from the board ("412 mi
 airline often flies under that airline's callsign (Delta 5012 as EDV5012), so the box takes callsigns too. On the
 setup page an empty Wi-Fi password keeps the saved one, so changing the flights needs no password.
 
+## Who gets which picture
+
+- An airline: its logo file (`logos/dal.bin`, named for its callsign prefix). A regional airline that flies for
+  one big airline (Endeavor, Envoy, PSA, Piedmont, Air Wisconsin, Mesa, GoJet, CommuteAir, Horizon) shows that
+  airline's logo and colour and its brand ("Delta Connection", "American Eagle", "United Express") with its own
+  flight number. Republic and SkyWest fly for several airlines and the flight data does not say which, so they
+  keep their own.
+- The U.S. military: the roundel (`logos/mil.bin`). An aircraft counts when its address is in the block the U.S.
+  gives its military, or the network's database marks it military (the `dbFlags` field, military when
+  `dbFlags & 1`, from readsb, which adsb.lol and the others run) and its address is American. Another country's
+  military says "Military" with no roundel. No route is asked for military flights.
+- Anything else: a helicopter, business jet or small plane picture (`logos/gen_heli.bin`, `gen_jet.bin`,
+  `gen_prop.bin`), from the aircraft type or the size category the plane sends, and "Helicopter", "Private jet" or
+  "Private" on the second line.
+- With no file for it, the board draws the code on a block of the colour.
+
 ## The two lines under the logo
 
 They take turns, a pair every 3 seconds: the two airports by name ("San Francisco Intl" and "John F Kennedy Intl"; a

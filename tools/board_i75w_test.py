@@ -860,7 +860,7 @@ check(logic.card(down, None, 0)[2] == -1 and logic.card(dict(dal, climb=100), No
       'descending, level and unknown climbs, and the mark only on the height turn')
 gen = dict(plane(flight='N172SP', t='C172'), reg='N172SP')
 check(logic.card(gen, None, 0)[0] == ['N172SP', 'Private', 'Cessna 172'] and
-      logic.card(gen, None, 1)[1][0] == 'Private plane', 'a plane with no airline says Private and names its type')
+      logic.card(gen, None, 1)[1][0] == 'Private', 'a plane with no airline says Private and names its type')
 check(logic.card(dict(gen, type=''), None, 0)[0] == ['N172SP', 'Private', '5,000 ft'], 'or its height with no type')
 check(logic.card(dict(dal, alt=None), None, 0)[1][0] == 'Height not known', 'no height is said plainly')
 bare = dict(dal, track=None, speed=None, dir='')
@@ -902,7 +902,39 @@ check(logic.airport_short('San Francisco International Airport') == 'San Francis
 check(logic.full_name(dict(dal, flight='SWA12')) == 'Southwest Airlines' and logic.full_name(gen) == '',
       "the airline's full name")
 check(logic.badge_of(dal) == ('DL', 0xc8102e, 'logos/dal.bin'), 'an airline badge: its code, colour and logo file')
-check(logic.badge_of(gen) == ('C172', logic.PLAIN, ''), 'anything else shows its type and no logo')
+check(logic.badge_of(gen) == ('C172', logic.PLAIN, 'logos/gen_prop.bin'),
+      'a small private plane shows its type, and the small plane picture when it is on the board')
+# kinds of aircraft with no airline, and the military
+heli = dict(gen, flight='N911HX', type='EC35')
+jet = dict(gen, flight='N650GA', type='GLF6')
+check([logic.kind_of(x) for x in (dal, gen, heli, dict(gen, type='', cat='A7'), jet, dict(gen, type='', cat='A2'))]
+      == ['airline', 'plane', 'helicopter', 'helicopter', 'jet', 'jet'], 'airline, small plane, helicopter, jet')
+check(logic.badge_of(heli)[2] == 'logos/gen_heli.bin' and logic.badge_of(jet)[2] == 'logos/gen_jet.bin' and
+      logic.card(heli, None, 0)[0][1] == 'Helicopter' and logic.card(jet, None, 0)[0][1] == 'Private jet',
+      'a helicopter and a business jet get their pictures and say what they are')
+raw = {'ac': [{'hex': 'ae1234', 'flight': 'RCH871 ', 'lat': 28.6, 'lon': -81.3, 't': 'C17', 'alt_baro': 24000},
+              {'hex': 'a12345', 'flight': 'DAL123 ', 'lat': 28.6, 'lon': -81.3, 'alt_baro': 9000, 'dbFlags': 1},
+              {'hex': '43c123', 'flight': 'RRR123 ', 'lat': 28.6, 'lon': -81.3, 'alt_baro': 9000, 'dbFlags': 1},
+              {'hex': 'a00001', 'flight': 'N1AB ', 'lat': 28.6, 'lon': -81.3, 'alt_baro': 3000, 'dbFlags': 2,
+               'category': 'A1'}]}
+mil = {x['flight']: x for x in logic.planes_from(raw, 28.54, -81.38)}
+check(mil['RCH871']['mil'] == 'us' and mil['DAL123']['mil'] == 'us' and mil['RRR123']['mil'] == 'other' and
+      mil['N1AB']['mil'] == '' and mil['N1AB']['cat'] == 'A1',
+      'military from the U.S. military address block or the network database flag; other flags are not military')
+check(logic.badge_of(mil['RCH871']) == ('MIL', logic.PLAIN, 'logos/mil.bin') and
+      logic.card(mil['RCH871'], None, 0)[0] == ['RCH871', 'US Military', 'C17'] and
+      logic.card(mil['RCH871'], None, 1)[1][0] == 'US Military',
+      'the U.S. military gets the roundel and says US Military, with no route')
+check(logic.airline_of(mil['DAL123']) is None and logic.badge_of(mil['RRR123'])[2] == '' and
+      logic.card(mil['RRR123'], None, 0)[0][1] == 'Military',
+      'a military flag beats a look-alike airline code, and another country\'s military gets no roundel')
+edv = dict(dal, flight='EDV5123', type='CRJ9')
+check(logic.badge_of(edv) == ('DL', 0xc8102e, 'logos/dal.bin') and logic.colour_of(edv) == 0xc8102e and
+      logic.full_name(edv) == 'Delta Connection' and logic.card(edv, None, 0)[0][0] == '9E5123',
+      'a regional airline shows its parent\'s logo, colour and brand, with its own flight number')
+check(logic.badge_of(dict(dal, flight='SKW3344'))[2] == 'logos/skw.bin' and
+      logic.badge_of(dict(dal, flight='RPA4521'))[2] == 'logos/rpa.bin',
+      'SkyWest and Republic, which fly for several airlines, keep their own')
 check(logic.type_name('B77W') == 'Boeing 777-300ER' and logic.type_name('ZZZZ') == 'ZZZZ', 'aircraft type names')
 check(logic.miles_text(dict(dal, miles=12.6)) == '13 mi SW of you' and
       logic.miles_text(dict(dal, miles=12.6, dir='')) == '13 mi away', 'far flights in whole miles')
