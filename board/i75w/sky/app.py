@@ -1,20 +1,25 @@
 # The board's program, started by main.py. Shows the flights near it in turns with the weather and the clock, and a
-# flight overhead takes over the screen until it has passed. Once an hour it asks for a new version of its files (see
+# flight overhead takes over the screen until it has passed. Serves the settings page on the home Wi-Fi, and shows
+# how to reach it when button A is pressed. Once an hour it asks for a new version of its files (see
 # sky/updater.py). See board/i75w/README.md in the repository.
 import gc
+import os
+import socket
 import time
 
 import machine
 
-from sky import logic, store, updater
+from sky import logic, store, updater, web
 from sky.screen import Screen, WHITE, GREY, AMBER
 
-VERSION = '2'
+VERSION = '3'
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 UPDATE_EVERY = 60 * 60
-CARD_TURN = 3               # the flight card changes between its two pages every 3 seconds
+CARD_TURN = 3               # the line along the bottom of a flight card takes its next turn every 3 seconds
 HEALTHY = 10 * 60           # after an update, this long running means the new version works
+ADDRESS_SECONDS = 30        # how long button A shows the settings address
+STARTUP_ADDRESS = 12        # and how long it shows once the board has joined the Wi-Fi
 
 
 def wrap(text, width=20, most=3):
@@ -66,23 +71,72 @@ lat, lon = config['lat'], config['lon']
 antenna = config.get('antenna', '')
 follows = [cs for cs in config.get('follow', []) if isinstance(cs, str) and logic.follow_callsign(cs) == cs][:3]
 followed = []
-overhead = logic.Overhead()
-turns = logic.Rotation()
+chosen = logic.board_settings(config)
+overhead = logic.Overhead(chosen['overhead_seconds'])
+turns = logic.Rotation(chosen['card_seconds'], chosen['screen_seconds'])
 planes, planes_at = [], -999
 weather, weather_at = None, -999
+cities = {}
+
+
+def open_server():
+    """The settings page on the home Wi-Fi: a socket on port 80 that never waits. None if it cannot be opened."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(socket.getaddrinfo('0.0.0.0', 80)[0][-1])
+        sock.listen(2)
+        sock.settimeout(0)
+        return sock
+    except OSError:
+        return None
+
+
+def show_address(page):
+    """How to reach the settings page: a code to scan, then the words."""
+    ip = net.address()
+    if page == 0 and ip:
+        screen.code_page('http://%s/' % ip, ['Settings:', 'scan this', 'or open', web.NAME, '.local'], 'Settings')
+    else:
+        screen.page('Settings', ['On your phone, on the', 'same Wi-Fi, open', web.NAME + '.local',
+                                 ('or ' + ip) if ip else ''], WHITE, GREY)
+
+
+server = open_server()
+token = web.new_token(os.urandom(8))
 update_at = seconds() + 120          # the first look for an update, two minutes after start
 failures = 0
 was_overhead = False
 started = seconds()
 trial_open = updater.update_on_trial()
+address_until = started + STARTUP_ADDRESS
 
-screen.show('Looking for', 'flights nearby')
+
+def serve_settings():
+    """Answer a phone asking for the settings page, if one is. A save is kept and the board restarts with it."""
+    if server is None:
+        return
+    choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()))
+    if choice is None:
+        return
+    try:
+        store.save_config(choice)
+    except OSError:
+        screen.show("Can't save settings", 'Try again', AMBER)
+        time.sleep(5)
+        return
+    screen.show('Saved', 'Restarting', WHITE)
+    time.sleep(2)
+    machine.reset()
 
 while True:
     try:
         now = seconds()
+        serve_settings()
+        if screen.button('A'):
+            address_until = now + ADDRESS_SECONDS
         if now - planes_at >= FLIGHTS_EVERY:
-            got = net.planes(lat, lon, antenna)
+            got = net.planes(lat, lon, antenna, chosen['range_miles'])
             planes_at = now
             if got is not None:
                 planes, failures = got, 0
@@ -99,6 +153,7 @@ while True:
             w = net.weather(lat, lon)
             if w is not None:
                 weather = w
+        cities = net.city_weather()
         if now >= update_at:
             update_at = now + UPDATE_EVERY
             gc.collect()
@@ -111,13 +166,15 @@ while True:
             hour = logic.local_hour(utc, net.zone)
             screen.night(hour >= 23 or hour < 6)
 
-        shown = logic.nearby(planes)
+        shown = logic.nearby(planes, chosen['range_miles'])
         over = overhead.update(now, planes)
         near = set(p['hex'] for p in shown)
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
         net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
-        if over:
+        if now < address_until:
+            show_address(0 if address_until - now > ADDRESS_SECONDS // 2 or now - started < STARTUP_ADDRESS else 1)
+        elif over:
             lines, bottom, climb = logic.card(over, net.route(over), phase, net.route_names(over))
             flash = now - overhead.since < 3 and now % 2 == 0
             screen.flight(logic.badge_of(over), lines, bottom, climb, logic.colour_of(over), flash, WHITE)
@@ -126,14 +183,26 @@ while True:
             if was_overhead:
                 turns.restart()
                 was_overhead = False
-            kind, i = turns.frame(now, shown, weather is not None, len(far))
+            have = []
+            if weather is not None and (weather['temp'] is not None or weather['high'] is not None or
+                                        weather['low'] is not None):
+                have.append('weather')
+            if weather is not None and weather['days']:
+                have.append('forecast')
+            if cities:
+                have.append('cities')
+            kind, i = turns.frame(now, shown, have, len(far))
             if kind == 'flight' or kind == 'follow':
                 p = shown[i] if kind == 'flight' else far[i]
                 lines, bottom, climb = logic.card(p, net.route(p), phase, net.route_names(p))
                 # a followed flight's number shows in amber, a nearby one's in its airline's colour
                 screen.flight(logic.badge_of(p), lines, bottom, climb, AMBER if kind == 'follow' else logic.colour_of(p))
             elif kind == 'weather':
-                screen.page(weather[0], wrap(weather[1]), WHITE, GREY)
+                screen.weather_now(weather)
+            elif kind == 'forecast':
+                screen.forecast(weather['days'])
+            elif kind == 'cities':
+                screen.cities(logic.city_page(cities, i))
             elif kind == 'credit':
                 screen.page('Flights from', [net.source or 'free networks'], GREY, GREY)
             else:

@@ -1,17 +1,26 @@
-# The setup page the board shows a phone. Only plain sockets are used, so this file also runs on a computer for the
-# checks in tools/board_test.py. The board serves it on its own Wi-Fi network, at http://192.168.4.1, only while it
-# is in setup mode.
+# The settings page the board shows a phone. Only plain sockets are used, so this file also runs on a computer for the
+# checks in tools/board_i75w_test.py. The board serves it in setup mode on its own Wi-Fi network (at
+# http://192.168.4.1, and the page opens by itself when a phone joins), and once it is on the home Wi-Fi at
+# http://skypuppy3d.local or its address, which it shows when button A is pressed.
 from sky import logic
 
 MOST_HEADERS = 2048
-MOST_BODY = 1024
+MOST_BODY = 2048
+NAME = 'skypuppy3d'                 # the board's name on the home network: http://skypuppy3d.local
+SETUP_NETWORK = 'skypuppy3d-setup'
+SETUP_ADDRESS = '192.168.4.1'
 
 STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:20px;background:#0b1320;'
-         'color:#e8eef7}h1{font-size:22px;margin:0 0 6px}p{color:#9fb0c8;line-height:1.4}label{display:block;'
+         'color:#e8eef7}h1{font-size:22px;margin:0 0 6px}p,li{color:#9fb0c8;line-height:1.4}label{display:block;'
          'margin:16px 0 6px;font-weight:600}input,select{width:100%;box-sizing:border-box;font-size:18px;padding:10px;'
          'border-radius:8px;border:1px solid #33445c;background:#111c2e;color:#e8eef7}button{margin-top:22px;'
          'width:100%;font-size:18px;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff}'
-         '.err{background:#4a1d1d;color:#ffd7d7;padding:10px;border-radius:8px}.small{font-size:13px}')
+         '.err{background:#4a1d1d;color:#ffd7d7;padding:10px;border-radius:8px}.small{font-size:13px}'
+         '.tab{display:none}.tabs{display:flex;gap:6px;margin:14px 0 4px}.tabs label{flex:1;text-align:center;'
+         'margin:0;padding:10px 0;border-radius:8px;background:#111c2e;border:1px solid #33445c;font-weight:600}'
+         '.pane{display:none}#t1:checked~.tabs .l1,#t2:checked~.tabs .l2,#t3:checked~.tabs .l3{background:#3b82f6;'
+         'border-color:#3b82f6}#t1:checked~form .p1,#t2:checked~form .p2,#t3:checked~.p3{display:block}'
+         '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}')
 
 
 def page(title, inner):
@@ -20,48 +29,106 @@ def page(title, inner):
             '</style></head><body>' + inner + '</body></html>')
 
 
-def form_page(networks, zipcode='', antenna='', error='', follow='', saved=False):
-    """The setup form: the home Wi-Fi (picked from the networks the board can hear, or typed), its password, the ZIP
-    code where the board hangs, up to three flights to follow wherever they are, and, for a board at a house with
-    its own antenna, that antenna's address. saved: the board already has Wi-Fi settings, so an empty password keeps
-    the saved one."""
-    opts = ''.join('<option value="%s">%s</option>' % (logic.escape(n), logic.escape(n)) for n in networks)
-    inner = '<h1>Set up your flight board</h1><p>Tell it your home Wi-Fi and ZIP code. It restarts and starts ' \
-            'showing the flights over you.</p>'
+def _number(field, label, value, limits, unit):
+    return ('<div><label for="%s">%s</label><input id="%s" name="%s" inputmode="numeric" maxlength="3" value="%s" '
+            'placeholder="%d to %d"><p class="small">%s</p></div>' % (field, label, field, field, value, limits[0],
+                                                                      limits[1], unit))
+
+
+def form_page(networks, old=None, error='', home=False, token='', typed=None):
+    """The settings page, in three tabs. Flights: the ZIP code where the board hangs, how far out to show flights,
+    how long a flight overhead stays and how long each screen shows, up to three flights to follow wherever they
+    are, and a house antenna's address. Wi-Fi: the home network (picked from the networks the board can hear, or
+    typed) and its password; an empty password keeps the saved one. Help: how to get back to this page later.
+
+    old is the saved settings ({} the first time); typed is what the phone just sent, shown again with an error.
+    home: the page is served on the home network (not the board's own setup network), so it opens on the Flights
+    tab and shows the network the board is on. token is this start's secret, which a save must send back."""
+    old = old if isinstance(old, dict) else {}
+    typed = typed if isinstance(typed, dict) else {}
+    nums = logic.board_settings(old)
+
+    def val(field, saved):
+        v = typed.get(field)
+        return logic.escape(v if isinstance(v, str) else saved)
+
+    saved = bool(old.get('ssid'))
+    first = 't1' if (home or saved) else 't2'
+    follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
+    inner = '<h1>Flight board settings</h1>'
     if error:
         inner += '<p class="err">' + logic.escape(error) + '</p>'
-    inner += '<form method="post" action="/save">'
+    for t in ('t1', 't2', 't3'):
+        inner += '<input class="tab" type="radio" name="tab" id="%s"%s>' % (t, ' checked' if t == first else '')
+    inner += ('<div class="tabs"><label class="l1" for="t1">Flights</label><label class="l2" for="t2">Wi-Fi</label>'
+              '<label class="l3" for="t3">Help</label></div>')
+    inner += '<form method="post" action="/save"><input type="hidden" name="t" value="%s">' % logic.escape(token)
+    # ---- Flights ----
+    inner += ('<div class="pane p1"><label for="zip">ZIP code where the board is</label>'
+              '<input id="zip" name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" value="' +
+              val('zip', old.get('zip', '')) + '"><div class="row">' +
+              _number('range', 'Show flights within', val('range', str(nums['range_miles'])), logic.RANGE_MILES,
+                      'miles') +
+              _number('overhead', 'Overhead flight stays', val('overhead', str(nums['overhead_seconds'])),
+                      logic.OVERHEAD_LIMITS, 'seconds, at least') +
+              '</div><div class="row">' +
+              _number('card', 'Each flight shows', val('card', str(nums['card_seconds'])), logic.CARD_LIMITS,
+                      'seconds') +
+              _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
+                      logic.SCREEN_LIMITS, 'seconds each') +
+              '</div><label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
+              '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
+              val('follow', follow) + '" autocapitalize="characters" autocomplete="off">'
+              '<p class="small">The board shows these wherever they are while they fly. For a flight run by a '
+              'regional airline, type the callsign it flies under, such as EDV5012.</p>'
+              '<label for="antenna">Your own antenna (leave empty if you have none)</label>'
+              '<input id="antenna" name="antenna" maxlength="21" placeholder="192.168.1.20" value="' +
+              val('antenna', old.get('antenna_typed', '')) + '" autocapitalize="none" autocomplete="off"></div>')
+    # ---- Wi-Fi ----
+    inner += '<div class="pane p2">'
+    if home and saved:
+        inner += ('<p>The board is on <b>' + logic.escape(old['ssid']) + '</b>. To move it to another network, '
+                  'type that network here. If the board cannot join it, it opens its own setup network, ' +
+                  SETUP_NETWORK + ', so you can fix it.</p>')
+    else:
+        inner += '<p>Pick your home Wi-Fi. The board only hears 2.4 GHz networks.</p>'
     if networks:
+        opts = ''.join('<option value="%s"%s>%s</option>' % (logic.escape(n), ' selected' if n == old.get('ssid')
+                                                              else '', logic.escape(n)) for n in networks)
         inner += ('<label for="pick">Wi-Fi network</label><select id="pick" name="pick">' + opts +
                   '<option value="">Another network (type it below)</option></select>'
                   '<label for="ssid">Or type its name</label>')
     else:
         inner += '<label for="ssid">Wi-Fi network name</label>'
-    inner += ('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off">'
-              '<label for="password">Wi-Fi password' + (' (leave empty to keep the saved one)' if saved else '') +
-              '</label>'
-              '<input id="password" name="password" type="password" maxlength="63" autocomplete="off">'
-              '<label for="zip">ZIP code where the board is</label>'
-              '<input id="zip" name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" value="' +
-              logic.escape(zipcode) + '">'
-              '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
-              '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
-              logic.escape(follow) + '" autocapitalize="characters" autocomplete="off">'
-              '<p class="small">The board shows these wherever they are while they fly. For a flight run by a '
-              'regional airline, type the callsign it flies under, such as EDV5012.</p>'
-              '<label for="antenna">Your own antenna (leave empty if you have none)</label>'
-              '<input id="antenna" name="antenna" maxlength="21" placeholder="192.168.1.20" value="' +
-              logic.escape(antenna) + '" autocapitalize="none" autocomplete="off">'
-              '<button type="submit">Save and restart</button></form>'
+    ssid_value = val('ssid', old.get('ssid', '') if (home and not networks) else '')
+    inner += ('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off" value="' +
+              ssid_value + '"><label for="password">Wi-Fi password' +
+              (' (leave empty to keep the saved one)' if saved else '') + '</label>'
+              '<input id="password" name="password" type="password" maxlength="63" autocomplete="off"></div>'
+              '<button type="submit">Save and restart</button></form>')
+    # ---- Help ----
+    inner += ('<div class="pane p3"><p><b>Getting back to this page.</b> With your phone on the same Wi-Fi as the '
+              'board, open <b>http://' + NAME + '.local</b> in Safari. Easier still: press and hold button A on the '
+              'back of the board for a second. It shows its address and a code; point the phone\'s camera at the '
+              'code and tap the link.</p><p><b>Moving the board to a new Wi-Fi</b> (a new router, a new house): unplug '
+              'it, hold button A while you plug it back in, and keep holding until it says Set me up. Then on your '
+              'phone join the Wi-Fi network <b>' + SETUP_NETWORK + '</b>. This page opens by itself; if it does not, '
+              'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
+              'setup network by itself after a minute, so you can fix it.</p>'
               '<p class="small">Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Weather from '
-              'the National Weather Service. Routes from adsb.im and adsb.lol.</p>')
-    return page('Flight board setup', inner)
+              'the National Weather Service. Routes from adsb.im and adsb.lol.</p></div>')
+    return page('Flight board settings', inner)
 
 
-def done_page(ssid):
+def done_page(ssid, home=False, wifi_changed=True):
+    if home and not wifi_changed:
+        return page('Saved', '<h1>Saved</h1><p>The board restarts with the new settings and is back in about half a '
+                    'minute. To change them again, open <b>http://' + NAME + '.local</b> or press button A on the '
+                    'board.</p>')
     return page('Saved', '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
-                '</b>. Watch its screen. If the password was wrong, it comes back to setup by itself and you can '
-                'join its network again.</p>')
+                '</b>. Watch its screen. If it cannot join, it opens its setup network again by itself, and you can '
+                'join ' + SETUP_NETWORK + ' to fix it.</p><p>Later, with your phone on ' + logic.escape(ssid) +
+                ', open <b>http://' + NAME + '.local</b> or press button A on the board to come back here.</p>')
 
 
 def read_choice(fields, zip_lookup, old=None):
@@ -76,8 +143,9 @@ def read_choice(fields, zip_lookup, old=None):
     follow, follow_error = logic.follow_list(fields.get('follow'))
     zipcode = (fields.get('zip') or '').strip()
     antenna = logic.antenna_address(fields.get('antenna'))
+    numbers, number_error = logic.read_settings(fields)
     if not ssid or len(ssid.encode('utf-8')) > 32:
-        return None, 'Pick your Wi-Fi network or type its name.'
+        return None, 'Pick your Wi-Fi network or type its name (on the Wi-Fi tab).'
     if len(password.encode('utf-8')) > 63 or (password and len(password) < 8):
         return None, 'A Wi-Fi password is 8 to 63 characters. Leave it empty only for a network with no password.'
     place = zip_lookup(zipcode)
@@ -87,13 +155,17 @@ def read_choice(fields, zip_lookup, old=None):
         return None, 'The antenna address should look like 192.168.1.20, on your home network.'
     if follow_error:
         return None, follow_error
-    return {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
-            'antenna': antenna, 'follow': follow, 'fresh': True}, ''
+    if number_error:
+        return None, number_error
+    choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
+              'antenna': antenna, 'follow': follow, 'fresh': True}
+    choice.update(numbers)
+    return choice, ''
 
 
 def read_request(conn):
-    """Read one request from a phone. Returns (method, path, body) or None for anything that is not a short, plain
-    request."""
+    """Read one request from a phone. Returns (method, path, body, host) or None for anything that is not a short,
+    plain request. host is the Host header, lower case, without a port."""
     buf = bytearray(256)
     data = b''
     while b'\r\n\r\n' not in data:
@@ -112,12 +184,14 @@ def read_request(conn):
         method, path = first[0].decode(), first[1].decode()
     except UnicodeError:
         return None
-    length = 0
+    length, host = 0, ''
     for line in lines[1:]:
         try:
             kv = line.decode().split(':', 1)
         except UnicodeError:
             return None
+        if len(kv) == 2 and kv[0].strip().lower() == 'host':
+            host = kv[1].strip().lower().split(':')[0]
         if len(kv) == 2 and kv[0].strip().lower() == 'content-length':
             try:
                 length = int(kv[1].strip())
@@ -130,7 +204,7 @@ def read_request(conn):
         if not n:
             return None
         body += bytes(buf[:n])
-    return method, path, body[:length]
+    return method, path, body[:length], host
 
 
 def send(conn, status, html):
@@ -146,26 +220,104 @@ def send(conn, status, html):
             view = view[n:]
 
 
-def handle(conn, networks, old, zip_lookup):
-    """Answer one request. Returns the settings to save when the phone sent a good form, otherwise None."""
+def home_hosts(address):
+    """The names a phone on the home network may use for the board: its .local name and its address. A page asked
+    for under any other name is refused, so a web site cannot reach the board through a name of its own."""
+    return (NAME + '.local', NAME, address or '')
+
+
+def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
+    """Answer one request. Returns the settings to save when the phone sent a good form, otherwise None. A save must
+    carry this start's token, which only the page the board served has. On the home network (home True) only the
+    names in hosts are answered."""
     req = read_request(conn)
     if req is None:
         send(conn, '400 Bad Request', page('Not understood', '<p>Not understood.</p>'))
         return None
-    method, path, body = req
-    zipcode, antenna = old.get('zip', ''), old.get('antenna_typed', '')
-    follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
-    saved = bool(old.get('ssid'))
+    method, path, body, host = req
+    if home and host not in hosts:
+        send(conn, '403 Forbidden', page('Not here', '<p>Open http://' + NAME + '.local instead.</p>'))
+        return None
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
+        if fields.get('t') != token:
+            send(conn, '200 OK', form_page(networks, old, 'That page was from before the board restarted. Check '
+                                           'the settings and save again.', home, token))
+            return None
         choice, error = read_choice(fields, zip_lookup, old)
         if choice is None:
-            send(conn, '200 OK', form_page(networks, fields.get('zip', zipcode), fields.get('antenna', antenna), error,
-                                           fields.get('follow', follow), saved))
+            send(conn, '200 OK', form_page(networks, old, error, home, token, fields))
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
-        send(conn, '200 OK', done_page(choice['ssid']))
+        changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')
+        if home and not changed:
+            choice['fresh'] = False       # the same Wi-Fi: nothing new to try
+        send(conn, '200 OK', done_page(choice['ssid'], home, changed))
         return choice
     # every other address shows the form, so a phone that asks for anything lands on it
-    send(conn, '200 OK', form_page(networks, zipcode, antenna, old.get('error', ''), follow, saved))
+    send(conn, '200 OK', form_page(networks, old, old.get('error', ''), home, token))
     return None
+
+
+class Conn:
+    """A phone's connection, with the two calls this file uses. MicroPython's sockets have no recv_into."""
+
+    def __init__(self, sock):
+        self.sock = sock
+
+    def recv_into(self, buf):
+        data = self.sock.recv(len(buf))
+        n = len(data)
+        buf[:n] = data
+        return n
+
+    def send(self, view):
+        return self.sock.send(bytes(view))
+
+
+def serve_one(server, networks, old, zip_lookup, token, home=False, hosts=()):
+    """Answer one phone if one is waiting on the listening socket server (which never waits), else return at once.
+    Returns the settings to save, or None."""
+    try:
+        sock, _ = server.accept()
+    except OSError:
+        return None
+    try:
+        sock.settimeout(5)
+        return handle(Conn(sock), networks, old, zip_lookup, token, home, hosts)
+    except (OSError, RuntimeError, ValueError, MemoryError):
+        return None
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def new_token(random_bytes):
+    """A token for this start from random bytes: 16 hex letters."""
+    return ''.join('%02x' % b for b in random_bytes[:8])
+
+
+def dns_answer(query, address):
+    """The board's answer to a phone's name lookup on the setup network: every name is the board, so a phone that
+    joins opens the settings page by itself (as a hotel's Wi-Fi does). address is the board's, like '192.168.4.1'.
+    Returns the answer bytes, or None for anything that is not a plain question."""
+    if len(query) < 17 or query[2] & 0xf8 or query[4:6] != b'\x00\x01':
+        return None                       # an answer, not a standard query, or not exactly one question
+    i = 12
+    while i < len(query) and query[i]:
+        if query[i] & 0xc0:
+            return None
+        i += query[i] + 1
+    end = i + 5                           # the name's closing zero, then its type and class
+    if end > len(query):
+        return None
+    qtype = query[i + 1:i + 3]
+    want_a = qtype == b'\x00\x01'
+    head = query[:2] + b'\x81\x80\x00\x01' + (b'\x00\x01' if want_a else b'\x00\x00') + b'\x00\x00\x00\x00'
+    out = head + query[12:end]
+    if want_a:
+        parts = [int(x) for x in address.split('.')]
+        out += b'\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04' + bytes(parts)
+    return out

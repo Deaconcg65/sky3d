@@ -11,13 +11,14 @@ AGENT = 'skypuppy3d-board/2 (+https://github.com/Deaconcg65/sky3d)'
 WEATHER = 'https://api.weather.gov/'
 
 # The free flight networks, in the order the board tries them. Each allows personal use and about one request a
-# second; the board asks once every 10 seconds. A 9 nautical mile circle is a little over 10 statute miles.
+# second; the board asks once every 10 seconds. The circle asked for is the owner's range in nautical miles (see
+# logic.search_radius), 9 for the usual 10 statute miles.
 # ADSB.lol comes first: on the first board test (December 1) it answered the board, while airplanes.live answered
 # 403 Forbidden even in HTTP/1.1, so airplanes.live is only the last fallback.
 NETWORKS = (
-    ('adsb.lol', 'https://api.adsb.lol/v2/point/%.4f/%.4f/9'),
-    ('adsb.fi', 'https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/9'),
-    ('airplanes.live', 'https://api.airplanes.live/v2/point/%.4f/%.4f/9'),
+    ('adsb.lol', 'https://api.adsb.lol/v2/point/%.4f/%.4f/%d'),
+    ('adsb.fi', 'https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/%d'),
+    ('airplanes.live', 'https://api.airplanes.live/v2/point/%.4f/%.4f/%d'),
 )
 # The same networks asked for one flight by its callsign, wherever it is: for the flights the owner follows.
 FOLLOW_URLS = (
@@ -29,6 +30,7 @@ FOLLOW_EVERY = 30           # seconds between asks for a followed flight (one fl
 FOLLOW_GONE = 180           # a followed flight not heard of for this long is taken off the screen
 REFUSED_WAIT = 6 * 3600     # a network that answers 403 (refused) is left alone this long
 BUSY_WAIT = 120             # one that answers 429 (too many requests) this long, or as long as it asks, up to an hour
+CITY_EVERY = 60             # seconds between asks for one city's weather, in turn
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
@@ -42,6 +44,10 @@ def seconds():
 class Net:
     def __init__(self):
         network.country('US')
+        try:
+            network.hostname('skypuppy3d')     # so a phone on the home Wi-Fi finds it at http://skypuppy3d.local
+        except (AttributeError, ValueError, OSError, TypeError):
+            pass
         self.wlan = network.WLAN(network.STA_IF)
         self.wlan.active(True)
         try:
@@ -61,6 +67,8 @@ class Net:
         self.wx_place = None        # (forecast address, station address, time zone, when to look again)
         self.wx_station = None
         self.zone = 'America/New_York'
+        self.cities = {}            # city name: (temperature, picture), weather around the country
+        self.city_turn, self.city_asked = 0, -999
 
     # ---------- plumbing ----------
 
@@ -81,6 +89,13 @@ class Net:
                 return False
             time.sleep(0.5)
         return self.wlan.isconnected()
+
+    def address(self):
+        """The board's address on the home network, like 192.168.1.23, or '' when it has none."""
+        try:
+            return self.wlan.ifconfig()[0]
+        except (OSError, IndexError, AttributeError):
+            return ''
 
     def why_not(self):
         s = self.wlan.status()
@@ -146,15 +161,16 @@ class Net:
 
     # ---------- flights ----------
 
-    def planes(self, lat, lon, antenna=''):
-        """The aircraft around the board, closest first, or None when nothing answered. A board at a house with its
-        own antenna reads that first; every board falls back to the free networks."""
+    def planes(self, lat, lon, antenna='', miles=logic.NEARBY_MILES):
+        """The aircraft within miles of the board, closest first, or None when nothing answered. A board at a house
+        with its own antenna reads that first; every board falls back to the free networks."""
         if antenna:
             data = self.get_json(antenna, timeout=4)
             if data is not None:
                 self.source = 'your antenna'
                 return logic.planes_from(data, lat, lon)
-        data = self._from_networks([url % (lat, lon) for _, url in NETWORKS])
+        radius = logic.search_radius(miles)
+        data = self._from_networks([url % (lat, lon, radius) for _, url in NETWORKS])
         if data is None:
             return None
         return logic.planes_from(data, lat, lon)
@@ -241,8 +257,8 @@ class Net:
     # ---------- weather ----------
 
     def weather(self, lat, lon):
-        """The two weather lines from the National Weather Service, or None when it did not answer. The forecast
-        office and the nearest weather station are looked up once a day."""
+        """The local weather from the National Weather Service (see logic.weather_info), or None when it did not
+        answer. The forecast office and the nearest weather station are looked up once a day."""
         now = seconds()
         if self.wx_place is None or now > self.wx_place[3]:
             pts = self.get_json(WEATHER + 'points/%.4f,%.4f' % (lat, lon))
@@ -268,16 +284,27 @@ class Net:
             self.wx_station = WEATHER + 'stations/%s/observations/latest' % sid
         obs = self.get_json(self.wx_station)
         fc = self.get_json(self.wx_place[0], timeout=12)
-        period = None
+        periods = None
         if isinstance(fc, dict) and isinstance(fc.get('properties'), dict):
             periods = fc['properties'].get('periods')
-            if isinstance(periods, list) and periods:
-                period = periods[0]
         fc = None
-        top, second = logic.weather_lines(obs, period)
-        if not top and not second:
-            return None
-        return top or 'Weather', second
+        utc = self.utc()
+        day = True if utc is None else 7 <= logic.local_hour(utc, self.zone) < 18
+        return logic.weather_info(obs, periods, day)
+
+    def city_weather(self):
+        """Ask after one big city's weather, in turn, at most every CITY_EVERY seconds; returns what is known so far
+        (city name: (temperature, picture))."""
+        now = seconds()
+        if now - self.city_asked >= CITY_EVERY:
+            self.city_asked = now
+            name, station, zone = logic.CITIES[self.city_turn % len(logic.CITIES)]
+            self.city_turn += 1
+            got = logic.city_reading(self.get_json(WEATHER + 'stations/%s/observations/latest' % station), self.utc(),
+                                     zone)
+            if got is not None:
+                self.cities[name] = got
+        return self.cities
 
 
 def _ours(url):

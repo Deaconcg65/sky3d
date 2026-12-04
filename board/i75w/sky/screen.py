@@ -4,10 +4,20 @@
 # the clock and messages use the whole width.
 from interstate75 import Interstate75, SWITCH_A, SWITCH_B
 
+try:
+    import qrcode        # Pimoroni's firmware has it; without it the pages that show a code show words only
+except ImportError:
+    qrcode = None
+
 WHITE = 0xffffff
 GREY = 0x9aa4b0
 AMBER = 0xffb000
 GREEN = 0x40d060
+SUN = 0xffc400
+MOON = 0xe8e0b0
+CLOUD = 0xb8c0cc
+RAIN = 0x3b82f6
+BOLT = 0xffe000
 
 # Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
 # 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps. Current
@@ -179,7 +189,8 @@ class Screen:
 
     def flight(self, badge, lines, bottom, climb=0, colour=WHITE, flash=False, bottom_colour=GREY):
         """A flight card. badge is (text, colour, logo file) from logic.badge_of; lines and bottom come from
-        logic.card. flash outlines the card in white for a flight that has just come overhead."""
+        logic.card: the flight number (in colour), the airline, and the height, which carries the climb mark. flash
+        outlines the card in white for a flight that has just come overhead."""
         key = ('f', badge, tuple(lines), bottom, climb, colour, flash, bottom_colour)
         if not self._start(key):
             return
@@ -188,9 +199,9 @@ class Screen:
         width = WIDTH - x - 1
         for i, text in enumerate(lines[:3]):
             c = colour if i == 0 else WHITE
-            w = width - 9 if (i == 0 and climb) else width
+            w = width - 9 if (i == 2 and climb) else width
             self.line(text, x, LINE_Y[i], w, c)
-            if i == 0 and climb:
+            if i == 2 and climb:
                 self.g.set_font('bitmap8')
                 tw = min(self.g.measure_text(text, 1), w)
                 self._climb_mark(climb, x + tw + 2, LINE_Y[i] + 1)
@@ -225,8 +236,171 @@ class Screen:
         self.pen(WHITE)
         self.g.text(time_text, (WIDTH - w) // 2, 10, -1, scale)
         w = self.g.measure_text(date_text, 1)
-        self.pen(GREY)
-        self.g.text(date_text, (WIDTH - min(w, WIDTH)) // 2, 46, -1, 1)
+        if w <= WIDTH - 4:
+            self.pen(GREY)
+            self.g.text(date_text, (WIDTH - w) // 2, 46, -1, 1)
+        else:
+            self.line(date_text, 2, 46, WIDTH - 4, GREY)
+        self._finish()
+
+    # ---------- weather ----------
+
+    def _cloud(self, x, y, s, colour=CLOUD):
+        self.pen(colour)
+        self.g.circle(x + s * 35 // 100, y + s * 50 // 100, max(2, s * 20 // 100))
+        self.g.circle(x + s * 60 // 100, y + s * 42 // 100, max(2, s * 25 // 100))
+        self.g.rectangle(x + s * 15 // 100, y + s * 50 // 100, s * 70 // 100, max(2, s * 22 // 100))
+
+    def icon(self, kind, x, y, s):
+        """A little weather picture, s lights square, from logic.sky_kind: sun, moon, partly, partlymoon, cloud,
+        rain, storm, snow, fog or wind."""
+        c, r = s // 2, max(2, s * 28 // 100)
+        if kind in ('sun', 'partly'):
+            rr = r if kind == 'sun' else max(2, s * 20 // 100)
+            ray = max(1, s // 10)
+            gap = rr + max(1, s // 14)
+            edge = gap + ray * 2              # the rays' reach from the middle, kept inside the square
+            cx, cy = (x + c, y + c) if kind == 'sun' else (x + edge, y + edge)
+            self.pen(SUN)
+            self.g.circle(cx, cy, rr)
+            self.g.rectangle(cx - ray // 2, cy - gap - ray * 2, ray, ray * 2)
+            self.g.rectangle(cx - ray // 2, cy + gap, ray, ray * 2)
+            self.g.rectangle(cx - gap - ray * 2, cy - ray // 2, ray * 2, ray)
+            self.g.rectangle(cx + gap, cy - ray // 2, ray * 2, ray)
+            if kind == 'partly':
+                self._cloud(x + s // 6, y + s // 4, s * 5 // 6)
+        elif kind in ('moon', 'partlymoon'):
+            cx, cy = (x + c, y + c) if kind == 'moon' else (x + s * 35 // 100, y + s * 35 // 100)
+            rr = r if kind == 'moon' else max(2, s * 22 // 100)
+            self.pen(MOON)
+            self.g.circle(cx, cy, rr)
+            self.g.set_pen(self.g.create_pen(0, 0, 0))
+            self.g.circle(cx + rr // 2 + 1, cy - rr // 3, rr)
+            if kind == 'partlymoon':
+                self._cloud(x + s // 6, y + s // 4, s * 5 // 6)
+        elif kind == 'fog' or kind == 'wind':
+            self.pen(CLOUD)
+            h = max(1, s // 10)
+            for i, (left, long_) in enumerate(((1, 8), (0, 10), (2, 7))):
+                self.g.rectangle(x + s * left // 10, y + s * (3 + 2 * i) // 10, s * long_ // 10, h)
+        elif kind in ('cloud', 'rain', 'storm', 'snow'):
+            self._cloud(x, y - (s // 8 if kind != 'cloud' else 0), s)
+            bottom = y + s * 78 // 100
+            if kind == 'rain':
+                self.pen(RAIN)
+                for i in range(3):
+                    self.g.rectangle(x + s * (3 + 2 * i) // 10, bottom, max(1, s // 14), max(2, s // 6))
+            elif kind == 'snow':
+                self.pen(WHITE)
+                for i in range(3):
+                    self.g.rectangle(x + s * (3 + 2 * i) // 10, bottom + (i % 2), max(1, s // 12), max(1, s // 12))
+            elif kind == 'storm':
+                self.pen(BOLT)
+                mx = x + s // 2
+                self.g.triangle(mx, bottom - 2, mx - s // 6, bottom + s // 8, mx + 1, bottom + s // 8)
+                self.g.triangle(mx - 1, bottom + s // 8, mx + s // 6, bottom + s // 8, mx - 2, bottom + s // 4)
+
+    def weather_now(self, info):
+        """The weather now: its picture, the temperature, the words for it, and today's high and low (logic.
+        weather_info and logic.high_low_text)."""
+        from sky import logic
+        hl = logic.high_low_text(info)
+        key = ('w', info.get('kind'), info.get('temp'), info.get('words'), hl)
+        if not self._start(key):
+            return
+        if info.get('kind'):
+            self.icon(info['kind'], 3, 3, 28)
+        if info.get('temp') is not None:
+            t = '%dF' % info['temp']
+            self.g.set_font('bitmap8')
+            scale = 3 if self.g.measure_text(t, 3) <= WIDTH - 40 else 2
+            w = self.g.measure_text(t, scale)
+            self.pen(WHITE)
+            self.g.text(t, 36 + (WIDTH - 38 - w) // 2, 6, -1, scale)
+        self.line(info.get('words', ''), 2, 36, WIDTH - 4, WHITE)
+        self.line(hl, 2, 52, WIDTH - 4, GREY)
+        self._finish()
+
+    def forecast(self, days):
+        """The next few days in columns: the day, its picture, the high and the low. days from logic.weather_info."""
+        key = ('d', tuple(days))
+        if not self._start(key):
+            return
+        col = WIDTH // 3
+        self.g.set_font('bitmap8')
+        for i, (name, hi, lo, kind) in enumerate(days[:3]):
+            x = i * col
+            self.pen(WHITE)
+            self.g.text(name, x + (col - self.g.measure_text(name, 1)) // 2, 2, -1, 1)
+            if kind:
+                self.icon(kind, x + (col - 18) // 2, 13, 18)
+            hi_t = '%d' % hi
+            self.pen(WHITE)
+            self.g.text(hi_t, x + (col - self.g.measure_text(hi_t, 1)) // 2, 37, -1, 1)
+            if lo is not None:
+                lo_t = '%d' % lo
+                self.pen(GREY)
+                self.g.text(lo_t, x + (col - self.g.measure_text(lo_t, 1)) // 2, 50, -1, 1)
+        self._finish()
+
+    def cities(self, rows):
+        """Weather around the country: up to three cities, each a picture, the city and its temperature."""
+        key = ('u', tuple(rows))
+        if not self._start(key):
+            return
+        for i, (name, temp, kind) in enumerate(rows[:3]):
+            y = 1 + i * 21
+            if kind:
+                self.icon(kind, 2, y + 2, 16)
+            t = '%dF' % temp
+            self.g.set_font('bitmap8')
+            tw = self.g.measure_text(t, 1)
+            self.pen(WHITE)
+            self.g.text(t, WIDTH - 2 - tw, y + 6, -1, 1)
+            self.line(name, 22, y + 6, WIDTH - 26 - tw, WHITE)
+        self._finish()
+
+    # ---------- codes to scan ----------
+
+    def _code(self, text, x, y, most):
+        """A code a phone camera reads (a QR code) for text, drawn dark on a lit square inside most by most lights
+        at (x, y). Returns its width, or 0 when the firmware has no QR code module or the code does not fit."""
+        if qrcode is None:
+            return 0
+        try:
+            code = qrcode.QRCode()
+            code.set_text(text)
+            size, _ = code.get_size()
+        except Exception:   # the module's own errors
+            return 0
+        scale = 2 if (size + 2) * 2 <= most else 1
+        if size + 2 > most:
+            return 0
+        full = (size + 2) * scale
+        self.pen(WHITE, lift=False)
+        self.g.rectangle(x, y, full, full)
+        self.g.set_pen(self.g.create_pen(0, 0, 0))
+        for my in range(size):
+            for mx in range(size):
+                if code.get_module(mx, my):
+                    self.g.rectangle(x + (mx + 1) * scale, y + (my + 1) * scale, scale, scale)
+        return full
+
+    def code_page(self, text, lines, heading=''):
+        """A code to scan on the left, words on the right. Without the QR code module: the heading and the words
+        across the page."""
+        key = ('q', text, tuple(lines), heading)
+        if not self._start(key):
+            return
+        w = self._code(text, 1, (HEIGHT - min(HEIGHT, 62)) // 2, 62)
+        if w:
+            x = w + 4
+            for i, t in enumerate(lines[:5]):
+                self.line(t, x, 4 + 12 * i, WIDTH - x - 1, WHITE if i < len(lines) - 1 else GREY)
+        else:
+            self.line(heading, 2, 3, WIDTH - 4, WHITE)
+            for i, t in enumerate(lines[:4]):
+                self.line(t, 2, 18 + 12 * i, WIDTH - 4, GREY)
         self._finish()
 
     def show(self, top, bottom='', top_colour=WHITE, bottom_colour=GREY):

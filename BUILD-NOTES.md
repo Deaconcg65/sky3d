@@ -10,6 +10,43 @@ The audience is plane geeks, and detail is key to them. For shapes, captions and
 
 A self-contained 3D web page that shows live aircraft from a home Raspberry Pi ADS-B receiver (readsb and tar1090). Two editions are built from one source: the home edition (antenna only) and the network edition (antenna plus public flight networks, through the relay in relay/relay.py). The page is shared on the internet at skypuppy3d.com through a Cloudflare tunnel, so treat every viewer as untrusted.
 
+## Board features: the card, settings page, weather screens (December 4, 2026, later)
+
+Same branch, on top of the logos work. Chris, December 4: a flight overhead "shows the name, flight number, from and
+too, altiude, distance away, direction. some of those can rotate below the flight. Phone app should allow us to set
+how long a flight is shown overhead and the range"; "Need a settings tab that makes linking the board to the local
+wifi simple and then linking your phone to the board simple too"; "What about weather - Local and National? Time,
+Date when nothing to display. Need this to be interesting."
+- Card: three fixed lines (flight number in the airline's colour, airline or aircraft type, height with the climb
+  mark), and a bottom line that turns every 3 s: from and to, "2.3 mi NW of you", "Flying NE at 251 kt". Each card
+  shows 9 s by default, one full turn. The aircraft type now shows only for planes with no airline, and climb rate in
+  feet a minute is gone (the mark stays). The 5 mile live line is replaced by the always-on third turn.
+- Settings (logic.SETTINGS, board_settings, read_settings): range 2 to 25 miles (10), overhead time 5 to 120 s (20),
+  card time 5 to 30 s (9), clock and weather screens 5 to 30 s (8). The range sets the radius asked of the flight
+  networks (logic.search_radius, nautical miles) and which flights show; Overhead takes the overhead time.
+- Settings page (web.py): tabs Flights, Wi-Fi, Help in CSS only. Served in setup mode and now also on the home Wi-Fi
+  from the main loop (a socket that never waits; web.serve_one). The board names itself skypuppy3d
+  (network.hostname) for http://skypuppy3d.local. On the home Wi-Fi it answers only that name or its own address
+  (against DNS rebinding), and every save must carry a token made at each start (against forms posted from other
+  sites). A save restarts the board; keeping the same Wi-Fi does not set fresh.
+- Getting there: in setup mode the panels alternate a QR code that joins skypuppy3d-setup (WIFI:T:nopass;S:...) with
+  the words, and setup.py answers every name lookup with 192.168.4.1 (web.dns_answer), so a phone's captive page
+  should open the settings by itself. Pressing A while running shows a QR code of the board's address and
+  skypuppy3d.local for 30 s; the board also shows it for 12 s after each start. QR codes use Pimoroni's qrcode
+  module, with words alone if the firmware lacks it.
+- Idle screens: weather now (picture, temperature, words, high and low), the next three days (day from startTime,
+  high, low, picture), twelve big cities three to a screen (one station a minute), and the clock with the full day
+  and date. Pictures are drawn in code from the Weather Service's words (logic.sky_kind, screen.icon).
+- More airlines for logo names: Cathay, JAL, ANA, Korean Air, Singapore, EVA, Emirates, Qatar, Etihad, Turkish, El
+  Al, Air India, Iberia, Aer Lingus, Swiss, Edelweiss, Austrian, SAS, Finnair, TAP, ITA, Brussels, Icelandair, Condor,
+  LATAM, Qantas, Air NZ, Aerolineas, GOL, Azul.
+- Not yet on a board: the qrcode module and its sizes, mDNS on the firmware, the captive page (needs the firmware's
+  DHCP to hand out the board as the name server), drawing speed of the pictures and QR codes, the settings server
+  answering while a flight request is out (a phone may wait a few seconds). 498 checks, including the whole board
+  program run on a pretend board.
+- Defaults to confirm at BUILD: the four numbers above; which twelve cities; three-day forecast; settings address
+  shown 12 s at each start; Flights tab first on the home Wi-Fi.
+
 ## Board features: logos, followed flights, the bottom line (December 4, 2026)
 
 Branch board-features, from board-i75w after board 1 ran on real panels (December 3: panel test passed, all-white

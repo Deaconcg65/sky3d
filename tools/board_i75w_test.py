@@ -17,6 +17,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import types
 
 sys.dont_write_bytecode = True   # leave no compiled files in board/i75w
@@ -120,24 +121,33 @@ check(logic.route_text({'_airports': [{'iata': 'MCO'}, {'iata': 'ATL'}], 'plausi
       'a route the service doubts is not shown')
 
 # ---------- the apps taking turns ----------
-r = logic.Rotation(card_seconds=6, weather_seconds=10, clock_seconds=8)
+r = logic.Rotation(card_seconds=6, screen_seconds=8)
 two = [plane('d1'), plane('d2')]
 seen = []
 t = 0
-while t < 60:
+while t < 80:
     f = r.frame(t, two, True)
+    if not seen or seen[-1][0] != f:
+        seen.append((f, t))
+    t += 1
+check([x[0] for x in seen[:5]] == [('flight', 0), ('flight', 1), ('weather', 0), ('clock', 0), ('flight', 0)] and
+      [x[1] for x in seen[:5]] == [0, 6, 12, 20, 28], 'turns: each nearby flight, then weather, then the clock')
+r = logic.Rotation(card_seconds=5, screen_seconds=5)
+seen = []
+for t in range(0, 200):
+    f = r.frame(t, two[:1], ('weather', 'forecast', 'cities'))
     if not seen or seen[-1] != f:
         seen.append(f)
-    t += 1
-check(seen[:5] == [('flight', 0), ('flight', 1), ('weather', 0), ('clock', 0), ('flight', 0)],
-      'turns: each nearby flight, then weather, then the clock')
+check(seen[:6] == [('flight', 0), ('weather', 0), ('forecast', 0), ('cities', 0), ('clock', 0), ('flight', 0)] and
+      ('cities', 1) in seen and ('cities', 2) in seen,
+      'with everything to show: flights, weather now, the next days, the cities (a new page each round), the clock')
 r2 = logic.Rotation()
 check(r2.frame(0, [], False) == ('clock', 0), 'with no flights and no weather the clock shows')
 r3 = logic.Rotation(card_seconds=6)
 r3.frame(0, two, True)
 r3.frame(6, two, True)
 check(r3.frame(7, two[:1], True) != ('flight', 1), 'a flight that has gone is skipped at once')
-r4 = logic.Rotation(card_seconds=1, weather_seconds=1, clock_seconds=1, credit_seconds=1)
+r4 = logic.Rotation(card_seconds=1, screen_seconds=1, credit_seconds=1)
 kinds = [r4.frame(t, [], True)[0] for t in range(60)]
 check('credit' in kinds, 'the flight data credit shows every tenth round')
 
@@ -158,17 +168,61 @@ check(logic.utc_offset(after, 'America/Phoenix') == -7 * 3600, 'Arizona keeps st
 check(logic.utc_offset(after, 'America/Indiana/Indianapolis') == -4 * 3600, 'Indiana zones go by their prefix')
 check(logic.utc_offset(after + 2 * 3600, 'America/Indiana/Knox') == -5 * 3600 and
       logic.utc_offset(after, 'America/Indiana/Knox') == -6 * 3600, 'but Knox, Indiana is Central')
-check(logic.clock_lines(1795359845, ny) == ('10:04 AM', 'Sun Nov 22'), 'clock: 10:04 AM, Sun Nov 22')
+check(logic.clock_lines(1795359845, ny) == ('10:04 AM', 'Sunday, November 22'), 'clock: 10:04 AM, Sunday, November 22')
 check(logic.local_hour(1795359845, 'America/Chicago') == 9, 'local hour for night dimming')
 
 # ---------- weather ----------
 obs = {'properties': {'temperature': {'value': 22.2, 'unitCode': 'wmoUnit:degC'}, 'textDescription': 'Partly Cloudy'}}
-period = {'name': 'This Afternoon', 'temperature': 81, 'shortForecast': 'Sunny'}
-check(logic.weather_lines(obs, period) == ('Now 72F Partly Cloudy', 'Today 81F Sunny'), 'weather lines')
-check(logic.weather_lines({'properties': {'temperature': {'value': None}}}, None) == ('', ''),
+
+
+def period(name, start, day, temp, words):
+    return {'name': name, 'startTime': start, 'isDaytime': day, 'temperature': temp, 'shortForecast': words}
+
+
+week = [period('This Afternoon', '2026-12-04T13:00:00-05:00', True, 81, 'Sunny'),
+        period('Tonight', '2026-12-04T18:00:00-05:00', False, 62, 'Mostly Clear'),
+        period('Saturday', '2026-12-05T06:00:00-05:00', True, 64, 'Chance Rain Showers'),
+        period('Saturday Night', '2026-12-05T18:00:00-05:00', False, 41, 'Rain'),
+        period('Sunday', '2026-12-06T06:00:00-05:00', True, 50, 'Partly Sunny'),
+        period('Sunday Night', '2026-12-06T18:00:00-05:00', False, 30, 'Clear'),
+        period('Monday', '2026-12-07T06:00:00-05:00', True, 38, 'Snow Showers Likely'),
+        period('Monday Night', '2026-12-07T18:00:00-05:00', False, 25, 'Cloudy'),
+        period('Tuesday', '2026-12-08T06:00:00-05:00', True, 44, 'Sunny')]
+info = logic.weather_info(obs, week)
+check(info['temp'] == 72 and info['words'] == 'Partly Cloudy' and info['kind'] == 'partly' and
+      info['high'] == 81 and info['low'] == 62, 'weather now: 72F, partly cloudy, today 81 and 62')
+check(info['days'] == [('Sat', 64, 41, 'rain'), ('Sun', 50, 30, 'partly'), ('Mon', 38, 25, 'snow')],
+      'the next three days, by their real day of the week, with highs, lows and pictures')
+check(logic.high_low_text(info) == 'High 81  Low 62', 'high and low line')
+night = logic.weather_info(obs, week[1:], day=False)
+check(night['high'] is None and night['low'] == 62 and logic.high_low_text(night) == 'Low 62 tonight' and
+      night['days'][0][0] == 'Sat' and night['kind'] == 'partlymoon', 'after dark: tonight\'s low, and a moon')
+check(logic.weather_info({'properties': {'temperature': {'value': None}}}, None) is None,
       'weather with no reading shows nothing')
-check(logic.weather_lines(None, {'name': 'Tuesday Night', 'temperature': 60, 'shortForecast': 'Rain\x07'})[1] ==
-      'Tuesday 60F Rain', 'odd characters are dropped from the forecast')
+check(logic.weather_info(None, [period('Tuesday Night', 'x', False, 60, 'Rain\x07')])['words'] == 'Rain',
+      'odd characters are dropped, and the forecast stands in for a missing reading')
+check(logic.weather_info(None, week[:2] + [dict(week[2], startTime='junk')] + week[3:6])['days'] ==
+      [('Sun', 50, 30, 'partly')],
+      'a period with an odd start time is left out of the days, not guessed')
+check(logic.weather_info({'properties': {'temperature': {'value': 900}}}, None) is None, 'a wild reading is ignored')
+for words, kind in (('Sunny', 'sun'), ('Clear', 'sun'), ('Mostly Cloudy', 'cloud'), ('Overcast', 'cloud'),
+                    ('Chance Showers And Thunderstorms', 'storm'), ('Light Rain', 'rain'), ('Drizzle', 'rain'),
+                    ('Heavy Snow', 'snow'), ('Freezing Rain', 'snow'), ('Fog/Mist', 'fog'), ('Haze', 'fog'),
+                    ('Mostly Sunny', 'partly'), ('Breezy', 'wind'), ('', ''), ('Something new', '')):
+    check(logic.sky_kind(words) == kind, 'the picture for ' + (words or 'nothing') + ' is ' + (kind or 'none'))
+check(logic.sky_kind('Clear', day=False) == 'moon', 'a clear night shows the moon')
+noon = logic.days_from_civil(2026, 12, 4) * 86400 + 17 * 3600
+check(logic.city_reading(obs, noon, 'America/Los_Angeles') == (72, 'partly') and
+      logic.city_reading(dict(obs, properties=dict(obs['properties'], textDescription='Clear')), noon + 9 * 3600,
+                         'America/New_York') == (72, 'moon') and logic.city_reading(None, noon, ny) is None,
+      'a city reading: its temperature and picture, a moon after dark there')
+readings = {'New York': (40, 'sun'), 'Miami': (80, 'sun'), 'Denver': (30, 'snow'), 'Seattle': (45, 'rain')}
+check(logic.city_page(readings, 0) == [('New York', 40, 'sun'), ('Miami', 80, 'sun'), ('Denver', 30, 'snow')] and
+      logic.city_page(readings, 1) == [('Seattle', 45, 'rain')] and logic.city_page(readings, 2) ==
+      logic.city_page(readings, 0) and logic.city_page({}, 3) == [], 'the cities, three to a screen, in turn')
+check(len(logic.CITIES) == len(set(c[0] for c in logic.CITIES)) and
+      all(c[1].isalpha() and c[1].isupper() and len(c[1]) == 4 for c in logic.CITIES) and
+      all(logic.zone_rule(c[2]) == logic.ZONES[c[2]] for c in logic.CITIES), 'every city has its station and zone')
 
 # ---------- the ZIP code table ----------
 zips = os.path.join(ROOT, 'zips.bin')
@@ -668,17 +722,20 @@ check(web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '99999'}
 check(web.read_choice({'pick': '', 'zip': '32801'}, lookup)[0] is None, 'no network is refused')
 check(web.read_choice({'pick': 'Home', 'zip': '32801', 'antenna': '8.8.8.8'}, lookup)[0] is None,
       'an antenna outside the home is refused')
-pg = web.form_page(['<script>alert(1)</script>', 'Home'], '32801', '', 'Oops & more')
+pg = web.form_page(['<script>alert(1)</script>', 'Home'], {'zip': '32801'}, 'Oops & more')
 check('<script>alert' not in pg and '&lt;script&gt;' in pg and 'Oops &amp; more' in pg,
       'network names and errors cannot add to the page')
 
 
-def ask(raw, networks=('Home',), old=None):
+TOKEN = 'abc123def4567890'
+
+
+def ask(raw, networks=('Home',), old=None, home=False, hosts=()):
     a, b = socket.socketpair()
     out = {}
 
     def serve():
-        out['choice'] = web.handle(b, list(networks), old or {}, lookup)
+        out['choice'] = web.handle(b, list(networks), old or {}, lookup, TOKEN, home, hosts)
         b.close()
 
     th = threading.Thread(target=serve)
@@ -696,13 +753,14 @@ def ask(raw, networks=('Home',), old=None):
 
 
 html, choice = ask(b'GET /hotspot-detect.html HTTP/1.1\r\nHost: captive.apple.com\r\n\r\n')
-check(html.startswith('HTTP/1.1 200') and 'Set up your flight board' in html and choice is None,
-      'any address shows the setup form')
-body = b'pick=Home&ssid=&password=longenough&zip=32801&antenna='
+check(html.startswith('HTTP/1.1 200') and 'Flight board settings' in html and choice is None and
+      'id="t2" checked' in html and 'value="abc123def4567890"' in html,
+      'any address shows the setup form, on its Wi-Fi tab, carrying this start\'s token')
+body = b'pick=Home&ssid=&password=longenough&zip=32801&antenna=&t=abc123def4567890'
 html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n'
                    % len(body) + body)
 check('Saved' in html and choice and choice['zip'] == '32801', 'posting the form saves the settings')
-body = b'pick=Home&password=longenough&zip=12345'
+body = b'pick=Home&password=longenough&zip=12345&t=abc123def4567890'
 html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
 check('not one the board knows' in html and choice is None and 'value="12345"' in html,
       'a bad ZIP shows the form again with the error and what was typed')
@@ -720,7 +778,9 @@ class Feed:
 
 check(web.read_request(Feed(b'GET / HTTP/1.1\r\nX: ' + b'y' * 3000 + b'\r\n\r\n')) is None,
       'oversized headers are refused')
-check(web.read_request(Feed(b'GET /a HTTP/1.1\r\n\r\n')) == ('GET', '/a', b''), 'a short request is read')
+check(web.read_request(Feed(b'GET /a HTTP/1.1\r\n\r\n')) == ('GET', '/a', b'', '') and
+      web.read_request(Feed(b'GET / HTTP/1.1\r\nHost: SkyPuppy3D.local:80\r\n\r\n'))[3] == 'skypuppy3d.local',
+      'a short request is read, with the name it was asked under')
 html, _ = ask(b'GET / HTTP/1.1\r\n\r\n', old={'error': "Couldn't join that Wi-Fi."})
 check("Couldn&#39;t join that Wi-Fi." in html, 'the form says why the board came back to setup')
 
@@ -776,24 +836,30 @@ check(run_main(False) == [('pin', 15), 'startup', 'app'], 'otherwise it runs sta
 check(run_main(False, app_fails=True)[-1] == 'reset', 'a board program that stops with an error restarts the board')
 
 # ---------- the flight card ----------
-dal = dict(plane(flight='DAL1234', t='B738'), alt=12500, speed=251, miles=2.34, climb=1200)
+dal = dict(plane(flight='DAL1234', t='B738'), alt=12500, speed=251, miles=2.34, climb=1200, track=45, dir='SW')
 lines, bottom, climb = logic.card(dal, 'MCO>ATL', 0)
-check(lines == ['DL1234', 'Delta', '737-800'] and bottom == 'MCO > ATL' and climb == 0,
-      'the airline page: flight number, airline, aircraft, and the route along the bottom')
-lines, bottom, climb = logic.card(dal, '', 1)
-check(lines == ['12,500 ft', '251 kt', '2.3 mi away'] and bottom == 'Route not known' and climb == 1,
-      'the flight page: height with a climbing mark, speed, distance; no route is said plainly, never guessed')
+check(lines == ['DL1234', 'Delta', '12,500 ft'] and bottom == 'MCO > ATL' and climb == 1,
+      'the card: flight number, airline and height (with its climbing mark), and the route along the bottom')
+check([logic.card(dal, 'MCO>ATL', ph, 'Orlando>Atlanta')[1] for ph in range(4)] ==
+      ['Orlando > Atlanta', '2.3 mi SW of you', 'Flying NE at 251 kt', 'Orlando > Atlanta'],
+      'the bottom line takes turns: from and to, how far and which way, which way it flies and how fast')
+check(logic.card(dal, 'MCO>ATL', 1)[0] == lines, 'the three lines stay put while the bottom line turns')
+check(logic.card(dal, '', 0)[1] == 'Route not known', 'no route is said plainly, never guessed')
 down = dict(dal, climb=-800)
 check(logic.card(down, '', 1)[2] == -1 and logic.card(dict(dal, climb=100), '', 1)[2] == 0 and
       logic.card(dict(dal, climb=None), '', 1)[2] == 0, 'descending, level and unknown climbs')
 gen = dict(plane(flight='N172SP', t='C172'), reg='N172SP')
-check(logic.card(gen, '', 0)[0] == ['N172SP', 'Private', 'Cessna 172'], 'a private plane says Private')
-check(logic.card(dict(gen, type=''), '', 0)[0] == ['N172SP', 'Private'], 'an unknown type leaves its line out')
-check(logic.card(dict(dal, alt=None), '', 1)[0][0] == 'Height not known', 'no height is said plainly')
+check(logic.card(gen, '', 0)[0] == ['N172SP', 'Cessna 172', '5,000 ft'], 'a plane with no airline names its type')
+check(logic.card(dict(gen, type=''), '', 0)[0] == ['N172SP', 'Private', '5,000 ft'], 'or says Private')
+check(logic.card(dict(dal, alt=None), '', 1)[0][2] == 'Height not known', 'no height is said plainly')
+bare = dict(dal, track=None, speed=None, dir='')
+check([logic.card(bare, 'MCO>ATL', ph)[1] for ph in range(3)] == ['MCO > ATL', '2.3 mi away', 'MCO > ATL'],
+      'a turn with nothing to say is skipped')
 check(logic.badge_of(dal) == ('DL', 0xc8102e, 'logos/dal.bin'), 'an airline badge: its code, colour and logo file')
 check(logic.badge_of(gen) == ('C172', logic.PLAIN, ''), 'anything else shows its type and no logo')
 check(logic.type_name('B77W') == '777-300ER' and logic.type_name('ZZZZ') == 'ZZZZ', 'aircraft type names')
-check(logic.miles_text(dict(dal, miles=12.6)) == '13 mi away', 'far flights in whole miles')
+check(logic.miles_text(dict(dal, miles=12.6)) == '13 mi SW of you' and
+      logic.miles_text(dict(dal, miles=12.6, dir='')) == '13 mi away', 'far flights in whole miles')
 got = logic.planes_from({'ac': [{'hex': 'a', 'flight': 'DAL1', 'alt_baro': 3000, 'baro_rate': -960,
                                  'lat': 28.54, 'lon': -81.38}]}, 28.5384, -81.3789)
 check(got and got[0]['climb'] == -960, 'the climb rate is read from the flight network')
@@ -1173,6 +1239,11 @@ class FakeGraphics:
     def pixel(self, x, y):
         self.calls.append(('px', x, y))
 
+    def circle(self, x, y, r):
+        self.calls.append(('circle', x, y, r))
+        if x - r < 0 or y - r < 0 or x + r > 127 or y + r > 63:
+            self.off.append(('circle', x, y, r))
+
     def get_bounds(self):
         return 128, 64
 
@@ -1237,7 +1308,9 @@ n = len(FakeI75.pushed)
 s.flight(logic.badge_of(dal), *logic.card(dal, 'MCO>ATL', 0)[:2], 0, logic.colour_of(dal))
 check(len(FakeI75.pushed) == n, 'the same card is not drawn again')
 s.flight(logic.badge_of(dal), *logic.card(dal, '', 1)[:2], 1, logic.colour_of(dal), True)
-check(any(c[0] == 'tri' for c in s.g.calls) and not s.g.off, 'the flight page draws the climb mark and the flash')
+tri = [c for c in s.g.calls if c[0] == 'tri']
+check(tri and all(scr.LINE_Y[2] <= c[2] <= scr.LINE_Y[2] + 8 for c in tri) and not s.g.off,
+      'the climb mark sits on the height line, and the flash draws')
 s.flight(('C172', logic.PLAIN, ''), ['A very long callsign line', 'Something long as well', 'And a third one'],
          'KORL > KMCO > KTPA > KJAX > KATL', 0)
 check(not s.g.off, 'long lines are made smaller or cut so they stay on the panels')
@@ -1297,7 +1370,7 @@ from sky import setup   # noqa: E402
 
 a, b = socket.socketpair()
 a.sendall(b'GET / HTTP/1.1\r\nHost: 192.168.4.1\r\n\r\n')
-choice = web.handle(setup.Conn(b), ['Home'], {}, lookup)
+choice = web.handle(setup.Conn(b), ['Home'], {}, lookup, TOKEN)
 b.close()
 got = b''
 while True:
@@ -1306,7 +1379,7 @@ while True:
         break
     got += chunk
 a.close()
-check(got.startswith(b'HTTP/1.1 200') and b'Set up your flight board' in got and choice is None,
+check(got.startswith(b'HTTP/1.1 200') and b'Flight board settings' in got and choice is None,
       'setup mode serves the form through MicroPython-style sockets')
 
 
@@ -1368,7 +1441,7 @@ nt = netmod.Net()
 got = nt.planes(28.5384, -81.3789)
 check(got and got[0]['flight'] == 'DAL1234' and nt.source == 'adsb.fi' and 'adsb.lol' in answers[0],
       'ADSB.lol is asked first, and when it does not answer the next network is')
-check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1] == 'Sun Nov 22',
+check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1] == 'Sunday, November 22',
       'the time of day comes from the answer\'s Date')
 answers.clear()
 nt.planes(28.5384, -81.3789)
@@ -1437,31 +1510,24 @@ check(logic.bottom_text('MCO>ATL', 'Orlando>Atlanta') == 'Orlando > Atlanta', 't
 check(logic.bottom_text('FLL>ATL', 'Fort Lauderdale>Atlanta') == 'FLL > ATL', 'towns too long for it give codes')
 check(logic.bottom_text('', '') == 'Route not known', 'no route is said plainly')
 close = dict(plane(miles=2.0), track=45, climb=1800)
-check(logic.live_text(close) == 'Flying NE +1,800 fpm', 'the live line: which way it flies and its climb rate')
-check(all(logic.live_text(dict(close, track=t, climb=c)).startswith('Flying ' + logic.compass(t) + ' ') and
-          len(logic.live_text(dict(close, track=t, climb=c))) <= logic.BOTTOM_WIDTH
-          for t in range(0, 360, 15) for c in (-12000, -950, 0, 400, 9999, 15000)),
-      'the live line never cuts the direction and always fits')
-check(logic.climb_rate_text(dict(close, climb=100)) == 'level' and logic.climb_rate_text(dict(close, climb=-950)) ==
-      '-1,000 fpm' and logic.climb_rate_text(dict(close, climb=None)) == '', 'climb rates read plainly')
-check(logic.live_text(dict(close, track=None)) == '', 'no live line without a heading')
-check(logic.card(close, 'MCO>ATL', 1, 'Orlando>Atlanta')[1].startswith('Flying NE') and
-      logic.card(close, 'MCO>ATL', 0, 'Orlando>Atlanta')[1] == 'Orlando > Atlanta',
-      'a close flight shows its live line on the flight page and its towns on the airline page')
-check(logic.card(dict(close, miles=8.0), 'MCO>ATL', 1, 'Orlando>Atlanta')[1] == 'Orlando > Atlanta',
-      'a flight farther out keeps its route on both pages')
-check(logic.card(dict(close, track=None), 'MCO>ATL', 1)[1] == 'MCO > ATL', 'no heading: the route stays')
+check(logic.live_text(close) == 'Flying NE at 250 kt', 'which way it flies and how fast')
+check(all(logic.live_text(dict(close, track=t, speed=v)).startswith('Flying ' + logic.compass(t)) and
+          len(logic.live_text(dict(close, track=t, speed=v))) <= logic.BOTTOM_WIDTH
+          for t in range(0, 360, 15) for v in (0, 95.4, 250, 999, 1200)),
+      'that line never cuts the direction and always fits')
+check(logic.live_text(dict(close, track=None)) == 'Speed 250 kt' and
+      logic.live_text(dict(close, track=None, speed=None)) == '', 'no heading: the speed alone, or nothing')
 check(logic.compass(logic.bearing(0, 0, 1, 0)) == 'N' and logic.compass(logic.bearing(0, 0, 0, 1)) == 'E' and
       logic.compass(logic.bearing(0, 0, -1, -1)) == 'SW' and logic.compass(None) == '', 'compass directions')
 far = dict(plane(miles=412.4), dir='NW')
-check(logic.card(far, '', 1)[0][2] == '412 mi NW' and logic.miles_text(dict(far, miles=1234.0)) == '1,234 mi NW',
-      'a followed flight far away says how far and which way')
-check(logic.miles_text(plane(miles=3.24)) == '3.2 mi away', 'a nearby flight still says how far away')
+check(logic.card(far, '', 1)[1] == '412 mi NW of you' and logic.miles_text(dict(far, miles=1234.0)) ==
+      '1,234 mi NW of you', 'a followed flight far away says how far and which way')
+check(logic.miles_text(plane(miles=3.24)) == '3.2 mi away', 'a flight with no direction still says how far away')
 got = logic.planes_from({'ac': [{'hex': 'a1', 'flight': 'DAL1 ', 'lat': 29.55, 'lon': -81.38, 'track': 270,
                                  'alt_baro': 30000}]}, 28.54, -81.38)
 check(got[0]['track'] == 270 and got[0]['dir'] == 'N' and 69 < got[0]['miles'] < 71,
       'each aircraft carries its heading and its direction from the board')
-rf = logic.Rotation(card_seconds=1, weather_seconds=1, clock_seconds=1, credit_seconds=1)
+rf = logic.Rotation(card_seconds=1, screen_seconds=1, credit_seconds=1)
 kinds = [rf.frame(t, [plane()], True, 2)[0] for t in range(0, 10, 1)]
 check(kinds[:5] == ['follow', 'follow', 'flight', 'weather', 'clock'], 'each round starts with the followed flights')
 rf = logic.Rotation(card_seconds=5)
@@ -1516,7 +1582,7 @@ check(web.read_choice({'pick': 'Home', 'password': '', 'zip': '32801'}, lookup, 
       'an empty password on the same network keeps the saved one')
 check(web.read_choice({'pick': 'Other', 'password': '', 'zip': '32801'}, lookup, old)[0]['password'] == '',
       'an empty password on another network is not taken from the old one')
-pg = web.form_page(['Home'], '32801', '', '', '"><script>', True)
+pg = web.form_page(['Home'], {'zip': '32801', 'ssid': 'Home', 'follow': ['"><script>']})
 check('&quot;&gt;&lt;script&gt;' in pg and 'leave empty to keep the saved one' in pg and 'name="follow"' in pg,
       'the follow box is on the form, and what is typed in it cannot add to the page')
 html, choice = ask(b'GET / HTTP/1.1\r\n\r\n', old={'ssid': 'Home', 'follow': ['DAL1234']})
@@ -1591,6 +1657,370 @@ with tempfile.TemporaryDirectory() as d:
             os.rmdir(logos_dir)
 check('board/i75w/logos/' in open(os.path.join(ROOT, '..', '..', '.gitignore')).read(),
       'git ignores the logos folder, so logos never reach the public repository')
+
+
+# ---------- the owner's settings (December 4) ----------
+check(logic.board_settings({}) == {'range_miles': 10, 'overhead_seconds': 20, 'card_seconds': 9, 'screen_seconds': 8},
+      'settings start at 10 miles, 20 seconds overhead, 9 seconds a flight, 8 seconds a screen')
+check(logic.board_settings({'range_miles': 25, 'overhead_seconds': 4, 'card_seconds': True, 'screen_seconds': '12'})
+      == {'range_miles': 25, 'overhead_seconds': 20, 'card_seconds': 9, 'screen_seconds': 8},
+      'saved settings outside their limits, or not whole numbers, fall back to the defaults')
+check(logic.read_settings({'range': '15', 'overhead': '45', 'card': '12', 'screens': ''}) ==
+      ({'range_miles': 15, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 8}, ''),
+      'the settings page\'s numbers are read, and an empty box keeps the default')
+for field, value in (('range', '30'), ('range', '1'), ('overhead', '200'), ('card', 'ten'), ('screens', '-5'),
+                     ('range', '1e3'), ('overhead', '12345')):
+    got, err = logic.read_settings({field: value})
+    check(got is None and 'from' in err, 'a setting of %s=%s is refused with its limits' % (field, value))
+check(logic.search_radius(10) == 9 and logic.search_radius(25) == 22 and logic.search_radius(2) == 2,
+      'the circle asked for covers the range in nautical miles')
+spread = [plane('r%d' % i, miles=m) for i, m in enumerate((1, 4, 9, 14, 24))]
+check([p['hex'] for p in logic.nearby(spread, 5)] == ['r0', 'r1'] and len(logic.nearby(spread, 25)) == 4,
+      'the range sets which flights show, closest four at most')
+quick = logic.Overhead(seconds=5)
+quick.update(0, [plane('q1', miles=1, alt=2000)])
+check(quick.update(4, [])['hex'] == 'q1' and quick.update(6, []) is None,
+      'an overhead flight keeps the screen for the owner\'s overhead time')
+good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'range': '20',
+                             'overhead': '60', 'card': '15', 'screens': '6'}, lookup)
+check(good['range_miles'] == 20 and good['overhead_seconds'] == 60 and good['card_seconds'] == 15 and
+      good['screen_seconds'] == 6, 'the settings page saves the four numbers')
+check('should be a whole number from 2 to 25' in web.read_choice({'pick': 'Home', 'zip': '32801', 'range': '99'},
+                                                                 lookup)[1], 'and says the limits of a bad one')
+
+# ---------- the settings page: tabs, token, the home network ----------
+saved_cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, 'lon': -81.38,
+             'follow': ['DAL1234'], 'range_miles': 15}
+pg = web.form_page([], saved_cfg, '', True, TOKEN)
+check('id="t1" checked' in pg and 'value="15"' in pg and 'value="Home"' in pg and 'savedpass1' not in pg and
+      'The board is on <b>Home</b>' in pg, 'on the home Wi-Fi the page opens on Flights, shows the saved settings '
+      'and the network, and never the password')
+check(all(x in pg for x in ('>Flights<', '>Wi-Fi<', '>Help<', 'skypuppy3d.local', 'button A', 'skypuppy3d-setup')),
+      'three tabs, and Help says how to get back: skypuppy3d.local, button A, or the setup network')
+pg = web.form_page(['Home', 'Other'], saved_cfg, '', False, TOKEN)
+check('<option value="Home" selected>' in pg and 'id="ssid" name="ssid" maxlength="32" autocapitalize="none" '
+      'autocomplete="off" value=""' in pg, 'in setup mode the saved network is picked in the list, the typed box empty')
+body = b'pick=Home&password=longenough&zip=32801&t=wrongtoken000000'
+html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+check(choice is None and 'from before the board restarted' in html, 'a save without this start\'s token is refused')
+hosts = web.home_hosts('192.168.1.23')
+html, choice = ask(b'GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n', old=saved_cfg, home=True, hosts=hosts)
+check(html.startswith('HTTP/1.1 403') and choice is None, 'on the home Wi-Fi a page asked under another name is refused')
+for name in (b'skypuppy3d.local', b'192.168.1.23'):
+    html, choice = ask(b'GET / HTTP/1.1\r\nHost: ' + name + b'\r\n\r\n', old=saved_cfg, home=True, hosts=hosts)
+    check(html.startswith('HTTP/1.1 200') and 'id="t1" checked' in html, 'the page answers at ' + name.decode())
+body = b'ssid=Home&password=&zip=32801&range=20&overhead=30&card=9&screens=8&follow=&antenna=&t=' + TOKEN.encode()
+html, choice = ask(b'POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n' % len(body) + body,
+                   old=saved_cfg, home=True, hosts=hosts)
+check(choice and choice['password'] == 'savedpass1' and choice['range_miles'] == 20 and choice['fresh'] is False and
+      'back in about half a minute' in html, 'saving from home keeps the Wi-Fi, takes the new settings and restarts')
+body = b'ssid=Cabin&password=cabinpass1&zip=32801&t=' + TOKEN.encode()
+html, choice = ask(b'POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n' % len(body) + body,
+                   old=saved_cfg, home=True, hosts=hosts)
+check(choice and choice['ssid'] == 'Cabin' and choice['fresh'] is True and 'joining <b>Cabin</b>' in html,
+      'a new Wi-Fi from home is tried, and the board goes back to setup if it cannot join')
+
+
+class NoPhone:
+    def accept(self):
+        raise OSError(11)
+
+
+check(web.serve_one(NoPhone(), [], {}, lookup, TOKEN) is None, 'with no phone waiting the board carries on at once')
+
+
+class OnePhone:
+    def __init__(self, sock):
+        self.sock = sock
+
+    def accept(self):
+        return self.sock, ('192.168.1.50', 5000)
+
+
+a, b = socket.socketpair()
+a.sendall(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
+check(web.serve_one(OnePhone(b), [], saved_cfg, lookup, TOKEN, True, hosts) is None and
+      b'Flight board settings' in a.recv(65536), 'a waiting phone is answered')
+a.close()
+check(web.new_token(bytes(range(8))) == '0001020304050607', 'the token is 16 hex letters')
+q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07captive\x05apple\x03com\x00\x00\x01\x00\x01'
+ans = web.dns_answer(q, '192.168.4.1')
+check(ans[:2] == b'\x12\x34' and ans[2] & 0x80 and ans[6:8] == b'\x00\x01' and ans.endswith(bytes((192, 168, 4, 1))),
+      'every name a phone looks up on the setup network is the board, so the page opens by itself')
+aaaa = web.dns_answer(q[:-4] + b'\x00\x1c\x00\x01', '192.168.4.1')
+check(aaaa[6:8] == b'\x00\x00' and len(aaaa) == len(q), 'other lookups get an empty answer')
+check(web.dns_answer(b'\x00' * 5, '192.168.4.1') is None and web.dns_answer(ans, '192.168.4.1') is None and
+      web.dns_answer(q[:-3], '192.168.4.1') is None, 'answers, scraps and cut lookups get no reply')
+check(setup.JOIN_CODE == 'WIFI:T:nopass;S:skypuppy3d-setup;;', 'the setup code joins the open setup network')
+
+# ---------- more airlines for logo names ----------
+codes = [v[0] for v in logic.AIRLINES.values() if v[0]]
+names = [v[1].lower() for v in logic.AIRLINES.values()]
+check(len(codes) == len(set(codes)) and len(names) == len(set(names)), 'no two airlines share a code or a name')
+check(board_logos.prefix_for('Cathay', logic.AIRLINES) == 'cpa' and board_logos.prefix_for('JL', logic.AIRLINES) ==
+      'jal' and board_logos.prefix_for('Edelweiss', logic.AIRLINES) == 'edw' and
+      board_logos.prefix_for('airnz', logic.AIRLINES) == 'anz', 'Cathay, JAL, Edelweiss and Air NZ pictures are known')
+check(all(len(v[1]) <= 14 and 0 <= v[2] <= 0xffffff for v in logic.AIRLINES.values()),
+      'every airline name fits the card and every colour is a colour')
+
+# ---------- the new screens ----------
+s = scr.Screen()
+for kind in ('sun', 'moon', 'partly', 'partlymoon', 'cloud', 'rain', 'storm', 'snow', 'fog', 'wind'):
+    for size, x, y in ((28, 3, 3), (18, 50, 13), (16, 2, 45)):
+        s.shown = None
+        s._start(('icon', kind, size))
+        s.icon(kind, x, y, size)
+        drawn = [c for c in s.g.calls if c[0] in ('rect', 'circle', 'tri')]
+        inside = all(x - 1 <= c[1] <= x + size and y - 4 <= c[2] <= y + size + 1 for c in drawn if c[0] != 'tri')
+        check(drawn and inside and not s.g.off, 'the %s picture draws inside its %d light square' % (kind, size))
+s.weather_now(info)
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check('72F' in texts and 'Partly Cloudy' in texts and 'High 81  Low 62' in texts and not s.g.off,
+      'the weather now: picture, temperature, words, high and low, all on the panels')
+s.forecast(info['days'])
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next three days in columns')
+s.cities([('Los Angeles', 102, 'sun'), ('New York', -5, 'snow'), ('Las Vegas', 75, 'moon')])
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check('Los Angeles' in texts and '-5F' in texts and not s.g.off, 'three cities with their temperatures')
+s.clock('12:59 PM', 'Wednesday, September 30')
+check(not s.g.off, 'the longest day and date still fits under the clock')
+
+
+class FakeQR:
+    def __init__(self):
+        self.text = ''
+
+    def set_text(self, t):
+        self.text = t
+
+    def get_size(self):
+        n = 25 if len(self.text) < 30 else 29
+        return n, n
+
+    def get_module(self, x, y):
+        return (x * 7 + y * 3) % 5 == 0
+
+
+scr.qrcode = types.SimpleNamespace(QRCode=FakeQR)
+s.code_page(setup.JOIN_CODE, ['Scan with', 'phone camera', 'to join', 'skypuppy3d', '-setup'], 'Set me up')
+rects = [c for c in s.g.calls if c[0] == 'rect']
+words = [c for c in s.g.calls if c[0] == 'text']
+check(rects and rects[0][3] == rects[0][4] == 62 and all(c[1] + c[3] <= 63 for c in rects) and
+      all(c[2] >= 64 for c in words) and not s.g.off, 'the setup code fills the left half, the words the right')
+pens = [c[1] for c in s.g.calls if c[0] == 'pen']
+check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
+      'the code\'s lit square stays under the power cap')
+s.code_page('http://192.168.1.23/', ['Settings:', 'scan this', 'or open', 'skypuppy3d', '.local'], 'Settings')
+check([c for c in s.g.calls if c[0] == 'rect'][0][3] == 54, 'a shorter code is smaller')
+scr.qrcode = None
+s.code_page(setup.JOIN_CODE, ['a', 'b'], 'Set me up')
+check([c[1] for c in s.g.calls if c[0] == 'text'][:1] == ['Set me up'] and not
+      [c for c in s.g.calls if c[0] == 'rect'], 'without the QR code module the page shows words')
+
+# ---------- the internet code: range, weather screens, cities, the board's name ----------
+names_set = []
+sys.modules['network'].hostname = lambda n: names_set.append(n)
+wx_asked = []
+overhead_now = []
+station_obs = {'properties': {'temperature': {'value': 22.2}, 'textDescription': 'Partly Cloudy'}}
+
+
+def wx_answer(method, url, data=None, headers=None, timeout=None):
+    wx_asked.append(url)
+    if url.startswith('https://api.adsb.lol/v2/point/'):
+        return FakeResponse(200, json.dumps({'ac': overhead_now}).encode())
+    if url.endswith('/points/28.5400,-81.3800'):
+        return FakeResponse(200, json.dumps({'properties': {
+            'forecast': 'https://api.weather.gov/gridpoints/MLB/26,68/forecast',
+            'observationStations': 'https://api.weather.gov/gridpoints/MLB/26,68/stations',
+            'timeZone': 'America/New_York'}}).encode())
+    if url.endswith('/stations'):
+        return FakeResponse(200, json.dumps({'features': [{'properties': {'stationIdentifier': 'KORL'}}]}).encode())
+    if '/observations/latest' in url:
+        return FakeResponse(200, json.dumps(station_obs).encode())
+    if url.endswith('/forecast'):
+        return FakeResponse(200, json.dumps({'properties': {'periods': week}}).encode())
+    return FakeResponse(500, b'')
+
+
+netmod.http.request = wx_answer
+nt = netmod.Net()
+check(names_set == ['skypuppy3d'], 'the board takes the name skypuppy3d, for http://skypuppy3d.local')
+nt.planes(28.54, -81.38, '', 25)
+check(wx_asked[-1] == 'https://api.adsb.lol/v2/point/28.5400/-81.3800/22', 'the flight networks are asked for the range')
+nt.planes(28.54, -81.38)
+check(wx_asked[-1].endswith('/9'), 'and for 10 miles unless set otherwise')
+w = nt.weather(28.54, -81.38)
+check(w and w['temp'] == 72 and w['high'] == 81 and w['days'][0][0] == 'Sat', 'the weather screens\' readings')
+wx_asked.clear()
+got = nt.city_weather()
+again = nt.city_weather()
+check(wx_asked == ['https://api.weather.gov/stations/KLGA/observations/latest'] and got == {'New York': (72, 'partly')}
+      and again == got, 'one city a minute, in turn, starting with New York')
+nt.city_asked -= netmod.CITY_EVERY
+check('Chicago' in nt.city_weather() and wx_asked[-1].endswith('/KORD/observations/latest'), 'then the next city')
+check(nt.address() == '' or isinstance(nt.address(), str), 'the board says its address when it has one')
+
+# ---------- the board program, run on a pretend board ----------
+
+
+class StopApp(BaseException):
+    pass
+
+
+class PhoneSock:
+    def __init__(self, raw):
+        self.raw, self.out = raw, b''
+
+    def settimeout(self, t):
+        pass
+
+    def recv(self, n):
+        part, self.raw = self.raw[:n], self.raw[n:]
+        return part
+
+    def send(self, b):
+        self.out += bytes(b)
+        return len(b)
+
+    def close(self):
+        pass
+
+
+class PretendServer:
+    waiting = []
+
+    def setsockopt(self, *a):
+        pass
+
+    def bind(self, a):
+        pass
+
+    def listen(self, n):
+        pass
+
+    def settimeout(self, t):
+        assert t == 0, 'the settings server must never wait'
+
+    def accept(self):
+        if PretendServer.waiting:
+            return PretendServer.waiting.pop(0), ('192.168.1.50', 5000)
+        raise OSError(11)
+
+
+class PretendRadio(Radio):
+    def ifconfig(self):
+        return ('192.168.1.23', '255.255.255.0', '192.168.1.1', '192.168.1.1')
+
+
+def run_app(steps, config, presses=(), phones=()):
+    """Run sky/app.py for a number of loop steps of a second each on a pretend board; returns (texts drawn, saved
+    settings, how it ended)."""
+    clock = [1_000_000.0]
+    sleeps = [0]
+    saved = []
+    real_sleep, real_time = time.sleep, time.time
+
+    def fake_sleep(t):
+        clock[0] += max(t, 1)
+        sleeps[0] += 1
+        if sleeps[0] in presses:
+            s_app = sys.modules['sky.app'].screen
+            s_app.i75.held.add(0)
+        elif sleeps[0] - 1 in presses:
+            sys.modules['sky.app'].screen.i75.held.discard(0)
+        if sleeps[0] in phones:
+            PretendServer.waiting.append(phones[sleeps[0]])
+        if sleeps[0] >= steps:
+            raise StopApp('steps done')
+
+    def reset():
+        raise StopApp('reset')
+
+    fake_socket = types.SimpleNamespace(socket=lambda *a: PretendServer(), AF_INET=2, SOCK_STREAM=1, SOL_SOCKET=1,
+                                        SO_REUSEADDR=2, getaddrinfo=lambda h, p: [(0, 0, 0, '', (h, p))])
+    real = {m: sys.modules.get(m) for m in ('socket', 'machine')}
+    sys.modules['socket'] = fake_socket
+    sys.modules['machine'] = types.SimpleNamespace(reset=reset)
+    sys.modules['network'].WLAN = PretendRadio
+    real_load, real_save, real_zip = store.load_config, store.save_config, store.zip_place
+    store.zip_place = lookup
+    real_trial, real_check, real_worked = updater.update_on_trial, updater.check, updater.update_worked
+    store.load_config, store.save_config = (lambda: dict(config)), saved.append
+    updater.update_on_trial, updater.check, updater.update_worked = (lambda: False), (lambda: False), (lambda: None)
+    time.sleep, time.time = fake_sleep, (lambda: clock[0])
+    FakeI75.pushed.clear()
+    how = ''
+    try:
+        sys.modules.pop('sky.app', None)
+        importlib.import_module('sky.app')
+    except StopApp as e:
+        how = str(e)
+    finally:
+        time.sleep, time.time = real_sleep, real_time
+        store.load_config, store.save_config, store.zip_place = real_load, real_save, real_zip
+        updater.update_on_trial, updater.check, updater.update_worked = real_trial, real_check, real_worked
+        for m, mod in real.items():
+            if mod is None:
+                sys.modules.pop(m, None)
+            else:
+                sys.modules[m] = mod
+    texts = [[c[1] for c in frame if c[0] == 'text'] for frame in FakeI75.pushed]
+    return texts, saved, how
+
+
+netmod.http.request = wx_answer
+from sky import store   # noqa: E402
+cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, 'lon': -81.38, 'antenna': '',
+       'follow': [], 'screen_seconds': 5}
+texts, saved, how = run_app(400, cfg, presses=(200,))
+flat = [t for frame in texts for t in frame]
+check(how == 'steps done' and not any('Oops' in t for t in flat), 'the board program runs on a pretend board, no errors')
+check(texts[1] == ['Joining Wi-Fi', 'Home'] and 'Settings:' in texts[2] and 'skypuppy3d' in texts[2],
+      'after joining the Wi-Fi it shows how to reach settings')
+check('72F' in flat and 'High 81  Low 62' in flat and 'Sat' in flat and 'New York' in flat and
+      any(t.endswith(', November 22') or ',' in t for t in flat), 'with no flights it shows weather, days, cities, clock')
+at_press = [i for i, frame in enumerate(texts) if 'Settings:' in frame]
+check(len(at_press) >= 2 and at_press[-1] > 5, 'pressing button A shows the settings address again')
+form = b'ssid=Home&password=&zip=32801&range=12&overhead=30&card=9&screens=8&t='
+phone_get = PhoneSock(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
+texts, saved, how = run_app(60, cfg, phones={30: phone_get})
+check(b'Flight board settings' in phone_get.out and b'id="t1" checked' in phone_get.out and not saved,
+      'on the home Wi-Fi the board serves the settings page while it shows flights')
+token_now = phone_get.out.split(b'name="t" value="')[1].split(b'"')[0]
+check(len(token_now) == 16, 'the page carries this start\'s token')
+
+
+class SavePhone(PhoneSock):
+    """A phone that reads the page first, then sends the form back with the page's token."""
+
+    def __init__(self, page_phone):
+        PhoneSock.__init__(self, None)
+        self.page_phone = page_phone
+
+    def recv(self, n):
+        if self.raw is None:
+            t = self.page_phone.out.split(b'name="t" value="')[1].split(b'"')[0]
+            body = form + t
+            self.raw = (b'POST /save HTTP/1.1\r\nHost: 192.168.1.23\r\nContent-Length: %d\r\n\r\n' % len(body) +
+                        body)
+        return PhoneSock.recv(self, n)
+
+
+overhead_now.append({'hex': 'a1b2c3', 'flight': 'DAL1234 ', 'alt_baro': 3000, 'baro_rate': 900, 'gs': 180,
+                     'track': 90, 'lat': 28.55, 'lon': -81.38, 't': 'B738'})
+texts, saved, how = run_app(40, cfg)
+flat = [t for frame in texts for t in frame]
+check(how == 'steps done' and 'DL1234' in flat and 'Delta' in flat and '3,000 ft' in flat and
+      any(t.startswith('Flying E at 180 kt') for t in flat) and any(' mi ' in t and 'of you' in t for t in flat) and
+      not any('Oops' in t for t in flat), 'a flight overhead takes the screen, its bottom line taking turns')
+overhead_now.clear()
+phone_get = PhoneSock(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
+phone_save = SavePhone(phone_get)
+texts, saved, how = run_app(60, cfg, phones={20: phone_get, 25: phone_save})
+check(how == 'reset' and saved and saved[0]['range_miles'] == 12 and saved[0]['password'] == 'savedpass1' and
+      b'Saved' in phone_save.out, 'a save from the phone is kept and the board restarts with it')
 
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)

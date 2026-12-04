@@ -5,11 +5,12 @@ import math
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
-OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long
-NEARBY_MILES = 10.0       # the circle the board asks the free network about
+OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long (a setting: 5 to 120)
+NEARBY_MILES = 10.0       # the circle of flights the board shows (a setting: 2 to 25 miles)
 NEARBY_SHOWN = 4          # how many nearby flights the flights app shows, closest first
-CLOSE_MILES = 5.0         # a flight this close shows its live numbers along the bottom of its flight page
-FOLLOW_MOST = 3           # flights the owner can follow wherever they are, set on the setup page
+FOLLOW_MOST = 3           # flights the owner can follow wherever they are, set on the settings page
+RANGE_MILES = (2, 25)     # the settings page's limits for the range
+OVERHEAD_LIMITS = (5, 120)   # and for how long a flight overhead stays on the screen
 
 # Airline callsign prefixes: (two-letter code, short name, colour). Taken from src/airlines.js, U.S. and nearby
 # carriers only, to keep the board small.
@@ -29,6 +30,17 @@ AIRLINES = {
     'BWA': ('BW', 'Caribbean', 0x00a1de), 'BAW': ('BA', 'British', 0x1d3f7a), 'VIR': ('VS', 'Virgin Atl', 0xc8102e),
     'DLH': ('LH', 'Lufthansa', 0x0a1d5c), 'AFR': ('AF', 'Air France', 0x1b3f8f), 'KLM': ('KL', 'KLM', 0x00a1de),
     'EJA': ('', 'NetJets', 0x9a9a9a), 'LXJ': ('', 'Flexjet', 0x9a3f4b), 'SIL': ('3M', 'Silver', 0x8a94a0),
+    # airlines from farther away that fly over the U.S. East Coast and Florida, so their logos can be named too
+    'CPA': ('CX', 'Cathay', 0x006564), 'JAL': ('JL', 'JAL', 0xcc0000), 'ANA': ('NH', 'ANA', 0x13448f),
+    'KAL': ('KE', 'Korean Air', 0x00256c), 'SIA': ('SQ', 'Singapore', 0x1d2c5e), 'EVA': ('BR', 'EVA Air', 0x007a53),
+    'UAE': ('EK', 'Emirates', 0xd71921), 'QTR': ('QR', 'Qatar', 0x5c0632), 'ETD': ('EY', 'Etihad', 0xbd8b13),
+    'THY': ('TK', 'Turkish', 0xc8102e), 'ELY': ('LY', 'El Al', 0x1b3f8f), 'AIC': ('AI', 'Air India', 0xd71921),
+    'IBE': ('IB', 'Iberia', 0xd7192d), 'EIN': ('EI', 'Aer Lingus', 0x00805c), 'SWR': ('LX', 'Swiss', 0xe2001a),
+    'EDW': ('WK', 'Edelweiss', 0xc8102e), 'AUA': ('OS', 'Austrian', 0xd81e05), 'SAS': ('SK', 'SAS', 0x1b2f6e),
+    'FIN': ('AY', 'Finnair', 0x0b1560), 'TAP': ('TP', 'TAP', 0x00a14b), 'ITY': ('AZ', 'ITA', 0x0b3d91),
+    'BEL': ('SN', 'Brussels', 0x0b1f4d), 'ICE': ('FI', 'Icelandair', 0x003a7d), 'CFG': ('DE', 'Condor', 0xfdb913),
+    'LAN': ('LA', 'LATAM', 0x1b0088), 'QFA': ('QF', 'Qantas', 0xe0001b), 'ANZ': ('NZ', 'Air NZ', 0x00a9e0),
+    'ARG': ('AR', 'Aerolineas', 0x1c75bc), 'GLO': ('G3', 'GOL', 0xf58220), 'AZU': ('AD', 'Azul', 0x1b4f9c),
 }
 PLAIN = 0xb0b0b0   # aircraft with no airline
 
@@ -120,23 +132,44 @@ def airborne(p):
     return not p['ground'] and p['alt'] is not None
 
 
-def is_overhead(p):
-    return airborne(p) and p['miles'] <= OVERHEAD_MILES and p['alt'] < OVERHEAD_FEET
+def is_overhead(p, miles=OVERHEAD_MILES):
+    return airborne(p) and p['miles'] <= miles and p['alt'] < OVERHEAD_FEET
 
 
-def nearby(planes):
-    """The flights the flights app shows: airborne, inside the circle, closest first."""
-    return [p for p in planes if airborne(p) and p['miles'] <= NEARBY_MILES][:NEARBY_SHOWN]
+def nearby(planes, miles=NEARBY_MILES):
+    """The flights the flights app shows: airborne, inside the owner's range, closest first."""
+    return [p for p in planes if airborne(p) and p['miles'] <= miles][:NEARBY_SHOWN]
+
+
+def setting_number(text, limits, default):
+    """A whole number typed on the settings page, kept inside limits (low, high). Returns (number, ok): the default
+    and False for anything that is not a whole number in range; an empty box gives the default and True."""
+    t = (text or '').strip() if isinstance(text, str) else ''
+    if not t:
+        return default, True
+    if not t.isdigit() or len(t) > 4:
+        return default, False
+    n = int(t)
+    if not limits[0] <= n <= limits[1]:
+        return default, False
+    return n, True
+
+
+def search_radius(miles):
+    """The radius in nautical miles to ask the flight networks for, to cover a range in statute miles."""
+    return max(1, int(miles / 1.1508 + 0.999))
 
 
 class Overhead:
     """Which flight, if any, has taken over the screen. A flight overhead takes over whatever is showing and keeps the
-    screen until it has left (farther than 3 miles, or climbed above 12,000 feet), and for at least 20 seconds. While
+    screen until it has left (farther than 3 miles, or climbed above 12,000 feet), and for at least the owner's
+    overhead time (20 seconds unless set otherwise). While
     it holds the screen it keeps its place even if another flight comes closer, so the screen does not flicker."""
 
-    def __init__(self):
+    def __init__(self, seconds=OVERHEAD_SECONDS, miles=OVERHEAD_MILES):
         self.plane = None
         self.since = 0
+        self.seconds, self.miles = seconds, miles
 
     def update(self, now, planes):
         if self.plane is not None:
@@ -145,16 +178,16 @@ class Overhead:
                 if p['hex'] == self.plane['hex']:
                     same = p
                     break
-            if same is not None and is_overhead(same):
+            if same is not None and is_overhead(same, self.miles):
                 self.plane = same
                 return self.plane
-            if now - self.since < OVERHEAD_SECONDS:
+            if now - self.since < self.seconds:
                 if same is not None:
                     self.plane = same
                 return self.plane
             self.plane = None
         for p in planes:
-            if is_overhead(p):
+            if is_overhead(p, self.miles):
                 self.plane, self.since = p, now
                 break
         return self.plane
@@ -283,25 +316,16 @@ def bottom_text(route, names=''):
     return route.replace('>', ' > ') if route else 'Route not known'
 
 
-def climb_rate_text(p):
-    """The climb rate for the live line: "+1,800 fpm", "-900 fpm", "level", or '' when not known."""
-    c = p.get('climb')
-    if c is None:
-        return ''
-    if abs(c) < 300:
-        return 'level'
-    return ('+' if c > 0 else '-') + thousands(int(round(abs(c) / 100.0)) * 100) + ' fpm'
-
-
 def live_text(p):
-    """The live line for a close flight: which way it is flying and how fast it climbs, such as
-    "Flying NE  +1,800 fpm". '' when the track is not known."""
+    """Which way the flight is going and how fast, such as "Flying NE at 251 kt"; just the speed when its heading is
+    not known; '' when neither is."""
+    speed = p.get('speed')
     if p.get('track') is None:
-        return ''
-    left, right = 'Flying ' + compass(p['track']), climb_rate_text(p)
-    if len(left) + 1 + len(right) > BOTTOM_WIDTH:
-        right = right.replace(' fpm', '')
-    return two_columns(left, right, BOTTOM_WIDTH)
+        return ('Speed %d kt' % int(round(speed))) if speed is not None else ''
+    text = 'Flying ' + compass(p['track'])
+    if speed is not None:
+        text += ' at %d kt' % int(round(speed))
+    return text[:BOTTOM_WIDTH]
 
 
 # ---------- flights the owner follows ----------
@@ -391,76 +415,81 @@ def climb_of(p):
 
 
 def miles_text(p):
-    """How far the flight is: "3.2 mi away" nearby, or with its direction from the board farther out ("412 mi NW"),
-    which is how a followed flight reads."""
+    """How far the flight is and which way from the board: "2.3 mi NW of you", "412 mi NW of you" (a followed
+    flight far off), or "2.3 mi away" when the direction is not known."""
     m = p['miles']
-    if m < 10:
-        return '%.1f mi away' % m
+    far = ('%.1f' % m) if m < 10 else thousands(int(round(m)))
     d = p.get('dir') or ''
-    if m >= NEARBY_MILES and d:
-        return '%s mi %s' % (thousands(int(round(m))), d)
-    return '%d mi away' % int(round(m))
+    return ('%s mi %s of you' % (far, d)) if d else ('%s mi away' % far)
 
 
 def card(p, route, phase, names=''):
-    """The flight card for the right two thirds and the bottom. Even turns show the airline page (flight number,
-    airline, aircraft), odd turns the flight page (height, speed, distance). Returns (lines, bottom, climb): up to
-    three short lines, the bottom line, and the climb mark for the height line on the flight page. The bottom line
-    is the route (see bottom_text), except on the flight page of a close flight, where it is the live line
-    (heading and climb rate)."""
+    """The flight card. The right two thirds hold three lines that stay put: the flight number, the airline (or the
+    aircraft for a plane with no airline), and the height with its climb mark. The bottom line takes turns, one
+    each phase: where it flies from and to (see bottom_text), how far it is and which way from the board, and which
+    way it is going and how fast. Returns (lines, bottom, climb)."""
     a = airline_of(p)
-    name = flight_name(p)
-    if phase % 2 == 0:
-        who = a[1] if a else (p['reg'] if p['reg'] and p['reg'] != name else 'Private')
-        lines = [name, who, type_name(p['type']) if p['type'] else '']
-        climb = 0
-    else:
-        lines = [height_text(p) or 'Height not known', speed_text(p), miles_text(p)]
-        climb = climb_of(p)
-    bottom = bottom_text(route, names)
-    if phase % 2 == 1 and p['miles'] <= CLOSE_MILES:
-        bottom = live_text(p) or bottom
-    return [x for x in lines if x], bottom, climb
+    who = a[1] if a else (type_name(p['type']) if p['type'] else 'Private')
+    lines = [flight_name(p), who, height_text(p) or 'Height not known']
+    turns = [t for t in (bottom_text(route, names), miles_text(p), live_text(p)) if t]
+    return lines, turns[phase % len(turns)], climb_of(p)
+
+
 
 
 # ---------- the apps, taking turns ----------
 
+IDLE = ('weather', 'forecast', 'cities', 'clock')   # the screens for when no flight is showing, in turn
+CARD_LIMITS = (5, 30)      # the settings page's limits for how long each flight card shows, in seconds
+SCREEN_LIMITS = (5, 30)    # and for each of the other screens
+
+
 class Rotation:
     """The apps take turns on the screen: the flights the owner follows that are in the air, nearby flights (one card
-    each, closest first), then weather, then the clock. An app with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
+    each, closest first), then the weather now, the next few days, weather around the country, and the clock. An app
+    with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
 
-    def __init__(self, card_seconds=6, weather_seconds=10, clock_seconds=8, credit_seconds=4):
-        self.card_seconds, self.weather_seconds = card_seconds, weather_seconds
-        self.clock_seconds, self.credit_seconds = clock_seconds, credit_seconds
+    def __init__(self, card_seconds=9, screen_seconds=8, credit_seconds=4):
+        self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
+        self.city_page = 0
 
-    def _plan(self, flights, have_weather, followed=0):
+    def _plan(self, flights, followed=0):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
-        if have_weather:
-            q.append(('weather', 0, self.weather_seconds))
-        q.append(('clock', 0, self.clock_seconds))
+        for kind in IDLE:
+            if kind == 'cities':
+                q.append(('cities', self.city_page, self.screen_seconds))
+                self.city_page += 1
+            else:
+                q.append((kind, 0, self.screen_seconds))
         self.rounds += 1
         if self.rounds % 10 == 0:
             q.append(('credit', 0, self.credit_seconds))
         return q
 
-    def frame(self, now, flights, have_weather, followed=0):
+    def frame(self, now, flights, have=(), followed=0):
         """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
-        ('clock', 0) or ('credit', 0). Each round starts with the followed flights that are in the air."""
+        ('forecast', 0), ('cities', page), ('clock', 0) or ('credit', 0). have is which of weather, forecast and
+        cities have something to show (True means the weather alone); the clock always does. Each round starts with
+        the followed flights that are in the air; cities counts up a page each round."""
+        if have is True:
+            have = ('weather',)
+        elif not have:
+            have = ()
         if self.current is not None and now < self.until:
             kind, i = self.current
             if (kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed):
                 return self.current
         while True:
             if not self.queue:
-                self.queue = self._plan(flights, have_weather, followed)
+                self.queue = self._plan(flights, followed)
             kind, i, secs = self.queue.pop(0)
             if kind == 'flight' and i >= len(flights):
                 continue
             if kind == 'follow' and i >= followed:
                 continue
-            if kind == 'weather' and not have_weather:
+            if kind in ('weather', 'forecast', 'cities') and kind not in have:
                 continue
             self.current, self.until = (kind, i), now + secs
             return self.current
@@ -557,8 +586,13 @@ def utc_offset(utc, zone):
     return base + 3600 if start <= utc < end else base
 
 
+FULL_DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+FULL_MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+               'November', 'December')
+
+
 def clock_lines(utc, zone):
-    """The clock app's two lines: "7:42 PM" and "Sun Nov 22"."""
+    """The clock app's two lines: "7:42 PM" and "Sunday, November 22"."""
     t = utc + utc_offset(utc, zone)
     days = t // 86400
     y, m, d = civil_from_days(days)
@@ -566,8 +600,8 @@ def clock_lines(utc, zone):
     h, mi = secs // 3600, (secs % 3600) // 60
     ampm = 'AM' if h < 12 else 'PM'
     h12 = h % 12 or 12
-    weekday = DAYS[(days + 3) % 7]
-    return '%d:%02d %s' % (h12, mi, ampm), '%s %s %d' % (weekday, MONTHS[m - 1], d)
+    weekday = FULL_DAYS[(days + 3) % 7]
+    return '%d:%02d %s' % (h12, mi, ampm), '%s, %s %d' % (weekday, FULL_MONTHS[m - 1], d)
 
 
 def local_hour(utc, zone):
@@ -576,35 +610,179 @@ def local_hour(utc, zone):
 
 # ---------- weather ----------
 
-def weather_lines(now_obs, period):
-    """The weather app's two lines from the Weather Service: the temperature now and what it looks like, then the
-    forecast for the next period, such as "Tonight 61F Clear"."""
-    top, second = '', ''
-    if isinstance(now_obs, dict):
-        p = now_obs.get('properties') if isinstance(now_obs.get('properties'), dict) else {}
-        t = p.get('temperature') if isinstance(p.get('temperature'), dict) else {}
-        c = _num(t.get('value'))
-        words = _text_words(p.get('textDescription'))
-        if c is not None:
-            top = two_columns('Now %dF' % int(round(c * 9 / 5 + 32)), words, 21)
-    if isinstance(period, dict):
-        temp = _num(period.get('temperature'))
-        name = _text_words(period.get('name'))
-        name = SHORT_PERIODS.get(name, name.split(' ')[0] if name else '')
-        words = _text_words(period.get('shortForecast'))
-        if temp is not None:
-            second = fit('%s %dF %s' % (name, int(temp), words))
-    return top, second
-
-
-SHORT_PERIODS = {'This Afternoon': 'Today', 'This Morning': 'Today', 'Overnight': 'Tonight', 'Today': 'Today',
-                 'Tonight': 'Tonight'}
-
-
 def _text_words(v):
     if not isinstance(v, str):
         return ''
     return ' '.join(''.join(c if 31 < ord(c) < 127 else ' ' for c in v).split())[:40]
+
+
+def sky_kind(text, day=True):
+    """Which little picture goes with a Weather Service description: sun, moon, partly (sun or moon behind a cloud),
+    cloud, rain, storm, snow, fog or wind; '' when the words say nothing the board can draw."""
+    t = (text or '').lower() if isinstance(text, str) else ''
+    if not t:
+        return ''
+    if 'thunder' in t or 'storm' in t:
+        return 'storm'
+    if 'snow' in t or 'sleet' in t or 'flurr' in t or 'ice' in t or 'freezing' in t or 'blizzard' in t:
+        return 'snow'
+    if 'rain' in t or 'shower' in t or 'drizzle' in t:
+        return 'rain'
+    if 'fog' in t or 'haze' in t or 'mist' in t or 'smoke' in t:
+        return 'fog'
+    if 'partly' in t or 'mostly sunny' in t or 'mostly clear' in t or 'few clouds' in t or 'scattered' in t:
+        return 'partly' if day else 'partlymoon'
+    if 'cloud' in t or 'overcast' in t:
+        return 'cloud'
+    if 'sunny' in t or 'clear' in t or 'fair' in t:
+        return 'sun' if day else 'moon'
+    if 'wind' in t or 'breez' in t or 'gust' in t:
+        return 'wind'
+    return ''
+
+
+def _fahrenheit(obs):
+    """The temperature in whole degrees F from a Weather Service observation, or None."""
+    if not isinstance(obs, dict):
+        return None
+    p = obs.get('properties') if isinstance(obs.get('properties'), dict) else {}
+    t = p.get('temperature') if isinstance(p.get('temperature'), dict) else {}
+    c = _num(t.get('value'))
+    if c is None or not -60 < c < 60:
+        return None
+    return int(round(c * 9 / 5 + 32))
+
+
+def _period_day(period):
+    """The day of the week a forecast period starts on, from its startTime ("2026-12-05T06:00:00-05:00"): 'Sat'."""
+    st = period.get('startTime') if isinstance(period, dict) else None
+    try:
+        y, m, d = int(st[0:4]), int(st[5:7]), int(st[8:10])
+        return DAYS[(days_from_civil(y, m, d) + 3) % 7]
+    except (TypeError, ValueError, IndexError):
+        return ''
+
+
+def weather_info(obs, periods, day=True):
+    """Everything the three local weather screens show, from the latest observation and the forecast periods:
+    {'temp': 72 or None, 'words': 'Partly Cloudy', 'kind': 'partly', 'high': 81 or None, 'low': 62 or None,
+    'days': [('Sat', 64, 41, 'rain'), ...] for the next three days}. day says whether it is daytime at the board,
+    for the picture of a clear sky now. None when there is nothing to show."""
+    temp = _fahrenheit(obs)
+    words = ''
+    if isinstance(obs, dict) and isinstance(obs.get('properties'), dict):
+        words = _text_words(obs['properties'].get('textDescription'))
+    periods = [x for x in periods if isinstance(x, dict)][:14] if isinstance(periods, list) else []
+    high = low = None
+    days = []
+    if periods:
+        first = periods[0]
+        t0 = _num(first.get('temperature'))
+        if first.get('isDaytime'):
+            high = int(t0) if t0 is not None else None
+            if len(periods) > 1 and not periods[1].get('isDaytime'):
+                t1 = _num(periods[1].get('temperature'))
+                low = int(t1) if t1 is not None else None
+        else:
+            low = int(t0) if t0 is not None else None
+        if not words:
+            words = _text_words(first.get('shortForecast'))
+        for i, x in enumerate(periods):
+            if i == 0 or not x.get('isDaytime') or len(days) >= 3:
+                continue
+            hi = _num(x.get('temperature'))
+            lo = None
+            if i + 1 < len(periods) and not periods[i + 1].get('isDaytime'):
+                lo = _num(periods[i + 1].get('temperature'))
+            name = _period_day(x)
+            if hi is None or not name:
+                continue
+            days.append((name, int(hi), int(lo) if lo is not None else None, sky_kind(x.get('shortForecast'), True)))
+    if temp is None and high is None and low is None and not days:
+        return None
+    return {'temp': temp, 'words': words[:21], 'kind': sky_kind(words, day), 'high': high, 'low': low, 'days': days}
+
+
+def high_low_text(info):
+    """ "High 81  Low 62", "Low 45 tonight" after dark, or ''."""
+    hi, lo = info.get('high'), info.get('low')
+    if hi is not None and lo is not None:
+        return 'High %d  Low %d' % (hi, lo)
+    if hi is not None:
+        return 'High %d' % hi
+    if lo is not None:
+        return 'Low %d tonight' % lo
+    return ''
+
+
+# Weather around the country: big cities, each with its Weather Service station and time zone (for whether it is
+# day there). The board asks one city a minute, in turn, and shows three to a screen.
+CITIES = (
+    ('New York', 'KLGA', 'America/New_York'), ('Chicago', 'KORD', 'America/Chicago'),
+    ('Los Angeles', 'KLAX', 'America/Los_Angeles'), ('Miami', 'KMIA', 'America/New_York'),
+    ('Atlanta', 'KATL', 'America/New_York'), ('Dallas', 'KDFW', 'America/Chicago'),
+    ('Denver', 'KDEN', 'America/Denver'), ('Seattle', 'KSEA', 'America/Los_Angeles'),
+    ('Boston', 'KBOS', 'America/New_York'), ('Phoenix', 'KPHX', 'America/Phoenix'),
+    ('Orlando', 'KMCO', 'America/New_York'), ('Las Vegas', 'KLAS', 'America/Los_Angeles'),
+)
+CITIES_SHOWN = 3
+
+
+def city_reading(obs, utc, zone):
+    """(temperature F, picture) for a city from its station's latest observation, or None."""
+    t = _fahrenheit(obs)
+    if t is None:
+        return None
+    words = _text_words(obs['properties'].get('textDescription'))
+    day = True if utc is None else 7 <= local_hour(utc, zone) < 18
+    return t, sky_kind(words, day)
+
+
+def city_page(readings, page):
+    """The cities for one screen: up to three (name, temperature, picture) from readings (name: (temperature,
+    picture)), in CITIES order; page counts up and wraps. [] until any city has answered."""
+    have = [(name, readings[name][0], readings[name][1]) for name, _, _ in CITIES if name in readings]
+    if not have:
+        return []
+    pages = (len(have) + CITIES_SHOWN - 1) // CITIES_SHOWN
+    start = (page % pages) * CITIES_SHOWN
+    return have[start:start + CITIES_SHOWN]
+
+
+# ---------- the owner's settings ----------
+
+SETTINGS = (
+    # config key, settings page field, limits, default
+    ('range_miles', 'range', RANGE_MILES, int(NEARBY_MILES)),
+    ('overhead_seconds', 'overhead', OVERHEAD_LIMITS, OVERHEAD_SECONDS),
+    ('card_seconds', 'card', CARD_LIMITS, 9),
+    ('screen_seconds', 'screens', SCREEN_LIMITS, 8),
+)
+
+
+def board_settings(c):
+    """The four numbers the owner can set, from saved settings, each a whole number inside its limits; anything
+    missing or out of range is its default."""
+    out = {}
+    c = c if isinstance(c, dict) else {}
+    for key, _, limits, default in SETTINGS:
+        v = c.get(key)
+        ok = isinstance(v, int) and not isinstance(v, bool) and limits[0] <= v <= limits[1]
+        out[key] = v if ok else default
+    return out
+
+
+def read_settings(fields):
+    """The four numbers from the settings page. Returns (settings, error)."""
+    out = {}
+    names = {'range': 'The range', 'overhead': 'How long a flight overhead stays',
+             'card': 'How long each flight shows', 'screens': 'How long each other screen shows'}
+    for key, field, limits, default in SETTINGS:
+        n, ok = setting_number(fields.get(field), limits, default)
+        if not ok:
+            return None, '%s should be a whole number from %d to %d.' % (names[field], limits[0], limits[1])
+        out[key] = n
+    return out, ''
 
 
 # ---------- the ZIP code table ----------
