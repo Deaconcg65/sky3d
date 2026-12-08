@@ -762,6 +762,13 @@ check(logic.address_place(census) == (28.5501, -81.3702) and logic.address_place
 check(logic.near_zip((28.55, -81.37), (28.54, -81.38)) and not logic.near_zip((28.55, 81.37), (28.54, -81.38)),
       'a spot must be near the ZIP code (a missing minus sign is caught)')
 form_ok = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
+g, e = web.read_choice(dict(form_ok, wipes='off', holidays='off'), lookup)
+g2, e2 = web.read_choice(form_ok, lookup, g)
+check(g['wipes'] is False and g['holidays'] is False and g2['wipes'] is False and g2['holidays'] is False and
+      web.read_choice(dict(form_ok, wipes='on'), lookup)[0]['wipes'] is True,
+      'transitions and holiday scenes can be turned off on the phone, and stay as they were when not on the form')
+check('name="wipes"' in web.form_page([], {}) and 'name="holidays"' in web.form_page([], {}),
+      'the settings page has both choices')
 g, e = web.read_choice(dict(form_ok, spot='28.5501, -81.3702'), lookup)
 check(g and g['lat'] == 28.5501 and g['lon'] == -81.3702 and g['exact'] and g['spot'] == '28.5501, -81.3702'
       and 'look_up' not in g, 'typed latitude and longitude are used as the board\'s spot')
@@ -2325,6 +2332,39 @@ plain.change()
 plain.show('No buffer', 'here')
 check(not plain._buffers(), 'where the drawing buffer cannot be read, screens just swap')
 scr._pace, scr._random = real_pace, real_random
+
+# ---------- holiday scenes ----------
+eve = logic.days_from_civil(2026, 12, 24) * 86400 + 17 * 3600      # noon in Connecticut on Christmas Eve
+check(logic.holiday_of(eve, 'America/New_York') == 'christmas' and
+      logic.holiday_of(eve + 86400, 'America/New_York') == 'christmas' and
+      logic.holiday_of(eve + 2 * 86400, 'America/New_York') == '' and
+      logic.holiday_of(eve - 86400, 'America/New_York') == '' and logic.holiday_of(None, 'America/New_York') == '',
+      'Christmas Eve and Christmas Day bring the Christmas scene, the days around them do not')
+check(logic.holiday_of(logic.days_from_civil(2026, 12, 26) * 86400 + 3 * 3600, 'America/Los_Angeles') ==
+      'christmas', 'the day is the board\'s own: still Christmas evening in California after midnight in London')
+check(logic.holidays_on({}) and not logic.holidays_on({'holidays': False}), 'holiday scenes are on unless turned off')
+flakes = [logic.snowflake(i, t) for i in range(36) for t in range(0, 20000, 250)]
+check(all(0 <= x < 128 and -2 <= y < 66 for x, y, b in flakes) and
+      logic.snowflake(3, 1000)[1] > logic.snowflake(3, 0)[1], 'snowflakes stay on the screen and fall')
+rh = logic.Rotation(card_seconds=5, screen_seconds=5)
+seen = []
+for t in range(0, 3600, 1):
+    f = rh.frame(t, [], ('weather', 'holiday'))
+    if not seen or seen[-1][0] != f:
+        seen.append((f, t))
+starts = [t for f, t in seen if f[0] == 'holiday']
+check(len(starts) == 4 and all(b - a >= logic.HOLIDAY_EVERY for a, b in zip(starts, starts[1:])) and
+      all(rh.frame(t, [], ('weather',))[0] != 'holiday' for t in range(4000, 4100)),
+      'on a holiday its scene plays four times an hour, and not on other days')
+FakeI75.pushed.clear()
+s.fonts = {}
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+for t in range(0, 12000, 500):
+    s.christmas(t)
+check(len(FakeI75.pushed) == 24 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+      FakeI75.pushed[0] != FakeI75.pushed[1], 'the Christmas scene moves from frame to frame and stays inside the budget')
+scr.BRAND_DIR = real_brand
+s.fonts = {}
 
 
 class FakeQR:

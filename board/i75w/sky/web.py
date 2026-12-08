@@ -66,12 +66,16 @@ def _number(field, label, value, limits, unit):
                                                                       limits[1], unit))
 
 
+def _onoff(field, label, value, on_words, off_words):
+    opts = ''.join('<option value="%s"%s>%s</option>' % (v, ' selected' if v == value else '', words)
+                   for v, words in (('on', on_words), ('off', off_words)))
+    return '<div><label for="%s">%s</label><select id="%s" name="%s">%s</select></div>' % (field, label, field, field,
+                                                                                         opts)
+
+
 def _wipes(value):
     """The choice of transitions between screens: on (slides, wipes and plain swaps, at random) or off."""
-    opts = ''.join('<option value="%s"%s>%s</option>' % (v, ' selected' if v == value else '', words)
-                   for v, words in (('on', 'Slides and wipes'), ('off', 'Plain swap')))
-    return ('<div><label for="wipes">Changing screens</label><select id="wipes" name="wipes">' + opts +
-            '</select></div>')
+    return _onoff('wipes', 'Changing screens', value, 'Slides and wipes', 'Plain swap')
 
 
 def spot_note(old):
@@ -138,6 +142,9 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
                       logic.SCREEN_LIMITS, 'seconds each') +
               _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) +
+              '</div><div class="row">' +
+              _onoff('holidays', 'Holiday scenes', val('holidays', 'on' if logic.holidays_on(old) else 'off'),
+                     'Show them', 'Off') +
               '</div><label for="cities">Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>'
               '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
               val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
@@ -236,10 +243,11 @@ def read_choice(fields, zip_lookup, old=None):
         return None, number_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
-    if 'wipes' in fields:
-        choice['wipes'] = fields.get('wipes') != 'off'
-    elif isinstance(old.get('wipes'), bool):
-        choice['wipes'] = old['wipes']
+    for key in ('wipes', 'holidays'):
+        if key in fields:
+            choice[key] = fields.get(key) != 'off'
+        elif isinstance(old.get(key), bool):
+            choice[key] = old[key]
     if 'cities' in fields:
         choice['cities'] = cities
     elif isinstance(old.get('cities'), list):

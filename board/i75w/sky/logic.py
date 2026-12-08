@@ -784,10 +784,13 @@ class Rotation:
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
         self.city_count = 0         # how many weather cities have answered: more than three scroll (city_seconds)
+        self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
 
-    def _plan(self, flights, followed=0):
+    def _plan(self, flights, followed=0, now=0, holiday=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
+        if holiday and now - self.holiday_at >= HOLIDAY_EVERY:
+            q.append(('holiday', 0, HOLIDAY_SECONDS))
         for kind in IDLE:
             secs = city_seconds(self.city_count, self.screen_seconds) if kind == 'cities' else self.screen_seconds
             q.append((kind, 0, secs))
@@ -811,14 +814,16 @@ class Rotation:
                 return self.current
         while True:
             if not self.queue:
-                self.queue = self._plan(flights, followed)
+                self.queue = self._plan(flights, followed, now, 'holiday' in have)
             kind, i, secs = self.queue.pop(0)
             if kind == 'flight' and i >= len(flights):
                 continue
             if kind == 'follow' and i >= followed:
                 continue
-            if kind in ('weather', 'forecast', 'cities') and kind not in have:
+            if kind in ('weather', 'forecast', 'cities', 'holiday') and kind not in have:
                 continue
+            if kind == 'holiday':
+                self.holiday_at = now
             self.current, self.until = (kind, i), now + secs
             return self.current
 
@@ -930,6 +935,44 @@ def clock_lines(utc, zone):
     h12 = h % 12 or 12
     weekday = FULL_DAYS[(days + 3) % 7]
     return '%d:%02d %s' % (h12, mi, ampm), '%s, %s %d' % (weekday, FULL_MONTHS[m - 1], d)
+
+
+# ---------- holidays ----------
+
+# The holiday scenes (Chris, December 8): on a holiday the board shows a short animated scene now and then, between
+# the other screens. Christmas is the first; the others come in later updates. (month, first day, last day, scene).
+HOLIDAYS = (
+    (12, 24, 25, 'christmas'),
+)
+HOLIDAY_SECONDS = 12     # how long a scene plays
+HOLIDAY_EVERY = 15 * 60  # and how often, at most: four times an hour
+
+
+def holiday_of(utc, zone):
+    """The scene for today where the board is ('christmas'), or '' on an ordinary day."""
+    if utc is None:
+        return ''
+    y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
+    for hm, first, last, scene in HOLIDAYS:
+        if m == hm and first <= d <= last:
+            return scene
+    return ''
+
+
+def holidays_on(c):
+    """Whether the holiday scenes show: on unless the owner turned them off."""
+    return not (isinstance(c, dict) and c.get('holidays') is False)
+
+
+def snowflake(i, ms, width=128, height=64):
+    """Where snowflake i is ms thousandths of a second into a scene: (x, y, bright). Each falls at its own pace with
+    a little side to side, and comes round again from the top; no list of flakes is kept."""
+    speed = 6 + (i * 7) % 9                      # lights a second
+    fall = height + 4
+    y = int((i * 23 + ms * speed // 1000) % fall) - 2
+    sway = math.sin(ms / 900 + i) * 1.5
+    x = int((i * 53 + i * i * 7) % width + sway) % width
+    return x, y, i % 3 != 0
 
 
 def local_hour(utc, zone):

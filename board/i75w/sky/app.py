@@ -121,6 +121,7 @@ weather, weather_at = None, -999
 cities = {}
 places = logic.city_places(logic.city_list(config), store.zip_place)
 turns.city_count = 0
+holiday_from = None  # when the holiday scene started, in thousandths of a second
 city_from = None     # when the cities screen came up, in thousandths of a second, for its scroll
 
 
@@ -222,7 +223,7 @@ while True:
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
         net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
-        on_cities = False
+        on_cities = on_holiday = False
         if now < address_until:
             view_is(('address', now < code_until))
             show_address(0 if now < code_until else 1)
@@ -245,6 +246,9 @@ while True:
                 have.append('forecast')
             if cities:
                 have.append('cities')
+            scene = logic.holiday_of(utc, net.zone) if logic.holidays_on(config) else ''
+            if scene:
+                have.append('holiday')
             kind, i = turns.frame(now, shown, have, len(far))
             p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
             view_is((kind, p['hex']) if p else (kind, i))
@@ -261,6 +265,16 @@ while True:
                 if city_from is None:
                     city_from = ms()
                 screen.cities(city_list, logic.city_scroll(len(city_list), ms_since(city_from)))
+            elif kind == 'holiday':
+                # about a second of the scene's frames each time round the loop, so it moves smoothly while the
+                # board still answers the phone and looks for flights in between
+                on_holiday = True
+                if holiday_from is None:
+                    holiday_from = ms()
+                stop = ms_since(holiday_from) + 900
+                while ms_since(holiday_from) < stop:
+                    screen.holiday(scene, ms_since(holiday_from))
+                    time.sleep(0.04)
             elif kind == 'credit':
                 screen.page('Flights from', [net.source or 'free networks', 'Routes from', net.route_note], GREY, GREY)
             else:
@@ -272,6 +286,8 @@ while True:
                     screen.clock(a, b)
         if not on_cities:
             city_from = None
+        if not on_holiday:
+            holiday_from = None
         if trial_open and now - started >= HEALTHY:
             updater.update_worked()
             trial_open = False

@@ -22,6 +22,13 @@ MOON = 0xe8e0b0
 CLOUD = 0xb8c0cc
 RAIN = 0x3b82f6
 BOLT = 0xffe000
+TREE = 0x1c7a32           # the Christmas scene's tree, trunk, lights and words
+TRUNK = 0x6b3a1e
+TREE_COLOURS = (0xff3030, 0xffc400, 0x3b82f6, 0xffffff, 0xff7ad9)
+TREE_LIGHTS = ((28, 12), (35, 17), (24, 21), (31, 26), (38, 30), (21, 33), (27, 38), (36, 41), (44, 45), (17, 46),
+               (31, 47), (24, 43), (40, 36))
+XMAS_RED = 0xe23b3b
+XMAS_GREEN = 0x3fcf5f
 
 # Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
 # 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps, but most
@@ -660,6 +667,53 @@ class Screen:
             self.pen(WHITE)
             self.g.text(t, WIDTH - 2 - tw, y + 6, -1, 1)
             self.line(name, 22, y + 6, WIDTH - 26 - tw, WHITE)
+        self._finish()
+
+    # ---------- holiday scenes ----------
+
+    def holiday(self, scene, ms):
+        """One frame of a holiday scene, ms thousandths of a second in (logic.HOLIDAYS)."""
+        if scene == 'christmas':
+            self.christmas(ms)
+
+    @budget
+    def christmas(self, ms):
+        """Christmas: snow falling past a lit tree with a twinkling star, "Merry Christmas" beside it. Mostly dark,
+        so it asks little of the supply."""
+        if not self._start(('xmas', ms)):
+            return
+        g = self.g
+        self.pen(0xdfe6ee, lift=False)                     # snow on the ground
+        g.rectangle(0, 58, WIDTH, 6)
+        self.pen(TRUNK, lift=False)
+        g.rectangle(29, 51, 7, 7)
+        self.pen(TREE, lift=False)
+        for apex, base, half in ((7, 23, 10), (14, 36, 15), (24, 51, 20)):
+            g.triangle(32, apex, 32 - half, base, 32 + half, base)
+        for i in range(36):                                 # the snow, behind the words
+            x, y, bright = logic.snowflake(i, ms)
+            if 0 <= y < 58:
+                self.pen(WHITE if bright else GREY, lift=False)
+                g.pixel(x, y)
+        step = ms // 350
+        for i, (x, y) in enumerate(TREE_LIGHTS):            # the lights take turns to twinkle
+            if (step + i) % 4:
+                self.pen(TREE_COLOURS[(i + step // 4) % len(TREE_COLOURS)], lift=False)
+                g.rectangle(x, y, 2, 1)
+        star = SUN if (ms // 250) % 2 else 0xfff2a0
+        self.pen(star, lift=False)
+        g.rectangle(31, 2, 3, 5)
+        g.rectangle(29, 4, 7, 1)
+        small = self._font(CLOCK_SMALL)
+        for word, colour, y in (('Merry', XMAS_RED, 16), ('Christmas', XMAS_GREEN, 32)):
+            if small:
+                w = self.soft_width(small, word)
+                self.soft_text(small, word, 64 + (64 - w) // 2, y, colour)
+            else:
+                self.g.set_font('bitmap8')
+                w = self.g.measure_text(word, 1)
+                self.pen(colour)
+                self.g.text(word, 64 + (64 - w) // 2, y + 2, -1, 1)
         self._finish()
 
     # ---------- codes to scan ----------

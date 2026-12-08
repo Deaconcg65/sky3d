@@ -150,6 +150,13 @@ overhead cuts straight in. The power budget holds: a frame is only lights from t
 would be over the budget the board swaps instead. A transition the board can't keep up with ends at once and is left
 out from then on. "Changing screens" on the settings page turns them off (plain swaps only).
 
+## Holidays
+
+On a holiday the board plays a short scene between the other screens, 12 seconds at most four times an hour
+(`logic.HOLIDAYS`); flights still come first. Christmas (December 24 and 25, by the board's own date) is snow falling
+past a lit tree with a twinkling star, and "Merry Christmas". More holidays come in later updates. "Holiday scenes" on
+the settings page turns them off. Each scene is mostly dark, inside the power budget.
+
 ## Exact spot
 
 The ZIP code puts the board at the middle of its ZIP. For a closer centre for "flights near me", the settings page
