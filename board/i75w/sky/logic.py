@@ -737,7 +737,7 @@ def card(p, leg, phase):
 
 # ---------- the apps, taking turns ----------
 
-IDLE = ('weather', 'forecast', 'cities', 'clock')   # the screens for when no flight is showing, in turn
+IDLE = ('weather', 'forecast', 'cities', 'scores', 'clock')   # the screens for when no flight is showing, in turn
 
 # The waiting screen: Chris's SkyPuppy3D puppy with the white ball going round its collar (sky/screen.py waiting).
 # The collar is an ellipse in the 40 by 40 puppy picture (brand/puppy.bin), round (19.9, 24.7), 14.7 lights to each
@@ -784,6 +784,7 @@ class Rotation:
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
         self.city_count = 0         # how many weather cities have answered: more than three scroll (city_seconds)
+        self.score_count = 0        # how many games the scores screen lists: more than three scroll too
         self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
         self.allowed = None         # the screens the owner's apps allow (allowed_kinds); None for all
 
@@ -795,7 +796,10 @@ class Rotation:
             if santa:
                 q.append(('santa', 0, SANTA_SECONDS))   # on Christmas Eve, Santa's own flight card after the scene
         for kind in IDLE:
-            secs = city_seconds(self.city_count, self.screen_seconds) if kind == 'cities' else self.screen_seconds
+            if kind in ('cities', 'scores'):
+                secs = city_seconds(self.city_count if kind == 'cities' else self.score_count, self.screen_seconds)
+            else:
+                secs = self.screen_seconds
             q.append((kind, 0, secs))
         self.rounds += 1
         if self.rounds % 10 == 0:
@@ -831,7 +835,7 @@ class Rotation:
                 continue
             if kind == 'follow' and i >= followed:
                 continue
-            if kind in ('weather', 'forecast', 'cities', 'holiday', 'santa') and kind not in have:
+            if kind in ('weather', 'forecast', 'cities', 'scores', 'holiday', 'santa') and kind not in have:
                 continue
             if kind == 'holiday':
                 self.holiday_at = now
@@ -1020,6 +1024,7 @@ APPS = (
     ('flights', 'Flights nearby', ('follow', 'flight', 'credit')),
     ('weather', 'Weather here', ('weather', 'forecast')),
     ('cities', 'Weather cities', ('cities',)),
+    ('scores', 'Baseball scores', ('scores',)),
     ('clock', 'Clock', ('clock',)),
     ('holidays', 'Holiday scenes', ('holiday', 'santa')),
 )
@@ -1316,6 +1321,178 @@ def city_seconds(count, screen_seconds):
     if count <= CITIES_SHOWN:
         return screen_seconds
     return 2 * CITY_PAUSE + (count * CITY_ROW + CITY_SPEED - 1) // CITY_SPEED
+
+
+# ---------- baseball scores ----------
+
+# The scores app (Chris, December 8): live scores for the owner's teams, not game feeds. Minor league teams first;
+# the major league is a switch. From MLB's free stats service (statsapi.mlb.com), which needs no key and allows
+# individual, non-commercial use. A team is typed by name on the settings page and found once the board is online.
+LEVELS = ((1, 'MLB'), (11, 'Triple-A'), (12, 'Double-A'), (13, 'High-A'), (14, 'Single-A'))
+MINORS = (11, 12, 13, 14)
+MOST_TEAMS = 6
+
+
+def read_teams(text):
+    """The baseball teams typed on the settings page, split by commas or new lines. Returns (list, error)."""
+    out = []
+    for part in (text or '').replace('\n', ',').replace(';', ',').split(','):
+        part = ' '.join(escape_plain(part.replace("'", '')).split())[:40]
+        if part and part.lower() not in [t.lower() for t in out]:
+            out.append(part)
+    if len(out) > MOST_TEAMS:
+        return None, 'Pick up to %d baseball teams.' % MOST_TEAMS
+    return out, ''
+
+
+def team_names(c):
+    """The baseball teams the owner typed, from saved settings."""
+    v = c.get('teams') if isinstance(c, dict) else None
+    return [t for t in v if isinstance(t, str) and t][:MOST_TEAMS] if isinstance(v, list) else []
+
+
+def mlb_on(c):
+    """Whether major league teams count too (off: minor leagues only)."""
+    return isinstance(c, dict) and c.get('mlb') is True
+
+
+def score_levels(c):
+    """The levels to look for the owner's teams in: the minor leagues first, then the majors when they are on."""
+    return MINORS + ((1,) if mlb_on(c) else ())
+
+
+def saved_teams(c):
+    """The owner's teams as the board found them ([{'id', 'short', 'sport'}]), or None when they have not been
+    found yet for the names and levels now saved (the board then looks once it is online)."""
+    if not isinstance(c, dict) or c.get('teams_for') != [team_names(c), mlb_on(c)]:
+        return None
+    out = []
+    for t in c.get('team_ids') if isinstance(c.get('team_ids'), list) else ():
+        if (isinstance(t, dict) and isinstance(t.get('id'), int) and isinstance(t.get('short'), str) and
+                t.get('sport') in score_levels(c)):
+            out.append({'id': t['id'], 'short': t['short'][:10], 'sport': t['sport']})
+    return out[:MOST_TEAMS]
+
+
+def _plain_lower(v):
+    return ' '.join(escape_plain(v).lower().split()) if isinstance(v, str) else ''
+
+
+def team_short(t):
+    """A team's short name for the screen: its abbreviation (HFD), or failing that its own name (Yard Goats)."""
+    for key in ('abbreviation', 'teamName', 'shortName'):
+        v = ' '.join(escape_plain(t.get(key) or '').split()) if isinstance(t.get(key), str) else ''
+        if v and len(v) <= 10:
+            return v
+    words = escape_plain(t.get('name') or '').split() if isinstance(t.get('name'), str) else []
+    out = ''
+    while words and len(words[-1] + (' ' + out if out else '')) <= 10:   # Portland Sea Dogs: Sea Dogs
+        out = words.pop() + (' ' + out if out else '')
+    return out or (' '.join(words)[:10] if words else '?')
+
+
+def team_match(teams, wanted):
+    """The team for a typed name among the teams the service lists ({'id', 'name', 'teamName', 'locationName',
+    'shortName', 'abbreviation', 'sport'}). A whole-name match wins (Hartford Yard Goats, Yard Goats, HFD, Hartford),
+    then a part of the full name. Returns (team, '') or (None, why)."""
+    want = _plain_lower(wanted)
+    if not want:
+        return None, 'empty'
+    found = []
+    for keys in (('name', 'teamName', 'abbreviation'), ('shortName', 'locationName')):
+        found = [t for t in teams if isinstance(t, dict) and any(_plain_lower(t.get(k)) == want for k in keys)]
+        if found:
+            break
+    if not found:
+        found = [t for t in teams if isinstance(t, dict) and want in _plain_lower(t.get('name'))]
+    if len(found) == 1 and isinstance(found[0].get('id'), int):
+        return found[0], ''
+    return None, 'more than one team' if found else 'not found'
+
+
+def iso_time(text):
+    """Seconds since 1970 (UTC) from a time like "2026-07-15T23:05:00Z", or None."""
+    try:
+        d, t = text.rstrip('Z').split('T')
+        y, m, dd = [int(x) for x in d.split('-')]
+        hms = [int(float(x)) for x in t.split(':')]
+        return days_from_civil(y, m, dd) * 86400 + hms[0] * 3600 + hms[1] * 60 + (hms[2] if len(hms) > 2 else 0)
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
+def local_date(utc, zone):
+    """Today's date where the board is, as the stats service writes it: "2026-07-15"."""
+    return '%04d-%02d-%02d' % civil_from_days((utc + utc_offset(utc, zone)) // 86400)
+
+
+SHORT_STATES = (('postponed', 'Ppd'), ('cancel', 'Canc'), ('suspend', 'Susp'), ('delay', 'Delay'))
+HALVES = {'top': 'Top', 'bottom': 'Bot', 'middle': 'Mid', 'end': 'End'}
+
+
+def game_row(game, short, zone):
+    """One game for the scores screen: (away, away runs, home, home runs, state, live), or None. short is team id:
+    short name for the owner's teams; the other team goes by its own name. state is the start time ("7:05PM"),
+    the inning ("Top 7"), Final, or a word for a game that is not being played (Ppd, Delay)."""
+    if not isinstance(game, dict) or not isinstance(game.get('teams'), dict):
+        return None
+    sides = []
+    for side in ('away', 'home'):
+        s = game['teams'].get(side)
+        t = s.get('team') if isinstance(s, dict) else None
+        if not isinstance(t, dict):
+            return None
+        name = short.get(t.get('id')) or team_short(t)
+        score = s.get('score')
+        sides.append((name, score if isinstance(score, int) and not isinstance(score, bool) and 0 <= score < 100
+                       else None))
+    status = game.get('status') if isinstance(game.get('status'), dict) else {}
+    abstract = status.get('abstractGameState') if isinstance(status.get('abstractGameState'), str) else ''
+    detail = status.get('detailedState') if isinstance(status.get('detailedState'), str) else ''
+    word = detail.lower()
+    live = False
+    state = ''
+    for part, short_word in SHORT_STATES:
+        if part in word:
+            state = short_word
+    if state:
+        pass
+    elif abstract == 'Final' or word.startswith('final') or word.startswith('game over') or word.startswith('completed'):
+        state = 'Final'
+    elif abstract == 'Live' or word.startswith('in progress'):
+        live = True
+        ls = game.get('linescore') if isinstance(game.get('linescore'), dict) else {}
+        inning = ls.get('currentInning')
+        half = HALVES.get(str(ls.get('inningState') or '').lower())
+        state = ('%s %d' % (half, inning)) if half and isinstance(inning, int) and 0 < inning < 40 else 'Live'
+    else:
+        start = iso_time(game.get('gameDate')) if isinstance(game.get('gameDate'), str) else None
+        if start is None:
+            state = 'Today'
+        else:
+            t = (start + utc_offset(start, zone)) % 86400
+            h, mi = t // 3600, (t % 3600) // 60
+            state = '%d:%02d%s' % (h % 12 or 12, mi, 'AM' if h < 12 else 'PM')
+        sides = [(n, None) for n, _ in sides]
+    return sides[0][0], sides[0][1], sides[1][0], sides[1][1], state, live
+
+
+def score_rows(answers, short, zone):
+    """Every game in the stats service's schedule answers (one per team), each once, in the order they start."""
+    games, seen = [], set()
+    for got in answers:
+        dates = got.get('dates') if isinstance(got, dict) else None
+        for d in dates if isinstance(dates, list) else ():
+            for g in (d.get('games') if isinstance(d, dict) and isinstance(d.get('games'), list) else ()):
+                key = g.get('gamePk') if isinstance(g, dict) else None
+                if key is None or key in seen:
+                    continue
+                seen.add(key)
+                row = game_row(g, short, zone)
+                if row is not None:
+                    games.append((iso_time(g.get('gameDate')) or 0, key, row))
+    games.sort()
+    return [row for _, _, row in games]
 
 
 # ---------- the owner's settings ----------

@@ -169,7 +169,10 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     choices = [('', 'Take turns')] + [(key, 'Only ' + name) for key, name, _ in logic.APPS]
     inner += ('<label for="stay">Show</label><select id="stay" name="stay">' +
               ''.join('<option value="%s"%s>%s</option>' % (k, ' selected' if k == stay else '', w) for k, w in choices) +
-              '</select><p class="small">A flight that comes overhead always takes the screen.</p><div class="row">' +
+              '</select><p class="small">A flight that comes overhead always takes the screen.</p>' +
+              _teams(val('teams', ', '.join(logic.team_names(old))),
+                     (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
+              '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
               _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) + '</div></div>')
@@ -205,8 +208,26 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
               'setup network by itself after a minute, so you can fix it.</p>'
               '<p class="small">Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Weather from '
-              'the National Weather Service. Routes from adsb.im and adsb.lol.</p></div>')
+              'the National Weather Service. Routes from adsb.im and adsb.lol. Baseball scores from MLB\'s free stats service, for personal use.</p></div>')
     return page('Flight board settings', inner)
+
+
+def _teams(value, mlb, old):
+    """The baseball scores part of the Apps tab: the teams to follow and whether major league teams count."""
+    found = logic.saved_teams(old)
+    note = ''
+    if found:
+        note += ' Found: ' + ', '.join(logic.escape(t['short']) for t in found) + '.'
+    missed = old.get('teams_missed') if found is not None and isinstance(old.get('teams_missed'), list) else []
+    if missed:
+        note += ' Not found: ' + ', '.join(logic.escape(m) for m in missed if isinstance(m, str)) + '. Check the name.'
+    return ('<label for="teams">Baseball teams to follow (up to ' + str(logic.MOST_TEAMS) + ')</label>'
+            '<textarea id="teams" name="teams" rows="2" maxlength="250" autocomplete="off">' + value + '</textarea>'
+            '<label class="check"><input type="checkbox" name="mlb" value="on"' + (' checked' if mlb else '') +
+            '>Major league teams too</label><p class="small">Live scores for these teams on game days. Type each '
+            "team's name, like Hartford Yard Goats, Yard Goats or HFD, separated by commas. Minor league teams "
+            'always count; tick the box for major league teams too. The board looks them up when it restarts.' +
+            note + '</p>')
 
 
 def done_page(ssid, home=False, wifi_changed=True):
@@ -255,6 +276,9 @@ def read_choice(fields, zip_lookup, old=None):
         return None, cities_error
     if number_error:
         return None, number_error
+    teams, teams_error = logic.read_teams(fields.get('teams'))
+    if teams_error:
+        return None, teams_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
     if 'wipes' in fields:
@@ -266,6 +290,12 @@ def read_choice(fields, zip_lookup, old=None):
         choice['apps_off'], choice['stay'] = apps
     else:
         choice['apps_off'], choice['stay'] = logic.apps_off(old), logic.stay_app(old)
+    choice['teams'] = teams if 'teams' in fields else logic.team_names(old)
+    choice['mlb'] = (fields.get('mlb') == 'on') if fields.get('apps_form') else logic.mlb_on(old)
+    if logic.saved_teams(old) is not None and old.get('teams_for') == [choice['teams'], choice['mlb']]:
+        for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
+            if key in old:
+                choice[key] = old[key]
     if 'cities' in fields:
         choice['cities'] = cities
     elif isinstance(old.get('cities'), list):

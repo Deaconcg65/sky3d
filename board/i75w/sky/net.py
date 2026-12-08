@@ -33,7 +33,13 @@ BUSY_WAIT = 120             # one that answers 429 (too many requests) this long
 CITY_EVERY = 60             # seconds between asks for one city's weather, in turn
 CITY_FIRST = 6              # at the start, until every city has answered once (three tries each at most)
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
-ROUTE_TIMEOUT = 12   # seconds: the route answer is slower than a flight list, and a TLS start takes the board a while
+ROUTE_TIMEOUT = 12
+SCORES = 'https://statsapi.mlb.com/api/v1/'   # MLB's free stats service: no key, individual non-commercial use
+SCORES_LIVE = 60            # seconds between asks for scores while one of the owner's games is being played
+SCORES_IDLE = 5 * 60        # and otherwise (start times, finals, or no game today)
+GAME_FIELDS = ('dates,games,gamePk,gameDate,status,abstractGameState,detailedState,teams,away,home,team,id,name,'
+               'teamName,abbreviation,score,linescore,currentInning,inningState')
+TEAM_FIELDS = 'teams,id,name,teamName,locationName,shortName,abbreviation'   # seconds: the route answer is slower than a flight list, and a TLS start takes the board a while
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
 
@@ -72,6 +78,7 @@ class Net:
         self.zone = 'America/New_York'
         self.cities = {}            # city key: (temperature, picture), the owner's weather cities
         self.city_turn, self.city_asked = 0, -999
+        self.score_rows, self.scores_at = [], -99999   # today's games for the owner's baseball teams (scores)
 
     # ---------- plumbing ----------
 
@@ -306,6 +313,62 @@ class Net:
         self.route_note = ', '.join(notes)[:40]
 
     # ---------- an exact spot ----------
+
+    # ---------- baseball scores ----------
+
+    def find_teams(self, names, levels):
+        """The owner's baseball teams, found by name in the stats service's list for each level (a short list each,
+        so the board never holds every team at once). Returns (found, missed): found is [{'id', 'short', 'sport'}],
+        missed the names not found, each with why. None when the service did not answer, to try again later."""
+        found, missed, left = [], [], list(names)
+        reasons = {}
+        for level in levels:
+            if not left:
+                break
+            got = self.get_json(SCORES + 'teams?sportId=%d&activeStatus=Y&fields=%s' % (level, TEAM_FIELDS),
+                                timeout=ROUTE_TIMEOUT)
+            teams = got.get('teams') if isinstance(got, dict) else None
+            if not isinstance(teams, list):
+                return None
+            for name in list(left):
+                t, why = logic.team_match(teams, name)
+                if t is not None:
+                    found.append({'id': t['id'], 'short': logic.team_short(t), 'sport': level})
+                    left.remove(name)
+                elif why == 'more than one team':
+                    reasons[name] = why
+            teams = got = None
+        for name in left:
+            missed.append('%s (%s)' % (name, reasons.get(name, 'not found')))
+        return found, missed
+
+    def scores(self, teams, zone):
+        """Today's games for the owner's teams, asked of the stats service one team at a time, every SCORES_LIVE
+        seconds while one is being played and every SCORES_IDLE otherwise. Returns the rows for the scores screen
+        (logic.score_rows); the last ones known when the service does not answer."""
+        now = seconds()
+        if not teams:
+            self.score_rows = []
+            return self.score_rows
+        every = SCORES_LIVE if any(r[5] for r in self.score_rows) else SCORES_IDLE
+        if now - self.scores_at < every:
+            return self.score_rows
+        utc = self.utc()
+        if utc is None:
+            return self.score_rows
+        self.scores_at = now
+        day = logic.local_date(utc, zone)
+        short = dict((t['id'], t['short']) for t in teams)
+        answers = []
+        for t in teams:
+            got = self.get_json(SCORES + 'schedule?sportId=%d&teamId=%d&date=%s&hydrate=linescore,team&fields=%s' %
+                                (t['sport'], t['id'], day, GAME_FIELDS), timeout=ROUTE_TIMEOUT)
+            if got is None:
+                self.scores_at = now - every + min(every, 120)   # no answer: try again in a couple of minutes
+                return self.score_rows
+            answers.append(got)
+        self.score_rows = logic.score_rows(answers, short, zone)
+        return self.score_rows
 
     def find_address(self, text):
         """(latitude, longitude) for a street address from the US Census Bureau, False when it found no match, or None

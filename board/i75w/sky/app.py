@@ -109,6 +109,19 @@ if isinstance(config.get('look_up'), str):
             pass
     # no answer: the ZIP's middle for now, and another try at the next start
 
+if logic.team_names(config) and logic.saved_teams(config) is None:
+    # baseball teams typed on the settings page: found once by name, now the board is on the internet
+    screen.waiting('Finding', 'your teams')
+    got = net.find_teams(logic.team_names(config), logic.score_levels(config))
+    if got is not None:
+        config['team_ids'], config['teams_missed'] = got
+        config['teams_for'] = [logic.team_names(config), logic.mlb_on(config)]
+        try:
+            store.save_config(config)
+        except OSError:
+            pass
+    # no answer: no scores for now, and another try at the next start
+
 lat, lon = config['lat'], config['lon']
 antenna = config.get('antenna', '')
 follows = [cs for cs in config.get('follow', []) if isinstance(cs, str) and logic.follow_callsign(cs) == cs][:3]
@@ -122,6 +135,9 @@ weather, weather_at = None, -999
 cities = {}
 places = logic.city_places(logic.city_list(config), store.zip_place)
 turns.city_count = 0
+my_teams = logic.saved_teams(config) or []
+scores = []
+scores_from = None   # when the scores screen came up, in thousandths of a second, for its scroll
 holiday_from = None  # when the holiday scene started, in thousandths of a second
 city_from = None     # when the cities screen came up, in thousandths of a second, for its scroll
 
@@ -206,6 +222,9 @@ while True:
         cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
         turns.city_count = len(city_list)
+        if my_teams and 'scores' in turns.allowed:
+            scores = net.scores(my_teams, net.zone)
+            turns.score_count = len(scores)
         if now >= update_at:
             update_at = now + UPDATE_EVERY
             gc.collect()
@@ -224,7 +243,7 @@ while True:
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
         net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
-        on_cities = on_holiday = False
+        on_cities = on_holiday = on_scores = False
         if now < address_until:
             view_is(('address', now < code_until))
             show_address(0 if now < code_until else 1)
@@ -247,6 +266,8 @@ while True:
                 have.append('forecast')
             if cities:
                 have.append('cities')
+            if scores:
+                have.append('scores')
             scene = logic.holiday_of(utc, net.zone) if logic.holidays_on(config) else ''
             if scene:
                 have.append('holiday')
@@ -268,6 +289,11 @@ while True:
                 if city_from is None:
                     city_from = ms()
                 screen.cities(city_list, logic.city_scroll(len(city_list), ms_since(city_from)))
+            elif kind == 'scores':
+                on_scores = True
+                if scores_from is None:
+                    scores_from = ms()
+                screen.scores(scores, logic.city_scroll(len(scores), ms_since(scores_from)))
             elif kind == 'holiday':
                 # about a second of the scene's frames each time round the loop, so it moves smoothly while the
                 # board still answers the phone and looks for flights in between
@@ -294,6 +320,8 @@ while True:
             city_from = None
         if not on_holiday:
             holiday_from = None
+        if not on_scores:
+            scores_from = None
         if trial_open and now - started >= HEALTHY:
             updater.update_worked()
             trial_open = False

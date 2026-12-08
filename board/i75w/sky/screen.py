@@ -680,6 +680,35 @@ class Screen:
             self.line(name, 22, y + 6, WIDTH - 26 - tw, WHITE)
         self._finish()
 
+    @budget
+    def scores(self, rows, offset=0):
+        """The owner's baseball games today, three to the screen like the weather cities: the visiting team over the
+        home team, each with its runs, and the inning, start time or Final beside them (amber while it is being
+        played). With more than three, offset (logic.city_scroll) is how far the list has scrolled up."""
+        key = ('s', tuple(rows), offset)
+        if not self._start(key):
+            return
+        n = len(rows)
+        spots = [(i, 1 + i * logic.CITY_ROW - offset) for i in range(n)]
+        if n > logic.CITIES_SHOWN:
+            spots += [(i, y + n * logic.CITY_ROW) for i, y in spots]
+        self.g.set_font('bitmap8')
+        for i, y in spots:
+            if y <= -logic.CITY_ROW or y >= HEIGHT:
+                continue
+            away, away_runs, home, home_runs, state, live = rows[i]
+            for name, runs, line_y in ((away, away_runs, y + 1), (home, home_runs, y + 10)):
+                self.line(name, 2, line_y, 64, WHITE)
+                if runs is not None:
+                    t = str(runs)
+                    self.g.set_font('bitmap8')
+                    self.pen(WHITE)
+                    self.g.text(t, 80 - self.g.measure_text(t, 1), line_y, -1, 1)
+            self.g.set_font('bitmap8')
+            sw = min(self.g.measure_text(state, 1), 42)
+            self.line(state, WIDTH - 2 - sw, y + 6, 42, AMBER if live else GREY)
+        self._finish()
+
     # ---------- holiday scenes ----------
 
     def holiday(self, scene, ms):

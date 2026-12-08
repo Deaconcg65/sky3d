@@ -149,6 +149,20 @@ are on or staying on one. "Each app shows" sets how long each turn lasts, 5 to 6
 overhead always takes the screen, whatever is picked, and when nothing that is on has anything to show the clock does.
 An app turned off stops at once, not at the end of its turn. "Changing screens" is on the Apps tab too.
 
+## Baseball scores
+
+The Baseball scores app shows today's games for up to six teams typed on the Apps tab (by full name, nickname or
+abbreviation, like Hartford Yard Goats, Yard Goats or HFD). Minor league teams always count; "Major league teams too"
+adds the majors. The board finds the teams by name once when it restarts and the Apps tab then says which it found and
+which it didn't. Each game shows the visiting team over the home team with their runs, and the inning (amber while it
+is being played), the start time, Final, or why it isn't being played (Ppd, Delay). More than three games scroll like
+the weather cities. Scores are asked every minute while a game is on and every five minutes otherwise. On a day with
+no game, or in the off-season, the app has nothing to show and skips its turn.
+
+Scores come from MLB's free stats service (statsapi.mlb.com), which needs no key and allows individual,
+non-commercial use. It has no published documentation; the fields used were checked against the open-source
+MLB-StatsAPI client, not a live answer, so the first game day is the real test.
+
 ## Changing screens
 
 A new screen comes in with a transition picked at random (`sky/wipe.py`): a slide to the left, a push up, a curtain
@@ -285,7 +299,7 @@ folder and, once signing is set up, `update_key.txt` (without it the board never
 ## Where its data comes from
 
 ADSB.lol, then adsb.fi, then airplanes.live for flights (or the house's own antenna first). On the first board test
-airplanes.live refused the board, so it is the last fallback; adsb.im, then ADSB.lol for routes; the National Weather Service for weather; the time from the
+airplanes.live refused the board, so it is the last fallback; adsb.im, then ADSB.lol for routes; the National Weather Service for weather; MLB's stats service for baseball scores; the time from the
 Date those servers send. A flight network that refuses the board (403) is left alone for six hours and one that
 says it is busy (429) for two minutes, or as long as it asks up to an hour, while the next one answers. The order
 is NETWORKS in `sky/net.py`, an updatable file, so changing it is an ordinary update.

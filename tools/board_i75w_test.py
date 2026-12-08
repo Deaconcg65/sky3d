@@ -764,7 +764,7 @@ check(logic.near_zip((28.55, -81.37), (28.54, -81.38)) and not logic.near_zip((2
 form_ok = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
 g, e = web.read_choice(dict(form_ok, wipes='off', apps_form='1', app_flights='on', app_clock='on', stay='clock'), lookup)
 g2, e2 = web.read_choice(form_ok, lookup, g)
-check(g['wipes'] is False and g['apps_off'] == ['weather', 'cities', 'holidays'] and g['stay'] == 'clock' and
+check(g['wipes'] is False and g['apps_off'] == ['weather', 'cities', 'scores', 'holidays'] and g['stay'] == 'clock' and
       g2['wipes'] is False and g2['apps_off'] == g['apps_off'] and g2['stay'] == 'clock' and
       web.read_choice(dict(form_ok, wipes='on'), lookup)[0]['wipes'] is True,
       'apps, the one to stay on and transitions are saved from the phone, and kept when not on the form')
@@ -772,10 +772,10 @@ page_html = web.form_page([], g)
 check('name="wipes"' in page_html and 'name="app_flights" value="on" checked' in page_html and
       'name="app_weather" value="on">' in page_html and '<option value="clock" selected>Only Clock' in page_html and
       'for="t4">Apps' in page_html, 'the Apps tab shows which apps are on and the one the board stays on')
-check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'clock', 'holiday',
-                                  'santa'} and
+check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'scores', 'clock',
+                                  'holiday', 'santa'} and
       logic.allowed_kinds({'apps_off': ['clock', 'holidays']}) == {'follow', 'flight', 'credit', 'weather', 'forecast',
-                                                                    'cities'} and
+                                                                    'cities', 'scores'} and
       logic.allowed_kinds({'stay': 'weather'}) == {'weather', 'forecast'} and
       logic.allowed_kinds({'apps_off': [a[0] for a in logic.APPS]}) == {'clock'} and
       not logic.holidays_on({'apps_off': ['holidays']}) and logic.holidays_on({'apps_off': ['bogus']}),
@@ -2427,6 +2427,121 @@ check(len(FakeI75.pushed) == 1 and frame_amps(FakeI75.pushed[0]) <= scr.BUDGET_A
       sum(1 for c in FakeI75.pushed[0] if c[0] == 'rect' and c[1] < 41 and c[3] == 2) > 50,
       'Santa\'s card draws his sleigh where a logo goes, inside the budget')
 
+
+# ---------- baseball scores (December 8: live scores, minor leagues first, the majors as a switch) ----------
+check(logic.read_teams('Hartford Yard Goats, yard goats\nHFD; Portland Sea Dogs') ==
+      (['Hartford Yard Goats', 'yard goats', 'HFD', 'Portland Sea Dogs'], '') and
+      logic.read_teams('')[0] == [] and logic.read_teams(', '.join('T%d' % i for i in range(7)))[0] is None and
+      logic.read_teams('<b>Bad</b>')[0] == ['bBadb'], 'baseball teams are typed with commas, up to six, made plain')
+league = [{'id': 538, 'name': 'Hartford Yard Goats', 'teamName': 'Yard Goats', 'locationName': 'Hartford',
+           'shortName': 'Hartford', 'abbreviation': 'HFD'},
+          {'id': 546, 'name': 'Portland Sea Dogs', 'teamName': 'Sea Dogs', 'locationName': 'Portland',
+           'shortName': 'Portland', 'abbreviation': 'POR'},
+          {'id': 1, 'name': 'Portland Pickles', 'teamName': 'Pickles', 'locationName': 'Portland', 'abbreviation': 'PKL'}]
+check(logic.team_match(league, 'hartford yard goats')[0]['id'] == 538 and logic.team_match(league, 'HFD')[0]['id'] == 538
+      and logic.team_match(league, 'Yard Goats')[0]['id'] == 538 and logic.team_match(league, 'Hartford')[0]['id'] == 538
+      and logic.team_match(league, 'sea dog')[0]['id'] == 546 and
+      logic.team_match(league, 'Portland') == (None, 'more than one team') and
+      logic.team_match(league, 'Yankees') == (None, 'not found'), 'a typed team is found by any of its names')
+check(logic.team_short(league[0]) == 'HFD' and logic.team_short({'name': 'Portland Sea Dogs'}) == 'Sea Dogs' and
+      logic.team_short({'name': 'Somerset Patriots'}) == 'Patriots' and logic.team_short({}) == '?',
+      'a team goes by its abbreviation, or the end of its name')
+first_pitch = logic.days_from_civil(2027, 4, 10) * 86400 + 23 * 3600 + 5 * 60      # 7:05 PM in Connecticut
+check(logic.iso_time('2027-04-10T23:05:00Z') == first_pitch and logic.iso_time('nope') is None and
+      logic.local_date(first_pitch + 4 * 3600, 'America/New_York') == '2027-04-10',
+      'game times are read from the service, and today is the board\'s own date')
+
+
+def game(pk, state, detail, away=538, home=546, ar=None, hr=None, inning=None, half=None, when='2027-04-10T23:05:00Z'):
+    g = {'gamePk': pk, 'gameDate': when, 'status': {'abstractGameState': state, 'detailedState': detail},
+         'teams': {'away': {'team': {'id': away, 'name': 'Hartford Yard Goats'}},
+                   'home': {'team': {'id': home, 'name': 'Portland Sea Dogs', 'abbreviation': 'POR'}}}}
+    if ar is not None:
+        g['teams']['away']['score'], g['teams']['home']['score'] = ar, hr
+    if inning:
+        g['linescore'] = {'currentInning': inning, 'inningState': half}
+    return g
+
+
+mine = {538: 'HFD'}
+ny = 'America/New_York'
+check(logic.game_row(game(1, 'Preview', 'Scheduled', ar=0, hr=0), mine, ny) == ('HFD', None, 'POR', None, '7:05PM', False)
+      and logic.game_row(game(1, 'Live', 'In Progress', ar=3, hr=5, inning=7, half='Bottom'), mine, ny) ==
+      ('HFD', 3, 'POR', 5, 'Bot 7', True) and
+      logic.game_row(game(1, 'Live', 'In Progress', ar=3, hr=5, inning=7, half='Middle'), mine, ny)[4] == 'Mid 7' and
+      logic.game_row(game(1, 'Final', 'Final', ar=4, hr=2), mine, ny)[4:] == ('Final', False) and
+      logic.game_row(game(1, 'Final', 'Postponed'), mine, ny)[4] == 'Ppd' and
+      logic.game_row(game(1, 'Live', 'Delayed: Rain', ar=1, hr=0), mine, ny)[4] == 'Delay' and
+      logic.game_row({'teams': {}}, mine, ny) is None and logic.game_row(None, mine, ny) is None,
+      'a game shows its start time, the inning while it is played, Final, or why it is not being played')
+twice = {'dates': [{'games': [game(9, 'Final', 'Final', ar=1, hr=2, when='2027-04-10T17:05:00Z'),
+                              game(8, 'Live', 'In Progress', ar=0, hr=0, inning=2, half='Top')]}]}
+rows = logic.score_rows([twice, twice, None, {'dates': 'x'}], mine, ny)
+check(len(rows) == 2 and rows[0][4] == 'Final' and rows[1][4] == 'Top 2',
+      'each game shows once (two of the owner\'s teams can play each other), in the order they start')
+cfg = {'teams': ['HFD'], 'mlb': False, 'teams_for': [['HFD'], False],
+       'team_ids': [{'id': 538, 'short': 'HFD', 'sport': 12}, {'id': 147, 'short': 'NYY', 'sport': 1}, 'junk']}
+check(logic.saved_teams(cfg) == [{'id': 538, 'short': 'HFD', 'sport': 12}] and
+      logic.saved_teams(dict(cfg, teams=['POR'])) is None and logic.saved_teams({}) is None and
+      logic.score_levels(cfg) == (11, 12, 13, 14) and logic.score_levels({'mlb': True})[-1] == 1,
+      'teams found before are kept until the names or the major league switch change')
+score_asks = []
+
+
+def scores_answer(method, url, data=None, headers=None, timeout=None):
+    score_asks.append(url)
+    if '/teams?' in url:
+        level = int(url.split('sportId=')[1].split('&')[0])
+        return FakeResponse(200, json.dumps({'teams': league if level == 12 else []}).encode())
+    if 'teamId=538' in url:
+        return FakeResponse(200, json.dumps({'dates': [{'games': [game(5, 'Live', 'In Progress', ar=2, hr=1, inning=4,
+                                                                       half='Top')]}]}).encode())
+    return FakeResponse(200, json.dumps({'dates': []}).encode())
+
+
+netmod.http.request = scores_answer
+ns = netmod.Net()
+found, missed = ns.find_teams(['Yard Goats', 'Portland', 'Yankees'], (11, 12, 13, 14))
+check(found == [{'id': 538, 'short': 'HFD', 'sport': 12}] and missed == ['Portland (more than one team)',
+      'Yankees (not found)'] and len(score_asks) == 4 and all(u.startswith(netmod.SCORES + 'teams?sportId=')
+      and 'activeStatus=Y' in u for u in score_asks), 'teams are found level by level, and the ones not found say why')
+score_asks.clear()
+ns.utc_at, ns.mono_at = first_pitch, netmod.seconds()
+got = ns.scores(found, ny)
+check(got == [('HFD', 2, 'POR', 1, 'Top 4', True)] and len(score_asks) == 1 and 'sportId=12&teamId=538&date=2027-04-10'
+      in score_asks[0] and 'hydrate=linescore,team' in score_asks[0], 'scores are asked for each team, today, at its level')
+score_asks.clear()
+check(ns.scores(found, ny) == got and not score_asks, 'scores are not asked again straight away')
+ns.scores_at -= netmod.SCORES_LIVE
+ns.scores(found, ny)
+check(len(score_asks) == 1, 'while a game is being played its score is asked every minute')
+netmod.http.request = lambda *a, **k: FakeResponse(500, b'')
+ns.scores_at -= netmod.SCORES_LIVE
+check(ns.scores(found, ny) == got, 'when the service does not answer the last scores stay')
+check(netmod.Net().find_teams(['HFD'], (12,)) is None, 'no answer while finding teams means try again at the next start')
+rz = logic.Rotation(card_seconds=5, screen_seconds=5)
+check('scores' in set(rz.frame(t, [], ('weather', 'scores'))[0] for t in range(0, 120)) and
+      'scores' not in set(logic.Rotation(5, 5).frame(t, [], ('weather',))[0] for t in range(0, 120)),
+      'the scores screen takes its turn when there are games today, and not otherwise')
+FakeI75.pushed.clear()
+many = [('HFD', 3, 'POR', 5, 'Bot 7', True), ('Sea Dogs', None, 'Patriots', None, '12:05PM', False),
+        ('SOM', 1, 'HFD', 0, 'Final', False), ('A', 0, 'B', 0, 'Top 1', True)]
+s.scores(many[:1])
+s.scores(many, 30)
+check(len(FakeI75.pushed) == 2 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+      any(c[0] == 'text' and c[1] == 'Bot 7' for c in FakeI75.every[-2]),
+      'the scores screen draws inside the budget, and scrolls when there are more than three games')
+pg = web.form_page([], {'zip': '32801', 'ssid': 'Home', 'teams': ['HFD', '<x>'], 'mlb': True, 'teams_for': [['HFD', '<x>'],
+                   True], 'team_ids': [{'id': 538, 'short': 'HFD', 'sport': 12}], 'teams_missed': ['<x> (not found)']})
+check('name="teams"' in pg and 'name="mlb" value="on" checked' in pg and 'Found: HFD' in pg and
+      'Not found: &lt;x&gt; (not found)' in pg, 'the Apps tab has the baseball teams, the major league box, and what was found')
+old_cfg = dict(cfg)
+kept, e = web.read_choice(dict(form_ok, apps_form='1', teams='HFD'), lookup, old_cfg)
+changed, e = web.read_choice(dict(form_ok, apps_form='1', teams='HFD', mlb='on'), lookup, old_cfg)
+check(kept['teams'] == ['HFD'] and kept['team_ids'] == old_cfg['team_ids'] and changed['mlb'] is True and
+      'team_ids' not in changed and web.read_choice(dict(form_ok, teams=', '.join('T%d' % i for i in range(7))),
+                                                    lookup)[0] is None,
+      'teams found before are kept on a save; a change means looking again; more than six are refused')
 
 class FakeQR:
     def __init__(self):
