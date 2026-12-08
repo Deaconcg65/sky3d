@@ -76,7 +76,7 @@ of full, still inside the same budget. The panel test keeps every light at 0.4, 
 
 Never have the USB-C cable and the wall supply plugged in at the same time. The controller takes its power from the
 screw terminals, so with both in, the wall supply and the Mac feed the same 5 volt line against each other. That
-is what damaged board 1's first controller (smoke and a hot USB-C corner, Dec 8). To load files with Thonny: pull
+most likely damaged board 1's first controller (smoke and a hot USB-C corner, Dec 8). To load files with Thonny: pull
 the wall plug first, then plug the Mac's USB-C cable into the controller. The panels stay dark while the Mac powers
 the controller, which is fine. When the files are loaded, quit Thonny, pull the USB-C cable, and only then plug the
 wall supply back in.
