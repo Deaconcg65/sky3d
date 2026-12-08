@@ -484,6 +484,35 @@ def airport_short(name, town=''):
     return n[:BOTTOM_WIDTH + 4]
 
 
+def route_list(got):
+    """The answers from a route service, by callsign, or None when it did not answer with a list. The service sends
+    a list of answers, one for each flight; one that sends the list as a JSON string is read too."""
+    if isinstance(got, (str, bytes)):
+        try:
+            got = json.loads(got)
+        except ValueError:
+            return None
+    if isinstance(got, dict):
+        for k in ('planes', 'routes', 'data'):
+            if isinstance(got.get(k), list):
+                got = got[k]
+                break
+    if not isinstance(got, list):
+        return None
+    out = {}
+    for x in got:
+        if isinstance(x, dict) and isinstance(x.get('callsign'), str):
+            out[x['callsign'].strip().upper()] = x
+    return out
+
+
+def route_host(url):
+    """A route service's short name for the credit screen: adsb.im, adsb.lol."""
+    host = url.split('//', 1)[-1].split('/', 1)[0]
+    parts = host.split('.')
+    return '.'.join(parts[-2:])
+
+
 def route_airports(answer):
     """The airports of a route answer, two to four, each {'code', 'name', 'lat', 'lon'} (lat and lon None when the
     service sent no position), or [] when there is no route worth showing."""
@@ -754,16 +783,14 @@ class Rotation:
     def __init__(self, card_seconds=12, screen_seconds=8, credit_seconds=4):
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
-        self.city_pages = 1         # how many screens the weather cities take: each shows every round
+        self.city_count = 0         # how many weather cities have answered: more than three scroll (city_seconds)
 
     def _plan(self, flights, followed=0):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
         for kind in IDLE:
-            if kind == 'cities':
-                q += [('cities', i, self.screen_seconds) for i in range(max(1, self.city_pages))]
-            else:
-                q.append((kind, 0, self.screen_seconds))
+            secs = city_seconds(self.city_count, self.screen_seconds) if kind == 'cities' else self.screen_seconds
+            q.append((kind, 0, secs))
         self.rounds += 1
         if self.rounds % 10 == 0:
             q.append(('credit', 0, self.credit_seconds))
@@ -771,9 +798,9 @@ class Rotation:
 
     def frame(self, now, flights, have=(), followed=0):
         """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
-        ('forecast', 0), ('cities', page), ('clock', 0) or ('credit', 0). have is which of weather, forecast and
+        ('forecast', 0), ('cities', 0), ('clock', 0) or ('credit', 0). have is which of weather, forecast and
         cities have something to show (True means the weather alone); the clock always does. Each round starts with
-        the followed flights that are in the air; every page of cities shows each round."""
+        the followed flights that are in the air."""
         if have is True:
             have = ('weather',)
         elif not have:
@@ -1018,8 +1045,9 @@ def high_low_text(info):
 
 # Weather around the country: cities the board knows by name, each with its Weather Service station and time zone
 # (for whether it is day there). The owner picks which to show, in order, on the settings page, by name or by ZIP code
-# for anywhere else; without a pick the board shows the first twelve. The local weather always comes first, on its own
-# screens. Each city's weather is asked in turn, three cities show to a screen, and every screen shows each round.
+# for anywhere else, ten at most; without a pick the board shows the first ten. The local weather always comes first, on
+# its own screens. Each city's weather is asked in turn. Three cities fit on the screen; more scroll up slowly, once
+# round the list, and the screen stays up until they have all gone by.
 CITIES = (
     ('New York', 'KLGA', 'America/New_York'), ('Chicago', 'KORD', 'America/Chicago'),
     ('Los Angeles', 'KLAX', 'America/Los_Angeles'), ('Miami', 'KMIA', 'America/New_York'),
@@ -1045,9 +1073,12 @@ CITIES = (
     ('San Francisco', 'KSFO', 'America/Los_Angeles'), ('St. Louis', 'KSTL', 'America/Chicago'),
     ('Tampa', 'KTPA', 'America/New_York'), ('Washington DC', 'KDCA', 'America/New_York'),
 )
-DEFAULT_CITIES = tuple(c[0] for c in CITIES[:12])
-MOST_CITIES = 20
+DEFAULT_CITIES = tuple(c[0] for c in CITIES[:10])
+MOST_CITIES = 10
 CITIES_SHOWN = 3
+CITY_ROW = 21        # lights from one city's line to the next
+CITY_SPEED = 5       # lights a second the list scrolls up: a city goes by about every four seconds
+CITY_PAUSE = 3       # seconds the list holds still at the top before it scrolls, and again when it is back
 
 
 def city_named(name):
@@ -1122,22 +1153,32 @@ def city_reading(obs, utc, zone):
     return t, sky_kind(words, day)
 
 
-def city_pages(count):
-    """How many screens count cities take, three to a screen."""
-    return (count + CITIES_SHOWN - 1) // CITIES_SHOWN
-
-
-def city_page(readings, page, places=None):
-    """The cities for one screen: up to three (name, temperature, picture) from readings (key: (temperature,
-    picture)), in the owner's order (places, or the default cities); page counts up and wraps. [] until any city has
-    answered."""
+def city_rows(readings, places=None):
+    """Every city that has answered, as (name, temperature, picture), in the owner's order (places, or the default
+    cities). readings is key: (temperature, picture). [] until any city has answered."""
     if places is None:
         places = [{'key': c[0], 'name': c[0]} for c in CITIES if c[0] in DEFAULT_CITIES]
-    have = [(p['name'], readings[p['key']][0], readings[p['key']][1]) for p in places if p['key'] in readings]
-    if not have:
-        return []
-    start = (page % city_pages(len(have))) * CITIES_SHOWN
-    return have[start:start + CITIES_SHOWN]
+    return [(p['name'], readings[p['key']][0], readings[p['key']][1]) for p in places if p['key'] in readings]
+
+
+def city_scroll(count, ms):
+    """How far up the cities list has scrolled, in lights, ms thousandths of a second after the screen came up. Three
+    or fewer cities fit and never scroll. More hold still for CITY_PAUSE seconds, then go up CITY_SPEED lights a
+    second, the first city following the last, until the list is back at the top, where it stays."""
+    if count <= CITIES_SHOWN:
+        return 0
+    t = ms / 1000 - CITY_PAUSE
+    if t <= 0:
+        return 0
+    return min(int(t * CITY_SPEED), count * CITY_ROW)
+
+
+def city_seconds(count, screen_seconds):
+    """How long the cities screen stays up: the usual time when they fit, or long enough for the list to go round
+    once and rest at the top again."""
+    if count <= CITIES_SHOWN:
+        return screen_seconds
+    return 2 * CITY_PAUSE + (count * CITY_ROW + CITY_SPEED - 1) // CITY_SPEED
 
 
 # ---------- the owner's settings ----------

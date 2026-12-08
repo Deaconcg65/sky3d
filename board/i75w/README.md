@@ -10,7 +10,7 @@ full-width lines under it that take turns every 3 seconds (see "The two lines un
 and below 12,000 feet, takes over the screen until it has passed and for at least the owner's overhead time.
 
 When no flight is showing, the screens take turns: the weather now (a picture, the temperature, the words for it,
-today's high and low), the next three days, weather in the cities the owner picks (twelve big cities to start, three to a screen, every screen each round), and a
+today's high and low), the next three days, weather in the cities the owner picks (ten big cities to start; three fit on the screen, and more scroll up slowly, once round the list), and a
 big clock with the day and date. How long each flight and each of these screens shows is set on the settings page.
 
 This folder has run only on a computer so far (`tools/board_i75w_test.py`). Nothing here has run on the board yet.
@@ -123,7 +123,7 @@ setup page an empty Wi-Fi password keeps the saved one, so changing the flights 
 They take turns, a pair every 3 seconds: the two airports by name ("San Francisco Intl" and "John F Kennedy Intl"; a
 name too long for the line gives the town); "Departed ~4 hr ago" and "Arriving in ~1.5 hr"; the height with its
 climbing or descending mark and which way it flies how fast ("Flying NE at 251 kt"); the airline's full name and how
-far and which way it is from the board ("2.3 mi NW of you"). With no route known, the airline takes the second line
+far and which way it is from the board ("2.3 mi NW of you"). Routes are asked of adsb.im, and a flight it does not know is asked of ADSB.lol; each answer is kept half an hour. The credit screen, every tenth round, shows how the last route ask went ("adsb.im 4/5", or a refusal's code, or "no answer"), so a board that shows no routes says why. With no route known, the airline takes the second line
 beside the logo and the airport and time turns are skipped. The card time defaults to 12 seconds so all four show.
 
 The aircraft type comes from the free flight networks (adsb.lol and the others send the type code, such as B738).
@@ -138,7 +138,7 @@ such as FlightAware's.
 All from the National Weather Service, which needs no account. The board's own forecast and nearest station are
 looked up from its spot (the ZIP code, or the exact spot below); the reading and forecast are asked every 15 minutes.
 The weather cities are typed on the settings page, in order: any of the names in `logic.CITIES` (each with its
-airport station) or a ZIP code for any town, whose nearest station is looked up once. Up to 20, or none. They are
+airport station) or a ZIP code for any town, whose nearest station is looked up once. Up to 10, or none. They are
 asked in turn, every few seconds at the start until each has answered, then one a minute.
 
 ## Exact spot

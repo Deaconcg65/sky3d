@@ -208,7 +208,8 @@ def request(method, url, data=None, headers=None, timeout=10, redirects=3):
     except Exception:
         sock.close()
         raise
-    if r.status_code in (301, 302, 303, 307, 308) and redirects > 0 and method == 'GET':
+    # 307 and 308 keep the method and body, so a POST follows them too; the others only for GET
+    if redirects > 0 and (r.status_code in (307, 308) or (r.status_code in (301, 302, 303) and method == 'GET')):
         where = r.headers.get('location', '')
         r.close()
         if where.startswith('/'):

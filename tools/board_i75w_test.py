@@ -141,14 +141,20 @@ for t in range(0, 200):
 check(seen[:6] == [('flight', 0), ('weather', 0), ('forecast', 0), ('cities', 0), ('clock', 0), ('flight', 0)],
       'with everything to show: flights, weather now, the next days, the cities, the clock')
 r = logic.Rotation(card_seconds=5, screen_seconds=5)
-r.city_pages = 3
+r.city_count = 10
 seen = []
-for t in range(0, 60):
+for t in range(0, 120):
     f = r.frame(t, [], ('weather', 'cities'))
-    if not seen or seen[-1] != f:
-        seen.append(f)
-check(seen[:6] == [('weather', 0), ('cities', 0), ('cities', 1), ('cities', 2), ('clock', 0), ('weather', 0)],
-      'local weather first, then every screen of cities each round, then the clock')
+    if not seen or seen[-1][0] != f:
+        seen.append((f, t))
+check([f for f, t in seen[:4]] == [('weather', 0), ('cities', 0), ('clock', 0), ('weather', 0)] and
+      seen[2][1] - seen[1][1] == logic.city_seconds(10, 5) == 48,
+      'local weather first, then the cities, which stay up while ten of them scroll by, then the clock')
+check(logic.city_seconds(3, 8) == 8 and logic.city_seconds(0, 8) == 8, 'three cities or fewer show for the usual time')
+check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 5 and
+      logic.city_scroll(10, 7200) == 21 and logic.city_scroll(10, 999999) == 210 and
+      logic.city_scroll(4, (logic.CITY_PAUSE + 1) * 1000) < logic.city_scroll(4, (logic.CITY_PAUSE + 2) * 1000),
+      'more than three cities hold still at the top, then scroll up five lights a second, once round the list')
 spots = [logic.ball_spot(i) for i in range(logic.WAIT_STEPS)]
 check(len(set(spots)) == logic.WAIT_STEPS and logic.ball_spot(logic.WAIT_STEPS) == spots[0] and
       all(0 <= x - 1 and x + 1 < 40 and 0 <= y - 1 and y + 1 < 40 for x, y, _ in spots),
@@ -231,23 +237,23 @@ check(logic.city_reading(obs, noon, 'America/Los_Angeles') == (72, 'partly') and
                          'America/New_York') == (72, 'moon') and logic.city_reading(None, noon, ny) is None,
       'a city reading: its temperature and picture, a moon after dark there')
 readings = {'New York': (40, 'sun'), 'Miami': (80, 'sun'), 'Denver': (30, 'snow'), 'Seattle': (45, 'rain')}
-check(logic.city_page(readings, 0) == [('New York', 40, 'sun'), ('Miami', 80, 'sun'), ('Denver', 30, 'snow')] and
-      logic.city_page(readings, 1) == [('Seattle', 45, 'rain')] and logic.city_page(readings, 2) ==
-      logic.city_page(readings, 0) and logic.city_page({}, 3) == [], 'the cities, three to a screen, in turn')
+check(logic.city_rows(readings) == [('New York', 40, 'sun'), ('Miami', 80, 'sun'), ('Denver', 30, 'snow'),
+                                    ('Seattle', 45, 'rain')] and logic.city_rows({}) == [],
+      'the cities that have answered, in order')
 zips_known = {'06896': (41.30, -73.38), '32801': (28.54, -81.38)}
 picked, err = logic.read_cities('Denver, 06896\nnew york; st louis, Denver', zips_known.get)
 check(picked == ['Denver', '06896', 'New York', 'St. Louis'] and not err,
       'weather cities are read in order, by name in any case or by ZIP, without repeats')
 check(logic.read_cities('', zips_known.get) == ([], '') and logic.read_cities('Gotham', zips_known.get)[0] is None
       and logic.read_cities('99999', zips_known.get)[0] is None and
-      logic.read_cities(', '.join(c[0] for c in logic.CITIES[:21]), zips_known.get)[0] is None,
-      'none is allowed; an unknown city, an unknown ZIP or more than twenty is refused')
-check(logic.city_list({}) == list(logic.DEFAULT_CITIES) and len(logic.DEFAULT_CITIES) == 12 and
+      logic.read_cities(', '.join(c[0] for c in logic.CITIES[:11]), zips_known.get)[0] is None and
+      logic.read_cities(', '.join(c[0] for c in logic.CITIES[:10]), zips_known.get)[0] is not None,
+      'none is allowed; an unknown city, an unknown ZIP or more than ten is refused')
+check(logic.city_list({}) == list(logic.DEFAULT_CITIES) and len(logic.DEFAULT_CITIES) == 10 and
       logic.city_list({'cities': []}) == [] and logic.city_list({'cities': ['Denver', 'bad', '06896']}) ==
-      ['Denver', '06896'], 'without a pick the board shows the twelve it always has')
+      ['Denver', '06896'], 'without a pick the board shows ten big cities')
 pl = logic.city_places(['Tampa'], zips_known.get)
-check(logic.city_page({'Tampa': (77, 'sun')}, 0, pl) == [('Tampa', 77, 'sun')] and logic.city_pages(1) == 1 and
-      logic.city_pages(4) == 2 and logic.city_pages(0) == 0, 'one city makes one screen, four make two')
+check(logic.city_rows({'Tampa': (77, 'sun')}, pl) == [('Tampa', 77, 'sun')], 'one picked city shows on its own')
 check(len(logic.CITIES) == len(set(c[0] for c in logic.CITIES)) and
       all(c[1].isalpha() and c[1].isupper() and len(c[1]) == 4 for c in logic.CITIES) and
       all(logic.zone_rule(c[2]) == logic.ZONES[c[2]] for c in logic.CITIES), 'every city has its station and zone')
@@ -1310,6 +1316,12 @@ for name, mod in (('sky/http.py', httpmod), ('sky/updater.py', updater)):
     using(lambda h, req: http_answer('200 OK', b'{"ok": 1}'))
     mod.request('POST', 'https://h/api/0/routeset', '{"planes": []}', {'Content-Type': 'application/json'})
     check(sent[-1].sent.endswith(b'Content-Length: 14\r\n\r\n{"planes": []}'), name + ': sends a body with its length')
+    answers = iter([b'HTTP/1.1 308 Permanent Redirect\r\nLocation: /api/0/routeset/\r\nContent-Length: 0\r\n\r\n',
+                    http_answer('200 OK', b'[]')])
+    using(lambda h, req: next(answers))
+    r = mod.request('POST', 'https://h/api/0/routeset', '{"planes": []}', {'Content-Type': 'application/json'})
+    check(r.status_code == 200 and sent[-1].sent.startswith(b'POST /api/0/routeset/ HTTP/1.1') and
+          sent[-1].sent.endswith(b'{"planes": []}'), name + ': a POST follows a 307 or 308 redirect with its body')
     using(lambda h, req: http_answer('200 OK', b'0123456789')[:-4])
     r = mod.request('GET', 'https://h/x')
     try:
@@ -1829,6 +1841,42 @@ nt.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4)])
 check(nt.leg(dict(plane(), flight='DAL1234'))['codes'] == 'MCO-ATL' and nt.leg(dict(plane(), flight='UAL9')) is None,
       'routes are kept with their airports, and a flight with none has no leg')
 
+# routes on the board (December 8: commercial flights showed no route on the rebuilt board)
+check(logic.route_list(json.dumps([{'callsign': 'dal1234 ', '_airports': []}])) == {'DAL1234': {'callsign': 'dal1234 ',
+      '_airports': []}} and logic.route_list({'planes': [{'callsign': 'X1'}]}) == {'X1': {'callsign': 'X1'}} and
+      logic.route_list('not json') is None and logic.route_list(None) is None and logic.route_list(5) is None,
+      'a route answer is read as a list, as a JSON string or wrapped, and callsigns are matched trimmed')
+check(logic.route_host('https://api.adsb.lol/api/0/routeset') == 'adsb.lol' and
+      logic.route_host('https://adsb.im/api/0/routeset') == 'adsb.im', 'route services go by short names')
+route_asks = []
+
+
+def routes_split(method, url, data=None, headers=None, timeout=None):
+    route_asks.append((url, json.loads(data), timeout))
+    if 'adsb.im' in url:
+        return FakeResponse(200, json.dumps([{'callsign': 'DAL1234', '_airports': ans['_airports']},
+                                             {'callsign': 'UAL77', 'airport_codes': 'unknown', '_airports': []}]).encode())
+    return FakeResponse(200, json.dumps([{'callsign': 'UAL77', '_airports': [{'iata': 'EWR'}, {'iata': 'DEN'}]}]).encode())
+
+
+netmod.http.request = routes_split
+nr = netmod.Net()
+nr.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4), dict(plane(), flight='UAL77', lat=40.0, lon=-74.0),
+               dict(plane(), flight='N12345', lat=40.0, lon=-74.0), dict(plane(), flight='DAL9', lat=None, lon=None)])
+check(len(route_asks) == 2 and [w['callsign'] for w in route_asks[0][1]['planes']] == ['DAL1234', 'UAL77'] and
+      [w['callsign'] for w in route_asks[1][1]['planes']] == ['UAL77'] and
+      all(set(w) == {'callsign', 'lat', 'lng'} for u, b, t in route_asks for w in b['planes']),
+      'only airline flights with a position are asked, and one the first service does not know is asked of the next')
+check(nr.leg(dict(plane(), flight='DAL1234'))['codes'] == 'MCO-ATL' and nr.leg(dict(plane(), flight='UAL77'))['codes']
+      == 'EWR-DEN' and nr.route_note == 'adsb.im 1/2, adsb.lol 1/1', 'both services fill in routes, and the note says so')
+check(route_asks[0][2] == netmod.ROUTE_TIMEOUT >= 10, 'the route services get longer to answer than a flight list')
+route_asks.clear()
+netmod.http.request = lambda *a, **k: FakeResponse(403, b'no')
+nq = netmod.Net()
+nq.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4)])
+check(nq.routes == {} and nq.route_note == 'adsb.im 403, adsb.lol 403',
+      'when no service answers nothing is kept, so the next minute asks again, and the note gives the codes')
+
 good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'follow': 'DL1234, ua455'},
                             lookup)
 check(good and good['follow'] == ['DAL1234', 'UAL455'] and not err, 'the setup page takes flights to follow')
@@ -2108,6 +2156,20 @@ check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next three d
 s.cities([('Los Angeles', 102, 'sun'), ('New York', -5, 'snow'), ('Las Vegas', 75, 'moon')])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('Los Angeles' in texts and '-5F' in texts and not s.g.off, 'three cities with their temperatures')
+ten = [(c[0], 50 + i, 'sun') for i, c in enumerate(logic.CITIES[:10])]
+s.cities(ten, 0)
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check(texts.count('New York') == 1 and 'Los Angeles' in texts and 'Miami' not in texts and not s.g.off,
+      'ten cities start with the first three on the screen')
+s.cities(ten, 30)
+ys = {c[1]: c[3] for c in s.g.calls if c[0] == 'text'}
+check('New York' not in ys and 'Chicago' in ys and 'Atlanta' in ys and ys['Chicago'] < ys['Los Angeles'] < 64,
+      'scrolled up, the first city has gone off the top and the next ones have come up')
+s.cities(ten, 9 * logic.CITY_ROW)
+ys = {c[1]: c[3] for c in s.g.calls if c[0] == 'text'}
+check('Phoenix' in ys and 'New York' in ys and ys['Phoenix'] < ys['New York'] and 'Chicago' in ys,
+      'after the last city the first comes round again')
+s.g.off = []   # a scrolling city half off the edge is meant: the panel's own drawing clips it
 s.clock('12:59 PM', 'Wednesday, September 30')
 check(not s.g.off, 'the longest day and date still fits under the clock')
 
@@ -2195,7 +2257,7 @@ check(wx_asked[:3] == ['https://api.weather.gov/points/28.5400,-81.3800',
                        'https://api.weather.gov/gridpoints/MLB/26,68/stations',
                        'https://api.weather.gov/stations/KORL/observations/latest'] and '32801' in got
       and mine[0]['station'] == 'KORL', 'a city typed as a ZIP code has its station looked up once, then its weather')
-check(logic.city_page(got, 0, mine) == [('32801', 72, 'partly')], 'its screen uses the name it found, or the ZIP')
+check(logic.city_rows(got, mine) == [('32801', 72, 'partly')], 'its screen uses the name it found, or the ZIP')
 check(nt.city_weather([]) == {}, 'no weather cities: nothing to ask')
 check(nt.address() == '' or isinstance(nt.address(), str), 'the board says its address when it has one')
 

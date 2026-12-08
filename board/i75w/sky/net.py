@@ -33,6 +33,7 @@ BUSY_WAIT = 120             # one that answers 429 (too many requests) this long
 CITY_EVERY = 60             # seconds between asks for one city's weather, in turn
 CITY_FIRST = 6              # at the start, until every city has answered once (three tries each at most)
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
+ROUTE_TIMEOUT = 12   # seconds: the route answer is slower than a flight list, and a TLS start takes the board a while
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
 
@@ -61,7 +62,8 @@ class Net:
         self.resting = [0] * len(NETWORKS)   # when each network may be asked again after refusing the board
         self.status, self.wait = 0, 0        # the last answer's code, and how long it asked the board to wait
         self.source = ''
-        self.routes = {}            # callsign: (route codes, route towns, when to ask again)
+        self.routes = {}  # callsign: (route airports from logic.route_airports, when to ask again)
+        self.route_note = 'not asked yet'   # how the last route ask went (ask_routes)
         self.followed = {}          # callsign: (the flight, or None when it is not in the air, when last heard)
         self.follow_turn, self.follow_asked = 0, -999
         self.routes_asked = -999
@@ -261,7 +263,9 @@ class Net:
 
     def ask_routes(self, planes):
         """Ask the route services where a few of the flights on the screen are going, at most once a minute. Only
-        the callsign and position are sent. Answers are kept for half an hour."""
+        the callsign and position are sent. A flight the first service does not know is asked of the next. Answers
+        are kept for half an hour, a flight neither knows for ten minutes. route_note says how the last ask went,
+        for the credit screen."""
         now = seconds()
         if now - self.routes_asked < 60:
             return
@@ -270,22 +274,36 @@ class Net:
         want = []
         for p in planes:
             cs = p['flight']
-            if logic.airline_of(p) and cs not in self.routes and len(want) < 5:
+            if (logic.airline_of(p) and cs not in self.routes and len(want) < 5 and
+                    isinstance(p.get('lat'), (int, float)) and isinstance(p.get('lon'), (int, float))):
                 want.append({'callsign': cs, 'lat': p['lat'], 'lng': p['lon']})
         if not want:
             return
         self.routes_asked = now
+        notes, answered = [], False
         for url in ROUTES:
-            got = self.post_json(url, {'planes': want})
-            if isinstance(got, list):
-                answers = {}
-                for x in got:
-                    if isinstance(x, dict) and isinstance(x.get('callsign'), str):
-                        answers[x['callsign']] = x
-                for w in want:
-                    a = answers.get(w['callsign'])
-                    self.routes[w['callsign']] = (logic.route_airports(a), now + 1800)
-                return
+            got = self.post_json(url, {'planes': want}, timeout=ROUTE_TIMEOUT)
+            got = logic.route_list(got)
+            name = logic.route_host(url)
+            if got is None:
+                notes.append(name + (' ' + str(self.status) if self.status else ' no answer'))
+                continue
+            answered = True
+            left = []
+            for w in want:
+                found = logic.route_airports(got.get(w['callsign']))
+                if found:
+                    self.routes[w['callsign']] = (found, now + 1800)
+                else:
+                    left.append(w)
+            notes.append('%s %d/%d' % (name, len(want) - len(left), len(want)))
+            want = left
+            if not want:
+                break
+        if answered:
+            for w in want:
+                self.routes[w['callsign']] = ([], now + 600)
+        self.route_note = ', '.join(notes)[:40]
 
     # ---------- an exact spot ----------
 

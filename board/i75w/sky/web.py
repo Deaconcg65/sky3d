@@ -129,7 +129,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '</div><div class="row">' +
               _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
                       logic.SCREEN_LIMITS, 'seconds each') +
-              '</div><label for="cities">Weather cities, in the order to show them</label>'
+              '</div><label for="cities">Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>'
               '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
               val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
               '<p class="small">Your own weather always shows first. Then these, three to a screen. Separate them '

@@ -446,13 +446,21 @@ class Screen:
         self._finish()
 
     @budget
-    def cities(self, rows):
-        """Weather around the country: up to three cities, each a picture, the city and its temperature."""
-        key = ('u', tuple(rows))
+    def cities(self, rows, offset=0):
+        """Weather around the country: each city a picture, its name and its temperature, three to the screen. With
+        more, offset (logic.city_scroll) is how far the list has scrolled up; the first city follows the last."""
+        key = ('u', tuple(rows), offset)
         if not self._start(key):
             return
-        for i, (name, temp, kind) in enumerate(rows[:3]):
-            y = 1 + i * 21
+        n = len(rows)
+        spots = [(i, 1 + i * logic.CITY_ROW - offset) for i in range(n)]
+        if n > logic.CITIES_SHOWN:
+            spots += [(i, y + n * logic.CITY_ROW) for i, y in spots]
+        self.g.set_font('bitmap8')
+        for i, y in spots:
+            if y <= -logic.CITY_ROW or y >= HEIGHT:
+                continue
+            name, temp, kind = rows[i]
             if kind:
                 self.icon(kind, 2, y + 2, 16)
             t = '%dF' % temp

@@ -24,6 +24,19 @@ STARTUP_ADDRESS = 60        # how long it shows once the board has joined the Wi
 STARTUP_CODE = 45           # and how much of that is the code
 
 
+def ms():
+    """A clock in thousandths of a second, for smooth scrolling (the board's ticks; whole seconds elsewhere)."""
+    if hasattr(time, 'ticks_ms'):
+        return time.ticks_ms()
+    return int(time.time() * 1000)
+
+
+def ms_since(start):
+    if hasattr(time, 'ticks_diff'):
+        return time.ticks_diff(time.ticks_ms(), start)
+    return ms() - start
+
+
 def wrap(text, width=20, most=3):
     """Words split into lines of about width letters, for the full-width pages."""
     lines, now = [], ''
@@ -98,7 +111,8 @@ planes, planes_at = [], -999
 weather, weather_at = None, -999
 cities = {}
 places = logic.city_places(logic.city_list(config), store.zip_place)
-turns.city_pages = logic.city_pages(len(places))
+turns.city_count = 0
+city_from = None     # when the cities screen came up, in thousandths of a second, for its scroll
 
 
 def open_server():
@@ -178,7 +192,8 @@ while True:
             if w is not None:
                 weather = w
         cities = net.city_weather(places)
-        turns.city_pages = max(1, logic.city_pages(len(cities)))
+        city_list = logic.city_rows(cities, places)
+        turns.city_count = len(city_list)
         if now >= update_at:
             update_at = now + UPDATE_EVERY
             gc.collect()
@@ -197,6 +212,7 @@ while True:
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
         net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
+        on_cities = False
         if now < address_until:
             show_address(0 if now < code_until else 1)
         elif over:
@@ -227,9 +243,12 @@ while True:
             elif kind == 'forecast':
                 screen.forecast(weather['days'])
             elif kind == 'cities':
-                screen.cities(logic.city_page(cities, i, places))
+                on_cities = True
+                if city_from is None:
+                    city_from = ms()
+                screen.cities(city_list, logic.city_scroll(len(city_list), ms_since(city_from)))
             elif kind == 'credit':
-                screen.page('Flights from', [net.source or 'free networks'], GREY, GREY)
+                screen.page('Flights from', [net.source or 'free networks', 'Routes from', net.route_note], GREY, GREY)
             else:
                 if utc is None:
                     screen.waiting('Waiting for', 'the time')
@@ -237,6 +256,8 @@ while True:
                 else:
                     a, b = logic.clock_lines(utc, net.zone)
                     screen.clock(a, b)
+        if not on_cities:
+            city_from = None
         if trial_open and now - started >= HEALTHY:
             updater.update_worked()
             trial_open = False
