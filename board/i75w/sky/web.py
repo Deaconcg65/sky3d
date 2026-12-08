@@ -5,14 +5,14 @@
 from sky import logic
 
 MOST_HEADERS = 2048
-MOST_BODY = 2048
+MOST_BODY = 4096
 NAME = 'skypuppy3d'                 # the board's name on the home network: http://skypuppy3d.local
 SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
 
 STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:20px;background:#0b1320;'
          'color:#e8eef7}h1{font-size:22px;margin:0 0 6px}p,li{color:#9fb0c8;line-height:1.4}label{display:block;'
-         'margin:16px 0 6px;font-weight:600}input,select{width:100%;box-sizing:border-box;font-size:18px;padding:10px;'
+         'margin:16px 0 6px;font-weight:600}input,select,textarea{width:100%;box-sizing:border-box;font-size:18px;padding:10px;'
          'border-radius:8px;border:1px solid #33445c;background:#111c2e;color:#e8eef7}button{margin-top:22px;'
          'width:100%;font-size:18px;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff}'
          '.err{background:#4a1d1d;color:#ffd7d7;padding:10px;border-radius:8px}.small{font-size:13px}'
@@ -66,8 +66,23 @@ def _number(field, label, value, limits, unit):
                                                                       limits[1], unit))
 
 
+def spot_note(old):
+    """A line under the exact spot box saying which spot the board uses now."""
+    if old.get('exact') and isinstance(old.get('lat'), (int, float)) and isinstance(old.get('lon'), (int, float)):
+        return 'The board uses this exact spot: %.4f, %.4f.' % (old['lat'], old['lon'])
+    if old.get('look_up'):
+        return ('The board looks this address up the next time it starts on your Wi-Fi. Until then it uses the '
+                'middle of the ZIP code.')
+    if old.get('spot_missed'):
+        return ("The board couldn't find that address near the ZIP code, so it uses the middle of the ZIP code. "
+                'Check the address, or type latitude and longitude instead.')
+    return ('Without it the board uses the middle of the ZIP code. An address is looked up once with the US Census '
+            'Bureau, then only the spot is kept.')
+
+
 def form_page(networks, old=None, error='', home=False, token='', typed=None):
-    """The settings page, in three tabs. Flights: the ZIP code where the board hangs, how far out to show flights,
+    """The settings page, in three tabs. Flights: the ZIP code where the board hangs and, if wanted, an exact spot
+    (a street address or latitude and longitude), how far out to show flights,
     how long a flight overhead stays and how long each screen shows, up to three flights to follow wherever they
     are, and a house antenna's address. Wi-Fi: the home network (picked from the networks the board can hear, or
     typed) and its password; an empty password keeps the saved one. Help: how to get back to this page later.
@@ -97,7 +112,11 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     # ---- Flights ----
     inner += ('<div class="pane p1"><label for="zip">ZIP code where the board is</label>'
               '<input id="zip" name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" value="' +
-              val('zip', old.get('zip', '')) + '"><div class="row">' +
+              val('zip', old.get('zip', '')) + '">'
+              '<label for="spot">Exact spot (optional): street address, or latitude, longitude</label>'
+              '<input id="spot" name="spot" maxlength="100" placeholder="12 Main St, Redding CT  or  41.3012, -73.3834" '
+              'value="' + val('spot', old.get('spot', '')) + '" autocomplete="off">'
+              '<p class="small">' + spot_note(old) + '</p><div class="row">' +
               _number('range', 'Show flights within', val('range', str(nums['range_miles'])), logic.RANGE_MILES,
                       'miles') +
               _number('planes', 'Flights to show', val('planes', str(nums['max_planes'])), logic.PLANES_LIMITS,
@@ -110,7 +129,13 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '</div><div class="row">' +
               _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
                       logic.SCREEN_LIMITS, 'seconds each') +
-              '</div><label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
+              '</div><label for="cities">Weather cities, in the order to show them</label>'
+              '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
+              val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
+              '<p class="small">Your own weather always shows first. Then these, three to a screen. Separate them '
+              'with commas, put them in any order, and leave the box empty for none. Type a ZIP code for any town, '
+              'or one of these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>'
+              '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
               '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
               val('follow', follow) + '" autocapitalize="characters" autocomplete="off">'
               '<p class="small">The board shows these wherever they are while they fly. For a flight run by a '
@@ -176,6 +201,7 @@ def read_choice(fields, zip_lookup, old=None):
         password = old['password']
     follow, follow_error = logic.follow_list(fields.get('follow'))
     zipcode = (fields.get('zip') or '').strip()
+    cities, cities_error = logic.read_cities(fields.get('cities'), zip_lookup)
     antenna = logic.antenna_address(fields.get('antenna'))
     numbers, number_error = logic.read_settings(fields)
     if not ssid or len(ssid.encode('utf-8')) > 32:
@@ -185,14 +211,37 @@ def read_choice(fields, zip_lookup, old=None):
     place = zip_lookup(zipcode)
     if place is None:
         return None, 'That ZIP code is not one the board knows. Type the five digits of the ZIP where it hangs.'
+    spot_kind, spot = logic.read_spot(fields.get('spot'))
+    if spot_kind == 'bad':
+        return None, spot
+    if spot_kind == 'latlon' and not logic.near_zip(spot, place):
+        return None, ('That latitude and longitude is more than %d miles from ZIP %s. Check it: in the US, longitude '
+                      'starts with a minus sign.' % (logic.SPOT_MILES, zipcode))
     if antenna is None:
         return None, 'The antenna address should look like 192.168.1.20, on your home network.'
     if follow_error:
         return None, follow_error
+    if cities_error:
+        return None, cities_error
     if number_error:
         return None, number_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
+    if 'cities' in fields:
+        choice['cities'] = cities
+    elif isinstance(old.get('cities'), list):
+        choice['cities'] = old['cities']
+    typed = ' '.join((fields.get('spot') or '').split())
+    if spot_kind:
+        choice['spot'] = typed
+    if spot_kind == 'latlon':
+        choice['lat'], choice['lon'], choice['exact'] = spot[0], spot[1], True
+    elif spot_kind == 'address':
+        if (typed == old.get('spot') and zipcode == old.get('zip') and old.get('exact')
+                and isinstance(old.get('lat'), (int, float)) and isinstance(old.get('lon'), (int, float))):
+            choice['lat'], choice['lon'], choice['exact'] = old['lat'], old['lon'], True   # found before: keep it
+        else:
+            choice['look_up'] = spot     # looked up once the board is on the internet (app.py)
     choice.update(numbers)
     return choice, ''
 

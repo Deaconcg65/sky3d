@@ -138,9 +138,17 @@ for t in range(0, 200):
     f = r.frame(t, two[:1], ('weather', 'forecast', 'cities'))
     if not seen or seen[-1] != f:
         seen.append(f)
-check(seen[:6] == [('flight', 0), ('weather', 0), ('forecast', 0), ('cities', 0), ('clock', 0), ('flight', 0)] and
-      ('cities', 1) in seen and ('cities', 2) in seen,
-      'with everything to show: flights, weather now, the next days, the cities (a new page each round), the clock')
+check(seen[:6] == [('flight', 0), ('weather', 0), ('forecast', 0), ('cities', 0), ('clock', 0), ('flight', 0)],
+      'with everything to show: flights, weather now, the next days, the cities, the clock')
+r = logic.Rotation(card_seconds=5, screen_seconds=5)
+r.city_pages = 3
+seen = []
+for t in range(0, 60):
+    f = r.frame(t, [], ('weather', 'cities'))
+    if not seen or seen[-1] != f:
+        seen.append(f)
+check(seen[:6] == [('weather', 0), ('cities', 0), ('cities', 1), ('cities', 2), ('clock', 0), ('weather', 0)],
+      'local weather first, then every screen of cities each round, then the clock')
 spots = [logic.ball_spot(i) for i in range(logic.WAIT_STEPS)]
 check(len(set(spots)) == logic.WAIT_STEPS and logic.ball_spot(logic.WAIT_STEPS) == spots[0] and
       all(0 <= x - 1 and x + 1 < 40 and 0 <= y - 1 and y + 1 < 40 for x, y, _ in spots),
@@ -226,6 +234,20 @@ readings = {'New York': (40, 'sun'), 'Miami': (80, 'sun'), 'Denver': (30, 'snow'
 check(logic.city_page(readings, 0) == [('New York', 40, 'sun'), ('Miami', 80, 'sun'), ('Denver', 30, 'snow')] and
       logic.city_page(readings, 1) == [('Seattle', 45, 'rain')] and logic.city_page(readings, 2) ==
       logic.city_page(readings, 0) and logic.city_page({}, 3) == [], 'the cities, three to a screen, in turn')
+zips_known = {'06896': (41.30, -73.38), '32801': (28.54, -81.38)}
+picked, err = logic.read_cities('Denver, 06896\nnew york; st louis, Denver', zips_known.get)
+check(picked == ['Denver', '06896', 'New York', 'St. Louis'] and not err,
+      'weather cities are read in order, by name in any case or by ZIP, without repeats')
+check(logic.read_cities('', zips_known.get) == ([], '') and logic.read_cities('Gotham', zips_known.get)[0] is None
+      and logic.read_cities('99999', zips_known.get)[0] is None and
+      logic.read_cities(', '.join(c[0] for c in logic.CITIES[:21]), zips_known.get)[0] is None,
+      'none is allowed; an unknown city, an unknown ZIP or more than twenty is refused')
+check(logic.city_list({}) == list(logic.DEFAULT_CITIES) and len(logic.DEFAULT_CITIES) == 12 and
+      logic.city_list({'cities': []}) == [] and logic.city_list({'cities': ['Denver', 'bad', '06896']}) ==
+      ['Denver', '06896'], 'without a pick the board shows the twelve it always has')
+pl = logic.city_places(['Tampa'], zips_known.get)
+check(logic.city_page({'Tampa': (77, 'sun')}, 0, pl) == [('Tampa', 77, 'sun')] and logic.city_pages(1) == 1 and
+      logic.city_pages(4) == 2 and logic.city_pages(0) == 0, 'one city makes one screen, four make two')
 check(len(logic.CITIES) == len(set(c[0] for c in logic.CITIES)) and
       all(c[1].isalpha() and c[1].isupper() and len(c[1]) == 4 for c in logic.CITIES) and
       all(logic.zone_rule(c[2]) == logic.ZONES[c[2]] for c in logic.CITIES), 'every city has its station and zone')
@@ -717,6 +739,47 @@ def lookup(z):
     return (28.54, -81.38) if z == '32801' else None
 
 
+# ---------- an exact spot: latitude and longitude or a street address ----------
+check(logic.read_spot('') == ('', None) and logic.read_spot('28.5501, -81.3702') == ('latlon', (28.5501, -81.3702))
+      and logic.read_spot('28.5501 N 81.3702 W') == ('latlon', (28.5501, -81.3702))
+      and logic.read_spot('28.5501N, 81.3702W') == ('latlon', (28.5501, -81.3702)),
+      'latitude and longitude are read with a minus sign or with N, S, E and W')
+check(logic.read_spot('12 Main St, Orlando FL') == ('address', '12 Main St, Orlando FL') and
+      logic.read_spot('91, 200')[0] == 'bad' and logic.read_spot('Main St')[0] == 'bad' and
+      logic.read_spot('1 2 3')[0] == 'bad', 'an address needs a number; numbers out of range are refused')
+check(logic.address_url('12 Main St, Orlando FL & 5#') == logic.GEOCODER + '12+Main+St%2C+Orlando+FL+%26+5%23' and
+      logic.GEOCODER.startswith('https://geocoding.geo.census.gov/'), 'an address is asked of the Census Bureau, made safe')
+census = {'result': {'addressMatches': [{'coordinates': {'x': -81.3702, 'y': 28.5501},
+                                          'matchedAddress': '12 MAIN ST, ORLANDO, FL, 32801'}]}}
+check(logic.address_place(census) == (28.5501, -81.3702) and logic.address_place({'result': {'addressMatches': []}})
+      is None and logic.address_place({}) is None, 'the Census answer gives latitude (y) and longitude (x), or none')
+check(logic.near_zip((28.55, -81.37), (28.54, -81.38)) and not logic.near_zip((28.55, 81.37), (28.54, -81.38)),
+      'a spot must be near the ZIP code (a missing minus sign is caught)')
+form_ok = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
+g, e = web.read_choice(dict(form_ok, spot='28.5501, -81.3702'), lookup)
+check(g and g['lat'] == 28.5501 and g['lon'] == -81.3702 and g['exact'] and g['spot'] == '28.5501, -81.3702'
+      and 'look_up' not in g, 'typed latitude and longitude are used as the board\'s spot')
+g, e = web.read_choice(dict(form_ok, spot='28.5501, 81.3702'), lookup)
+check(g is None and 'minus sign' in e, 'a spot far from the ZIP code is refused with a hint')
+g, e = web.read_choice(dict(form_ok, spot=' 12 Main St,  Orlando FL '), lookup)
+check(g and g['lat'] == 28.54 and g['look_up'] == '12 Main St, Orlando FL' and not g.get('exact'),
+      'an address keeps the ZIP\'s middle until the board looks it up')
+old_found = dict(g, lat=28.5501, lon=-81.3702, exact=True)
+old_found.pop('look_up')
+g2, _ = web.read_choice(dict(form_ok, spot='12 Main St, Orlando FL'), lookup, old_found)
+check(g2['lat'] == 28.5501 and g2['exact'] and 'look_up' not in g2, 'an address already found is not looked up again')
+g3, _ = web.read_choice(dict(form_ok, spot=''), lookup, old_found)
+check(g3['lat'] == 28.54 and 'spot' not in g3 and not g3.get('exact'), 'clearing the spot goes back to the ZIP')
+check(web.read_choice(dict(form_ok, spot='Main St'), lookup)[0] is None, 'an address with no number is refused')
+pg = web.form_page([], old_found)
+check('name="spot"' in pg and '28.5501, -81.3702' in pg and '12 Main St, Orlando FL' in pg,
+      'the settings page shows the exact spot box and the spot in use')
+check('name="cities"' in pg and 'New York, Chicago' in pg and 'Washington DC' in pg,
+      'the settings page lists the weather cities, the twelve by default, and the names it knows')
+g4, e4 = web.read_choice(dict(form_ok, cities='Denver\r\n32801'), lookup)
+check(g4 and g4['cities'] == ['Denver', '32801'], 'weather cities typed on the page are saved in order')
+check(web.read_choice(dict(form_ok, cities='Gotham'), lookup)[0] is None, 'an unknown weather city is refused')
+check('cities' not in web.read_choice(form_ok, lookup)[0], 'a form without the box leaves the cities as they were')
 good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801'}, lookup)
 check(good and good['ssid'] == 'Home' and good['lat'] == 28.54 and good['fresh'] and not err, 'a good form is taken')
 check(web.read_choice({'ssid': ' Typed ', 'pick': 'Home', 'password': '', 'zip': '32801'}, lookup)[0]['ssid'] ==
@@ -2115,12 +2178,25 @@ check(wx_asked[-1].endswith('/9'), 'and for 10 miles unless set otherwise')
 w = nt.weather(28.54, -81.38)
 check(w and w['temp'] == 72 and w['high'] == 81 and w['days'][0][0] == 'Sat', 'the weather screens\' readings')
 wx_asked.clear()
-got = nt.city_weather()
-again = nt.city_weather()
+default_places = logic.city_places(logic.city_list({}), lambda z: None)
+got = nt.city_weather(default_places)
+again = nt.city_weather(default_places)
 check(wx_asked == ['https://api.weather.gov/stations/KLGA/observations/latest'] and got == {'New York': (72, 'partly')}
-      and again == got, 'one city a minute, in turn, starting with New York')
-nt.city_asked -= netmod.CITY_EVERY
-check('Chicago' in nt.city_weather() and wx_asked[-1].endswith('/KORD/observations/latest'), 'then the next city')
+      and again == got, 'one city at a time, in turn, starting with New York')
+nt.city_asked -= netmod.CITY_FIRST
+check('Chicago' in nt.city_weather(default_places) and wx_asked[-1].endswith('/KORD/observations/latest'),
+      'then the next city, a few seconds later while some have not answered yet')
+nt.cities.clear()
+wx_asked.clear()
+mine = logic.city_places(['32801', 'Denver'], lambda z: (28.54, -81.38) if z == '32801' else None)
+nt.city_turn, nt.city_asked = 0, -999
+got = nt.city_weather(mine)
+check(wx_asked[:3] == ['https://api.weather.gov/points/28.5400,-81.3800',
+                       'https://api.weather.gov/gridpoints/MLB/26,68/stations',
+                       'https://api.weather.gov/stations/KORL/observations/latest'] and '32801' in got
+      and mine[0]['station'] == 'KORL', 'a city typed as a ZIP code has its station looked up once, then its weather')
+check(logic.city_page(got, 0, mine) == [('32801', 72, 'partly')], 'its screen uses the name it found, or the ZIP')
+check(nt.city_weather([]) == {}, 'no weather cities: nothing to ask')
 check(nt.address() == '' or isinstance(nt.address(), str), 'the board says its address when it has one')
 
 # ---------- the board program, run on a pretend board ----------
@@ -2272,7 +2348,7 @@ class SavePhone(PhoneSock):
 
 overhead_now.append({'hex': 'a1b2c3', 'flight': 'DAL1234 ', 'alt_baro': 3000, 'baro_rate': 900, 'gs': 180,
                      'track': 90, 'lat': 28.55, 'lon': -81.38, 't': 'B738'})
-texts, saved, how = run_app(40, cfg)
+texts, saved, how = run_app(100, cfg)
 flat = [t for frame in texts for t in frame]
 check(how == 'steps done' and 'DL1234' in flat and 'Delta' in flat and '3,000 ft' in flat and
       any(t.startswith('Flying E at 180 kt') for t in flat) and any(' mi ' in t and 'of you' in t for t in flat) and
@@ -2283,6 +2359,40 @@ phone_save = SavePhone(phone_get)
 texts, saved, how = run_app(60, cfg, phones={20: phone_get, 25: phone_save})
 check(how == 'reset' and saved and saved[0]['range_miles'] == 12 and saved[0]['password'] == 'savedpass1' and
       b'Saved' in phone_save.out, 'a save from the phone is kept and the board restarts with it')
+
+texts, saved, how = run_app(70, cfg)
+_app = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+_code = int(re.search(r'^STARTUP_CODE = (\d+)', _app, re.M).group(1))
+_words = [i for i, frame in enumerate(texts) if 'same Wi-Fi, open' in frame]
+_setup = open(os.path.join(ROOT, 'sky', 'setup.py')).read()
+check(_code >= 30 and _words and 'Settings:' in texts[_words[0] - 1] and
+      "'code': 30" in _setup and 'Settings:' not in ' '.join(texts[-1]),
+      'after joining the Wi-Fi the settings code stays up %d seconds, then the words, then the board; setup mode '
+      'shows its code 30 seconds at a time' % _code)
+real_wx = netmod.http.request
+census_asked = []
+
+
+def census_answer(method, url, data=None, headers=None, timeout=None):
+    if url.startswith(logic.GEOCODER):
+        census_asked.append(url)
+        return FakeResponse(200, json.dumps(census).encode())
+    return real_wx(method, url, data, headers, timeout)
+
+
+netmod.http.request = census_answer
+texts, saved, how = run_app(10, dict(cfg, spot='12 Main St, Orlando FL', look_up='12 Main St, Orlando FL'))
+check(census_asked and saved and saved[0]['lat'] == 28.5501 and saved[0]['exact'] and 'look_up' not in saved[0],
+      'an address is looked up once the board is on the Wi-Fi, and its spot is kept')
+census = {'result': {'addressMatches': []}}
+texts, saved, how = run_app(10, dict(cfg, spot='12 Nowhere Rd', look_up='12 Nowhere Rd'))
+check(saved and saved[0]['lat'] == 28.54 and saved[0]['spot_missed'] and 'look_up' not in saved[0],
+      'an address the Census Bureau cannot find keeps the ZIP\'s middle, and the page says so')
+check("couldn't find that address" in web.form_page([], saved[0]), 'the settings page says the address was not found')
+netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(OSError('offline'))
+texts, saved, how = run_app(5, dict(cfg, look_up='12 Main St, Orlando FL'))
+check(not saved and how == 'steps done', 'with no answer the board carries on and tries again at the next start')
+netmod.http.request = real_wx
 
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)

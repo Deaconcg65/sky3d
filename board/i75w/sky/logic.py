@@ -754,15 +754,14 @@ class Rotation:
     def __init__(self, card_seconds=12, screen_seconds=8, credit_seconds=4):
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
-        self.city_page = 0
+        self.city_pages = 1         # how many screens the weather cities take: each shows every round
 
     def _plan(self, flights, followed=0):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
         for kind in IDLE:
             if kind == 'cities':
-                q.append(('cities', self.city_page, self.screen_seconds))
-                self.city_page += 1
+                q += [('cities', i, self.screen_seconds) for i in range(max(1, self.city_pages))]
             else:
                 q.append((kind, 0, self.screen_seconds))
         self.rounds += 1
@@ -774,7 +773,7 @@ class Rotation:
         """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
         ('forecast', 0), ('cities', page), ('clock', 0) or ('credit', 0). have is which of weather, forecast and
         cities have something to show (True means the weather alone); the clock always does. Each round starts with
-        the followed flights that are in the air; cities counts up a page each round."""
+        the followed flights that are in the air; every page of cities shows each round."""
         if have is True:
             have = ('weather',)
         elif not have:
@@ -1017,8 +1016,10 @@ def high_low_text(info):
     return ''
 
 
-# Weather around the country: big cities, each with its Weather Service station and time zone (for whether it is
-# day there). The board asks one city a minute, in turn, and shows three to a screen.
+# Weather around the country: cities the board knows by name, each with its Weather Service station and time zone
+# (for whether it is day there). The owner picks which to show, in order, on the settings page, by name or by ZIP code
+# for anywhere else; without a pick the board shows the first twelve. The local weather always comes first, on its own
+# screens. Each city's weather is asked in turn, three cities show to a screen, and every screen shows each round.
 CITIES = (
     ('New York', 'KLGA', 'America/New_York'), ('Chicago', 'KORD', 'America/Chicago'),
     ('Los Angeles', 'KLAX', 'America/Los_Angeles'), ('Miami', 'KMIA', 'America/New_York'),
@@ -1026,8 +1027,89 @@ CITIES = (
     ('Denver', 'KDEN', 'America/Denver'), ('Seattle', 'KSEA', 'America/Los_Angeles'),
     ('Boston', 'KBOS', 'America/New_York'), ('Phoenix', 'KPHX', 'America/Phoenix'),
     ('Orlando', 'KMCO', 'America/New_York'), ('Las Vegas', 'KLAS', 'America/Los_Angeles'),
+    ('Albuquerque', 'KABQ', 'America/Denver'), ('Anchorage', 'PANC', 'America/Anchorage'),
+    ('Austin', 'KAUS', 'America/Chicago'), ('Baltimore', 'KBWI', 'America/New_York'),
+    ('Bridgeport', 'KBDR', 'America/New_York'), ('Charlotte', 'KCLT', 'America/New_York'),
+    ('Cincinnati', 'KCVG', 'America/New_York'), ('Cleveland', 'KCLE', 'America/New_York'),
+    ('Columbus', 'KCMH', 'America/New_York'), ('Detroit', 'KDTW', 'America/Detroit'),
+    ('Fort Myers', 'KRSW', 'America/New_York'), ('Hartford', 'KBDL', 'America/New_York'),
+    ('Honolulu', 'PHNL', 'Pacific/Honolulu'), ('Houston', 'KIAH', 'America/Chicago'),
+    ('Indianapolis', 'KIND', 'America/Indiana'), ('Jacksonville', 'KJAX', 'America/New_York'),
+    ('Kansas City', 'KMCI', 'America/Chicago'), ('Milwaukee', 'KMKE', 'America/Chicago'),
+    ('Minneapolis', 'KMSP', 'America/Chicago'), ('Nashville', 'KBNA', 'America/Chicago'),
+    ('New Orleans', 'KMSY', 'America/Chicago'), ('Philadelphia', 'KPHL', 'America/New_York'),
+    ('Pittsburgh', 'KPIT', 'America/New_York'), ('Portland', 'KPDX', 'America/Los_Angeles'),
+    ('Providence', 'KPVD', 'America/New_York'), ('Raleigh', 'KRDU', 'America/New_York'),
+    ('Sacramento', 'KSMF', 'America/Los_Angeles'), ('Salt Lake City', 'KSLC', 'America/Denver'),
+    ('San Antonio', 'KSAT', 'America/Chicago'), ('San Diego', 'KSAN', 'America/Los_Angeles'),
+    ('San Francisco', 'KSFO', 'America/Los_Angeles'), ('St. Louis', 'KSTL', 'America/Chicago'),
+    ('Tampa', 'KTPA', 'America/New_York'), ('Washington DC', 'KDCA', 'America/New_York'),
 )
+DEFAULT_CITIES = tuple(c[0] for c in CITIES[:12])
+MOST_CITIES = 20
 CITIES_SHOWN = 3
+
+
+def city_named(name):
+    """The CITIES row for a name, in any case, or None."""
+    want = ' '.join((name or '').split()).lower().replace('.', '')
+    for c in CITIES:
+        if c[0].lower().replace('.', '') == want:
+            return c
+    return None
+
+
+def read_cities(text, zip_lookup):
+    """The weather cities typed on the settings page, in order: names the board knows or five-digit ZIP codes, split
+    by commas or new lines. Returns (list, error). Nothing typed means no cities screen."""
+    out = []
+    for part in (text or '').replace('\n', ',').replace(';', ',').split(','):
+        part = ' '.join(part.split())
+        if not part:
+            continue
+        if len(part) == 5 and part.isdigit():
+            if zip_lookup(part) is None:
+                return None, 'ZIP code %s is not one the board knows.' % part
+            key = part
+        else:
+            c = city_named(part)
+            if c is None:
+                return None, ("The board doesn't know the city %s. Type a ZIP code for it instead, or pick a name "
+                              'from the list.' % escape_plain(part[:30]))
+            key = c[0]
+        if key not in out:
+            out.append(key)
+    if len(out) > MOST_CITIES:
+        return None, 'Pick up to %d weather cities.' % MOST_CITIES
+    return out, ''
+
+
+def escape_plain(text):
+    return ''.join(c for c in text if c.isalpha() or c.isdigit() or c in ' .-')
+
+
+def city_list(config):
+    """The weather cities to show, from the saved settings or the default twelve."""
+    picked = config.get('cities') if isinstance(config, dict) else None
+    if not isinstance(picked, list):
+        return list(DEFAULT_CITIES)
+    return [c for c in picked if isinstance(c, str) and (city_named(c) or (len(c) == 5 and c.isdigit()))][:MOST_CITIES]
+
+
+def city_places(picked, zip_lookup):
+    """What the internet code needs for each weather city, in order: {'key', 'name', 'station', 'zone'}, or for a ZIP
+    code {'key', 'name', 'station': None, 'zone', 'lat', 'lon'} (its station is looked up when first asked)."""
+    places = []
+    for key in picked:
+        c = city_named(key)
+        if c is not None:
+            places.append({'key': c[0], 'name': c[0], 'station': c[1], 'zone': c[2]})
+        else:
+            spot = zip_lookup(key)
+            if spot is not None:
+                places.append({'key': key, 'name': key, 'station': None, 'zone': 'America/New_York',
+                               'lat': spot[0], 'lon': spot[1]})
+    return places
 
 
 def city_reading(obs, utc, zone):
@@ -1040,14 +1122,21 @@ def city_reading(obs, utc, zone):
     return t, sky_kind(words, day)
 
 
-def city_page(readings, page):
-    """The cities for one screen: up to three (name, temperature, picture) from readings (name: (temperature,
-    picture)), in CITIES order; page counts up and wraps. [] until any city has answered."""
-    have = [(name, readings[name][0], readings[name][1]) for name, _, _ in CITIES if name in readings]
+def city_pages(count):
+    """How many screens count cities take, three to a screen."""
+    return (count + CITIES_SHOWN - 1) // CITIES_SHOWN
+
+
+def city_page(readings, page, places=None):
+    """The cities for one screen: up to three (name, temperature, picture) from readings (key: (temperature,
+    picture)), in the owner's order (places, or the default cities); page counts up and wraps. [] until any city has
+    answered."""
+    if places is None:
+        places = [{'key': c[0], 'name': c[0]} for c in CITIES if c[0] in DEFAULT_CITIES]
+    have = [(p['name'], readings[p['key']][0], readings[p['key']][1]) for p in places if p['key'] in readings]
     if not have:
         return []
-    pages = (len(have) + CITIES_SHOWN - 1) // CITIES_SHOWN
-    start = (page % pages) * CITIES_SHOWN
+    start = (page % city_pages(len(have))) * CITIES_SHOWN
     return have[start:start + CITIES_SHOWN]
 
 
@@ -1086,6 +1175,84 @@ def read_settings(fields):
             return None, '%s should be a whole number from %d to %d.' % (names[field], limits[0], limits[1])
         out[key] = n
     return out, ''
+
+
+# ---------- an exact spot: latitude and longitude, or a street address ----------
+
+SPOT_MILES = 50          # an exact spot must be this close to the ZIP code's centre, to catch a slip in typing
+GEOCODER = ('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current'
+            '&format=json&address=')
+
+
+def read_spot(text):
+    """What was typed in the settings page's exact spot box: ('', None) for nothing, ('latlon', (lat, lon)) for two
+    numbers such as 41.3012, -73.3834 or 41.3012 N 73.3834 W, ('address', text) for anything else that could be a
+    street address, or ('bad', why)."""
+    text = ' '.join((text or '').split())
+    if not text:
+        return '', None
+    words = text.replace(',', ' ').upper().split()
+    nums, signs = [], []
+    for w in words:
+        sign = 1
+        if w and w[-1] in 'NSEW':
+            sign = -1 if w[-1] in 'SW' else 1
+            w = w[:-1]
+            if not w:
+                if signs:
+                    signs[-1] = sign
+                continue
+        try:
+            nums.append(float(w))
+            signs.append(sign)
+        except ValueError:
+            nums = None
+            break
+    if nums is not None and len(nums) == 2:
+        lat, lon = nums[0] * signs[0], nums[1] * signs[1]
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            return 'latlon', (lat, lon)
+        return 'bad', 'Latitude goes from -90 to 90 and longitude from -180 to 180.'
+    if nums is not None:
+        return 'bad', 'Type latitude and longitude as two numbers, like 41.3012, -73.3834.'
+    if len(text) < 6 or len(text) > 100 or not any(c.isdigit() for c in text):
+        return 'bad', 'Type a street address with its house number, like 12 Main St, Redding CT.'
+    return 'address', text
+
+
+def url_quote(text):
+    """Text made safe to put at the end of a web address."""
+    out = []
+    for b in text.encode('utf-8'):
+        c = chr(b)
+        if c.isalpha() and b < 128 or c.isdigit() or c in '-_.~':
+            out.append(c)
+        elif c == ' ':
+            out.append('+')
+        else:
+            out.append('%%%02X' % b)
+    return ''.join(out)
+
+
+def address_url(text):
+    return GEOCODER + url_quote(text)
+
+
+def address_place(data):
+    """(latitude, longitude) from the Census Bureau's answer for an address, or None when it found no match."""
+    try:
+        c = data['result']['addressMatches'][0]['coordinates']
+        lat, lon = float(c['y']), float(c['x'])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    if -90 <= lat <= 90 and -180 <= lon <= 180:
+        return lat, lon
+    return None
+
+
+def near_zip(spot, centre, most=SPOT_MILES):
+    """Whether an exact spot is close enough to the ZIP code's centre to be the same place."""
+    return miles_between(spot[0], spot[1], centre[0], centre[1]) <= most
 
 
 # ---------- the ZIP code table ----------

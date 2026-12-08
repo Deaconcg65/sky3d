@@ -10,7 +10,7 @@ full-width lines under it that take turns every 3 seconds (see "The two lines un
 and below 12,000 feet, takes over the screen until it has passed and for at least the owner's overhead time.
 
 When no flight is showing, the screens take turns: the weather now (a picture, the temperature, the words for it,
-today's high and low), the next three days, weather around the country (twelve big cities, three to a screen), and a
+today's high and low), the next three days, weather in the cities the owner picks (twelve big cities to start, three to a screen, every screen each round), and a
 big clock with the day and date. How long each flight and each of these screens shows is set on the settings page.
 
 This folder has run only on a computer so far (`tools/board_i75w_test.py`). Nothing here has run on the board yet.
@@ -132,8 +132,18 @@ such as FlightAware's.
 ## Weather
 
 All from the National Weather Service, which needs no account. The board's own forecast and nearest station are
-looked up from its ZIP code; the reading and forecast are asked every 15 minutes. The cities are asked one a minute
-from their airport stations (`logic.CITIES`), so the whole country is fresh every 12 minutes. The pictures are drawn
+looked up from its spot (the ZIP code, or the exact spot below); the reading and forecast are asked every 15 minutes.
+The weather cities are typed on the settings page, in order: any of the names in `logic.CITIES` (each with its
+airport station) or a ZIP code for any town, whose nearest station is looked up once. Up to 20, or none. They are
+asked in turn, every few seconds at the start until each has answered, then one a minute.
+
+## Exact spot
+
+The ZIP code puts the board at the middle of its ZIP. For a closer centre for "flights near me", the settings page
+takes an exact spot: latitude and longitude (41.3012, -73.3834, or with N and W), used as typed, or a street
+address, which the board looks up once with the US Census Bureau's free geocoder the next time it starts on the home
+Wi-Fi. Until then, or if the address isn't found within 50 miles of the ZIP, the board uses the ZIP's middle and the
+page says so. Only the spot it found is used after that; the address stays in the board's own settings. The pictures are drawn
 in code from the Weather Service's words (`logic.sky_kind`): sun or moon, partly cloudy, cloudy, rain, storm, snow,
 fog, wind.
 
@@ -167,12 +177,12 @@ To move it to another Wi-Fi, hold **A** while plugging the board in.
 
 Once the board is on the home Wi-Fi it serves the same page there, so nobody has to join the setup network again.
 On a phone on the same Wi-Fi, open **http://skypuppy3d.local**. Or press button **A**: the board shows its address
-and a code for 30 seconds (and for 12 seconds each time it starts); point the camera at the code and tap the link.
+and a code for 30 seconds, then the words for 15 (and the code for 45 seconds each time it starts); point the camera at the code and tap the link.
 
-- **Flights** tab: ZIP code, how far out to show flights (2 to 25 miles, 10 to start), how many flights to show
+- **Flights** tab: ZIP code, an exact spot (optional), how far out to show flights (2 to 25 miles, 10 to start), how many flights to show
   (the nearest 1 to 10, 5 to start), how long a flight overhead
   stays (5 to 120 seconds, 20 to start), how long each flight card shows (5 to 30, 12 to start), how long the clock and
-  each weather screen shows (5 to 30, 8 to start), flights to follow, and a house antenna.
+  each weather screen shows (5 to 30, 8 to start), the weather cities, flights to follow, and a house antenna.
 - **Wi-Fi** tab: the network and its password. Leave the password empty to keep it.
   The board keeps only those nearest flights while it reads the flight list, one aircraft at a time, so a busy
   sky (100 or more aircraft within 25 miles near New York) never has to fit in its memory at once.

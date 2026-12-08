@@ -18,8 +18,10 @@ WEATHER_EVERY = 15 * 60
 UPDATE_EVERY = 60 * 60
 CARD_TURN = 3               # the line along the bottom of a flight card takes its next turn every 3 seconds
 HEALTHY = 10 * 60           # after an update, this long running means the new version works
-ADDRESS_SECONDS = 30        # how long button A shows the settings address
-STARTUP_ADDRESS = 12        # and how long it shows once the board has joined the Wi-Fi
+ADDRESS_SECONDS = 45        # how long button A shows the settings address: the code to scan, then the words
+ADDRESS_CODE = 30           # how much of that is the code
+STARTUP_ADDRESS = 60        # how long it shows once the board has joined the Wi-Fi
+STARTUP_CODE = 45           # and how much of that is the code
 
 
 def wrap(text, width=20, most=3):
@@ -67,6 +69,24 @@ if config.get('fresh'):
     except OSError:
         pass
 
+if isinstance(config.get('look_up'), str):
+    # an address typed on the settings page: look it up once, now the board is on the internet
+    screen.waiting('Finding', 'your address')
+    found = net.find_address(config['look_up'])
+    centre = store.zip_place(config.get('zip', ''))
+    if found is not None:
+        if found and (centre is None or logic.near_zip(found, centre)):
+            config['lat'], config['lon'], config['exact'] = found[0], found[1], True
+            config.pop('spot_missed', None)
+        else:
+            config['spot_missed'] = True     # no match, or not near the ZIP: keep the ZIP's middle
+        config.pop('look_up', None)
+        try:
+            store.save_config(config)
+        except OSError:
+            pass
+    # no answer: the ZIP's middle for now, and another try at the next start
+
 lat, lon = config['lat'], config['lon']
 antenna = config.get('antenna', '')
 follows = [cs for cs in config.get('follow', []) if isinstance(cs, str) and logic.follow_callsign(cs) == cs][:3]
@@ -77,6 +97,8 @@ turns = logic.Rotation(chosen['card_seconds'], chosen['screen_seconds'])
 planes, planes_at = [], -999
 weather, weather_at = None, -999
 cities = {}
+places = logic.city_places(logic.city_list(config), store.zip_place)
+turns.city_pages = logic.city_pages(len(places))
 
 
 def open_server():
@@ -110,6 +132,7 @@ was_overhead = False
 started = seconds()
 trial_open = updater.update_on_trial()
 address_until = started + STARTUP_ADDRESS
+code_until = started + STARTUP_CODE
 
 
 def serve_settings():
@@ -135,6 +158,7 @@ while True:
         serve_settings()
         if screen.button('A'):
             address_until = now + ADDRESS_SECONDS
+            code_until = now + ADDRESS_CODE
         if now - planes_at >= FLIGHTS_EVERY:
             got = net.planes(lat, lon, antenna, chosen['range_miles'], chosen['max_planes'])
             planes_at = now
@@ -153,7 +177,8 @@ while True:
             w = net.weather(lat, lon)
             if w is not None:
                 weather = w
-        cities = net.city_weather()
+        cities = net.city_weather(places)
+        turns.city_pages = max(1, logic.city_pages(len(cities)))
         if now >= update_at:
             update_at = now + UPDATE_EVERY
             gc.collect()
@@ -173,7 +198,7 @@ while True:
         net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
         if now < address_until:
-            show_address(0 if address_until - now > ADDRESS_SECONDS // 2 or now - started < STARTUP_ADDRESS else 1)
+            show_address(0 if now < code_until else 1)
         elif over:
             lines, under, climb = logic.card(over, net.leg(over), phase)
             flash = now - overhead.since < 3 and now % 2 == 0
@@ -202,7 +227,7 @@ while True:
             elif kind == 'forecast':
                 screen.forecast(weather['days'])
             elif kind == 'cities':
-                screen.cities(logic.city_page(cities, i))
+                screen.cities(logic.city_page(cities, i, places))
             elif kind == 'credit':
                 screen.page('Flights from', [net.source or 'free networks'], GREY, GREY)
             else:

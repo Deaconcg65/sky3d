@@ -31,6 +31,7 @@ FOLLOW_GONE = 180           # a followed flight not heard of for this long is ta
 REFUSED_WAIT = 6 * 3600     # a network that answers 403 (refused) is left alone this long
 BUSY_WAIT = 120             # one that answers 429 (too many requests) this long, or as long as it asks, up to an hour
 CITY_EVERY = 60             # seconds between asks for one city's weather, in turn
+CITY_FIRST = 6              # at the start, until every city has answered once (three tries each at most)
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
@@ -67,7 +68,7 @@ class Net:
         self.wx_place = None        # (forecast address, station address, time zone, when to look again)
         self.wx_station = None
         self.zone = 'America/New_York'
-        self.cities = {}            # city name: (temperature, picture), weather around the country
+        self.cities = {}            # city key: (temperature, picture), the owner's weather cities
         self.city_turn, self.city_asked = 0, -999
 
     # ---------- plumbing ----------
@@ -286,6 +287,16 @@ class Net:
                     self.routes[w['callsign']] = (logic.route_airports(a), now + 1800)
                 return
 
+    # ---------- an exact spot ----------
+
+    def find_address(self, text):
+        """(latitude, longitude) for a street address from the US Census Bureau, False when it found no match, or None
+        when it did not answer."""
+        data = self.get_json(logic.address_url(text), timeout=12)
+        if data is None:
+            return None
+        return logic.address_place(data) or False
+
     # ---------- weather ----------
 
     def weather(self, lat, lon):
@@ -324,19 +335,53 @@ class Net:
         day = True if utc is None else 7 <= logic.local_hour(utc, self.zone) < 18
         return logic.weather_info(obs, periods, day)
 
-    def city_weather(self):
-        """Ask after one big city's weather, in turn, at most every CITY_EVERY seconds; returns what is known so far
-        (city name: (temperature, picture))."""
+    def city_weather(self, places):
+        """Ask after one weather city's weather, in turn (logic.city_places), every few seconds until each has
+        answered once and then at most every CITY_EVERY seconds; returns what is known so far (key: (temperature,
+        picture)). A city typed as a ZIP code has its station, time zone and name looked up the first time."""
         now = seconds()
-        if now - self.city_asked >= CITY_EVERY:
+        if not places:
+            return {}
+        quick = self.city_turn < 3 * len(places) and not all(p['key'] in self.cities for p in places)
+        every = CITY_FIRST if quick else CITY_EVERY
+        if now - self.city_asked >= every:
             self.city_asked = now
-            name, station, zone = logic.CITIES[self.city_turn % len(logic.CITIES)]
+            place = places[self.city_turn % len(places)]
             self.city_turn += 1
-            got = logic.city_reading(self.get_json(WEATHER + 'stations/%s/observations/latest' % station), self.utc(),
-                                     zone)
+            if place['station'] is None and not self._find_station(place):
+                return self.cities
+            got = logic.city_reading(self.get_json(WEATHER + 'stations/%s/observations/latest' % place['station']),
+                                     self.utc(), place['zone'])
             if got is not None:
-                self.cities[name] = got
+                self.cities[place['key']] = got
         return self.cities
+
+    def _find_station(self, place):
+        """Fill in a ZIP code city's nearest station, time zone and town name from the Weather Service."""
+        pts = self.get_json(WEATHER + 'points/%.4f,%.4f' % (place['lat'], place['lon']))
+        props = pts.get('properties') if isinstance(pts, dict) else None
+        if not isinstance(props, dict) or not _ours(props.get('observationStations')):
+            return False
+        if isinstance(props.get('timeZone'), str):
+            place['zone'] = props['timeZone']
+        town = props.get('relativeLocation')
+        town = town.get('properties') if isinstance(town, dict) else None
+        if isinstance(town, dict) and isinstance(town.get('city'), str):
+            name = logic._text_words(town['city'])[:16]
+            if name:
+                place['name'] = name
+        stations, pts, props = props['observationStations'], None, None
+        sts = self.get_json(stations)
+        feats = sts.get('features') if isinstance(sts, dict) else None
+        sts = None
+        if isinstance(feats, list) and feats and isinstance(feats[0], dict):
+            fp = feats[0].get('properties')
+            if isinstance(fp, dict) and isinstance(fp.get('stationIdentifier'), str):
+                sid = ''.join(c for c in fp['stationIdentifier'] if c.isalpha() or c.isdigit())[:8]
+                if sid:
+                    place['station'] = sid
+                    return True
+        return False
 
 
 def _ours(url):

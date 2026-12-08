@@ -15,6 +15,7 @@ from sky.screen import AMBER, GREY, WHITE
 NETWORK = web.SETUP_NETWORK
 ADDRESS = web.SETUP_ADDRESS
 JOIN_CODE = 'WIFI:T:nopass;S:%s;;' % NETWORK    # a phone camera reads this code and offers to join the network
+PAGE_SECONDS = {'warn': 8, 'code': 30, 'text': 10}   # the setup screens take turns: the code to scan stays longest
 Conn = web.Conn
 
 
@@ -108,8 +109,13 @@ def run(screen, old, why=''):
         pages.insert(0, ('warn', [old.get('ssid', ''), 'Check the name and', 'password on your phone']))
     screen.led(0, 0, 40)
     started = time.time()
+    cycle = sum(PAGE_SECONDS[k] for k, _ in pages)
     while True:
-        kind, lines = pages[int((time.time() - started) // 6) % len(pages)]
+        at = (time.time() - started) % cycle
+        for kind, lines in pages:
+            if at < PAGE_SECONDS[kind]:
+                break
+            at -= PAGE_SECONDS[kind]
         if kind == 'code':
             screen.code_page(JOIN_CODE, lines, 'Set me up')
         elif kind == 'warn':
