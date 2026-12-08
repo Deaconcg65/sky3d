@@ -37,6 +37,14 @@ def ms_since(start):
     return ms() - start
 
 
+def view_is(view, cut=False):
+    """Note which screen is about to be drawn: a different one from last time comes in with a transition."""
+    global last_view
+    if view != last_view:
+        screen.change(cut)
+        last_view = view
+
+
 def wrap(text, width=20, most=3):
     """Words split into lines of about width letters, for the full-width pages."""
     lines, now = [], ''
@@ -56,6 +64,7 @@ screen.led(0, 0, 0)
 setup_asked = screen.button('A')
 screen.waiting('Starting', 'v' + VERSION)
 config = store.load_config()
+screen.wipes = logic.wipes_on(config)
 
 if config is None or setup_asked:
     from sky import setup
@@ -143,6 +152,7 @@ token = web.new_token(os.urandom(8))
 update_at = seconds() + 120          # the first look for an update, two minutes after start
 failures = 0
 was_overhead = False
+last_view = None     # which screen is up, so a new one comes in with a transition (screen.change)
 started = seconds()
 trial_open = updater.update_on_trial()
 address_until = started + STARTUP_ADDRESS
@@ -214,8 +224,11 @@ while True:
         phase = now // CARD_TURN
         on_cities = False
         if now < address_until:
+            view_is(('address', now < code_until))
             show_address(0 if now < code_until else 1)
         elif over:
+            # a flight that has just come overhead goes up at once, with no transition to wait through
+            view_is(('over', over['hex']), cut=not was_overhead)
             lines, under, climb = logic.card(over, net.leg(over), phase)
             flash = now - overhead.since < 3 and now % 2 == 0
             screen.flight(logic.badge_of(over), lines, under, climb, logic.colour_of(over), flash)
@@ -233,8 +246,9 @@ while True:
             if cities:
                 have.append('cities')
             kind, i = turns.frame(now, shown, have, len(far))
-            if kind == 'flight' or kind == 'follow':
-                p = shown[i] if kind == 'flight' else far[i]
+            p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
+            view_is((kind, p['hex']) if p else (kind, i))
+            if p:
                 lines, under, climb = logic.card(p, net.leg(p), phase)
                 # a followed flight's number shows in amber, a nearby one's in its airline's colour
                 screen.flight(logic.badge_of(p), lines, under, climb, AMBER if kind == 'follow' else logic.colour_of(p))

@@ -66,6 +66,14 @@ def _number(field, label, value, limits, unit):
                                                                       limits[1], unit))
 
 
+def _wipes(value):
+    """The choice of transitions between screens: on (slides, wipes and plain swaps, at random) or off."""
+    opts = ''.join('<option value="%s"%s>%s</option>' % (v, ' selected' if v == value else '', words)
+                   for v, words in (('on', 'Slides and wipes'), ('off', 'Plain swap')))
+    return ('<div><label for="wipes">Changing screens</label><select id="wipes" name="wipes">' + opts +
+            '</select></div>')
+
+
 def spot_note(old):
     """A line under the exact spot box saying which spot the board uses now."""
     if old.get('exact') and isinstance(old.get('lat'), (int, float)) and isinstance(old.get('lon'), (int, float)):
@@ -129,10 +137,11 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '</div><div class="row">' +
               _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
                       logic.SCREEN_LIMITS, 'seconds each') +
+              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) +
               '</div><label for="cities">Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>'
               '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
               val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
-              '<p class="small">Your own weather always shows first. Then these, three to a screen. Separate them '
+              '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up slowly. Separate them '
               'with commas, put them in any order, and leave the box empty for none. Type a ZIP code for any town, '
               'or one of these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>'
               '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
@@ -227,6 +236,10 @@ def read_choice(fields, zip_lookup, old=None):
         return None, number_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
+    if 'wipes' in fields:
+        choice['wipes'] = fields.get('wipes') != 'off'
+    elif isinstance(old.get('wipes'), bool):
+        choice['wipes'] = old['wipes']
     if 'cities' in fields:
         choice['cities'] = cities
     elif isinstance(old.get('cities'), list):

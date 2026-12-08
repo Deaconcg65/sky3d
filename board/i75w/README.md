@@ -141,6 +141,15 @@ The weather cities are typed on the settings page, in order: any of the names in
 airport station) or a ZIP code for any town, whose nearest station is looked up once. Up to 10, or none. They are
 asked in turn, every few seconds at the start until each has answered, then one a minute.
 
+## Changing screens
+
+A new screen comes in with a transition picked at random (`sky/wipe.py`): a slide to the left, a push up, a curtain
+opening from the middle, a dissolve, or a plain swap, each half a second. The new screen is drawn out of sight first and
+each frame is copied from the two screens a row at a time, so nothing is drawn twice. A flight that has just come
+overhead cuts straight in. The power budget holds: a frame is only lights from the two screens, and when both together
+would be over the budget the board swaps instead. A transition the board can't keep up with ends at once and is left
+out from then on. "Changing screens" on the settings page turns them off (plain swaps only).
+
 ## Exact spot
 
 The ZIP code puts the board at the middle of its ZIP. For a closer centre for "flights near me", the settings page

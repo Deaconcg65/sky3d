@@ -1193,6 +1193,11 @@ SETTINGS = (
 )
 
 
+def wipes_on(c):
+    """Whether the screens change with transitions (sky/wipe.py): on unless the owner turned them off."""
+    return not (isinstance(c, dict) and c.get('wipes') is False)
+
+
 def board_settings(c):
     """The five numbers the owner can set, from saved settings, each a whole number inside its limits; anything
     missing or out of range is its default."""

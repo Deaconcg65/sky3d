@@ -2191,6 +2191,141 @@ check(any(c[0] == 'text' and c[1] == '7:05 AM' for c in s.g.calls), 'without the
 scr.BRAND_DIR = real_brand
 s.fonts = {}
 
+# ---------- transitions between screens (sky/wipe.py) ----------
+from sky import wipe   # noqa: E402
+
+old_b, new_b, fb_b = bytearray(b'abcdefgh'), bytearray(b'ABCDEFGH'), bytearray(8)   # 4 by 2, one byte a light
+wipe.frame('slide', fb_b, old_b, new_b, 1, 4, 4, 2, 1)
+check(bytes(fb_b) == b'bcdAfghE', 'a slide pushes the old screen left as the new one comes in from the right')
+wipe.frame('up', fb_b, old_b, new_b, 1, 2, 4, 2, 1)
+check(bytes(fb_b) == b'efghABCD', 'a push up moves the old screen up as the new one comes in from below')
+wipe.frame('curtain', fb_b, old_b, new_b, 1, 2, 4, 2, 1)
+check(bytes(fb_b) == b'aBCdeFGh', 'a curtain opens the new screen from the middle out')
+check(all(wipe.frame(k, fb_b, old_b, new_b, 4, 4, 4, 2, 1) and bytes(fb_b) == bytes(new_b)
+          for k in ('slide', 'up', 'curtain')), 'the last frame of each is the new screen whole')
+order = list(wipe.scattered())
+check(len(order) == len(set(order)) == wipe.LIGHTS and min(order) == 0 and max(order) == wipe.LIGHTS - 1 and
+      sum(wipe.dissolve_parts(wipe.LIGHTS, wipe.STEPS)) == wipe.LIGHTS,
+      'a dissolve changes every light of the screen exactly once, in steps of the same size')
+check(set(wipe.KINDS) == {'slide', 'up', 'curtain', 'dissolve', 'swap'} and wipe.SECONDS == 0.5,
+      'four transitions and a plain swap, half a second each')
+
+
+class BufGraphics(bytearray):
+    """A drawing buffer the transitions can read, 4 bytes a light (blue, green, red, nothing) as on the board."""
+    def __init__(self):
+        super().__init__(128 * 64 * 4)
+        self.pen, self.font, self.calls, self.off = (0, 0, 0), 'bitmap8', [], []
+
+    def create_pen(self, r, g, b):
+        return (r, g, b)
+
+    def set_pen(self, p):
+        self.pen = p
+
+    def set_font(self, f):
+        self.font = f
+
+    def measure_text(self, text, scale=1, spacing=1):
+        return len(text) * 6 * scale
+
+    def clear(self):
+        self.rectangle(0, 0, 128, 64)
+
+    def rectangle(self, x, y, w, h):
+        r, g, b = self.pen
+        for yy in range(max(0, y), min(64, y + h)):
+            for xx in range(max(0, x), min(128, x + w)):
+                i = (yy * 128 + xx) * 4
+                self[i:i + 4] = bytes((b, g, r, 0))
+
+    def text(self, text, x, y, wrap=-1, scale=1):
+        self.rectangle(x, y, self.measure_text(text, scale), 7 * scale)
+
+    def pixel(self, x, y):
+        self.rectangle(x, y, 1, 1)
+
+    def circle(self, x, y, r):
+        self.rectangle(x - r, y - r, 2 * r + 1, 2 * r + 1)
+
+    def triangle(self, *a):
+        pass
+
+    def get_bounds(self):
+        return 128, 64
+
+
+class BufI75:
+    def __init__(self, g):
+        self.g, self.frames = g, []
+
+    def update(self, g=None):
+        self.frames.append(bytes(self.g))
+
+
+def buffered():
+    sb = scr.Screen()
+    sb.real = BufGraphics()
+    sb.g = scr.Lights(sb.real)
+    sb.i75 = BufI75(sb.real)
+    return sb
+
+
+real_pace, real_random = scr._pace, scr._random
+scr._pace = lambda start, due, total: True
+sb = buffered()
+sb.show('First screen', '')
+first = sb.i75.frames[-1]
+check(len(sb.i75.frames) == 1, 'the first screen goes up as it is')
+for n, kind in enumerate(wipe.KINDS):
+    scr._random = lambda k, n=n: n
+    sb.change()
+    sb.i75.frames.clear()
+    sb.show('Screen ' + 'x' * (n + 1), 'a different one' + '!' * n)
+    frames = sb.i75.frames
+    want = 1 if kind == 'swap' else wipe.STEPS
+    check(len(frames) == want and frames[-1] == bytes(sb.real) == bytes(sb.last) and
+          (kind == 'swap' or (sb.wipe_shown == kind and frames[0] != frames[-1])),
+          '%s: %d frame%s, ending on the new screen' % (kind, want, '' if want == 1 else 's'))
+scr._random = lambda k: 0
+sb.change(cut=True)
+sb.i75.frames.clear()
+sb.show('Overhead', 'now')
+check(len(sb.i75.frames) == 1, 'a flight that has just come overhead cuts straight in')
+sb.wipes = False
+sb.change()
+sb.i75.frames.clear()
+sb.show('Another', 'screen')
+check(len(sb.i75.frames) == 1, 'with transitions off every change is a plain swap')
+sb.wipes = True
+sb.i75.frames.clear()
+sb.show('Another', 'screen, again')
+sb.show('Another', 'screen, redrawn')
+check(len(sb.i75.frames) == 2, 'a screen that only redraws itself (a card line taking turns) has no transition')
+bright = buffered()
+bright.real[:] = bytes([200, 200, 200, 0]) * (128 * 64)
+bright._buffers()
+bright.last[:] = bright.real
+bright.i75.frames.clear()
+bright.pending = 'slide'
+bright.real[:] = bytes([0, 0, 200, 0]) * (128 * 64)
+bright._finish(check=False)
+check(len(bright.i75.frames) == 1 and bright.wipe_shown == 'swap',
+      'when the two screens together would be over the power budget, the board swaps instead')
+scr._pace = lambda start, due, total: False
+slow = buffered()
+slow.show('One', '')
+slow.pending = 'dissolve'
+slow.show('Two screens', 'later')
+check(slow.i75.frames[-1] == bytes(slow.real) and 'dissolve' in slow.slow and
+      all(slow.change() or slow.pending != 'dissolve' for _ in range(20)),
+      'a transition the board cannot keep up with ends on the new screen at once and is not used again')
+plain = scr.Screen()
+plain.change()
+plain.show('No buffer', 'here')
+check(not plain._buffers(), 'where the drawing buffer cannot be read, screens just swap')
+scr._pace, scr._random = real_pace, real_random
+
 
 class FakeQR:
     def __init__(self):

@@ -6,7 +6,7 @@ import time
 
 from interstate75 import Interstate75, SWITCH_A, SWITCH_B
 
-from sky import logic
+from sky import logic, wipe
 
 try:
     import qrcode        # Pimoroni's firmware has it; without it the pages that show a code show words only
@@ -105,6 +105,36 @@ def panel_settings(path=PANEL_FILE):
     return chip, order
 
 
+def _ms():
+    if hasattr(time, 'ticks_ms'):
+        return time.ticks_ms()
+    return int(time.time() * 1000)
+
+
+def _pace(start, due, total):
+    """Wait until due thousandths of a second after start, for an even transition. False when the board has fallen
+    so far behind that the rest should be skipped."""
+    if hasattr(time, 'ticks_diff'):
+        late = time.ticks_diff(_ms(), start) - due
+    else:
+        late = _ms() - start - due
+    if late < 0:
+        if hasattr(time, 'sleep_ms'):
+            time.sleep_ms(-late)
+        else:
+            time.sleep(-late / 1000)
+    return late < total // 2
+
+
+def _random(n):
+    """A number from 0 to n - 1, from the board's own random source."""
+    try:
+        import random
+        return random.getrandbits(16) % n
+    except (ImportError, AttributeError):
+        return _ms() % n
+
+
 class Lights:
     """Stands in front of PicoGraphics: everything is drawn as asked, and the light each screen asks for is added up
     (PicoGraphics can't be read back). Shapes count their whole box and words half of theirs, so the sum is never
@@ -184,6 +214,12 @@ class Screen:
         self.logo_name, self.logo = None, None
         self.puppy, self.puppy_tried, self.face = None, False, None
         self.fonts = {}           # the clock's smooth lettering, read from the brand folder when first wanted
+        self.wipes = True         # transitions between screens (the owner can turn them off)
+        self.pending = None       # the transition the next screen shows with (change)
+        self.fb, self.last, self.nxt, self.bpp = None, None, None, 0
+        self.no_buffers = False
+        self.wipe_shown = None    # the last transition shown, for the checks
+        self.slow = set()         # transitions this board could not keep up with: left out from then on
         self.step, self.ball = 0, None
 
     # ---------- small helpers ----------
@@ -238,7 +274,77 @@ class Screen:
             self.redo = fit_level(self.drawn, self.g.light)
             if self.redo is not None:
                 return           # too bright for the supply: budget draws it again dimmer, and this never shows
-        self.i75.update(self.real)
+        kind, self.pending = self.pending, None
+        if kind and kind != 'swap' and self._buffers():
+            self._transition(kind)
+        else:
+            self.i75.update(self.real)
+        if self.fb is not None:
+            self.last[:] = self.fb       # what the panels show now: the next transition starts from it
+
+    # ---------- transitions between screens (sky/wipe.py) ----------
+
+    def change(self, cut=False):
+        """The next screen drawn is a new one: show it with a transition, picked at random, or a plain swap when cut
+        (a flight that has just come overhead goes up at once) or when transitions are off."""
+        kinds = [k for k in wipe.KINDS if k not in self.slow]
+        if cut or not self.wipes:
+            self.pending = 'swap'
+        else:
+            self.pending = kinds[_random(len(kinds))]
+
+    def _buffers(self):
+        """The panels' drawing buffer and two copies of a screen, made once; False where the firmware does not let
+        the buffer be read, or memory is short, and then every change is a plain swap."""
+        if self.fb is None and not self.no_buffers:
+            self.no_buffers = True
+            try:
+                fb = memoryview(self.real)
+                size = len(fb)
+                if size in (WIDTH * HEIGHT * 3, WIDTH * HEIGHT * 4):
+                    self.last, self.nxt = bytearray(size), bytearray(size)
+                    self.last[:] = fb
+                    self.fb, self.bpp, self.no_buffers = fb, size // (WIDTH * HEIGHT), False
+            except (TypeError, ValueError, MemoryError, AttributeError):
+                self.fb, self.last, self.nxt = None, None, None
+        return self.fb is not None
+
+    def _transition(self, kind):
+        """Show the new screen, now in the drawing buffer, coming in over the old one, in wipe.STEPS frames over
+        wipe.SECONDS. A plain swap instead when the two screens together would be over the power budget. A board
+        too slow to keep up shows fewer frames, never a slower transition."""
+        fb, old, new = self.fb, self.last, self.nxt
+        new[:] = fb
+        if screen_amps(wipe.light(old) + wipe.light(new)) > BUDGET_AMPS:
+            self.wipe_shown = 'swap'
+            self.i75.update(self.real)
+            return
+        self.wipe_shown = kind
+        steps, start = wipe.STEPS, _ms()
+        total = int(wipe.SECONDS * 1000)
+        whole = False
+        if kind == 'dissolve':
+            fb[:] = old
+            order, parts, bpp = wipe.scattered(), wipe.dissolve_parts(wipe.LIGHTS, steps), self.bpp
+            for k in range(steps):
+                for _ in range(parts[k]):
+                    i = next(order) * bpp
+                    fb[i:i + bpp] = new[i:i + bpp]
+                self.i75.update(self.real)
+                whole = k == steps - 1
+                if not _pace(start, (k + 1) * total // steps, total):
+                    break
+        else:
+            for k in range(1, steps + 1):
+                wipe.frame(kind, fb, old, new, k, steps, WIDTH, HEIGHT, self.bpp)
+                self.i75.update(self.real)
+                whole = k == steps
+                if not _pace(start, k * total // steps, total):
+                    break
+        if not whole:                    # it fell behind: straight to the new screen, and not this one again
+            fb[:] = new
+            self.i75.update(self.real)
+            self.slow.add(kind)
 
     def _load_logo(self, name):
         if name == self.logo_name:
