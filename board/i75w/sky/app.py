@@ -116,6 +116,7 @@ followed = []
 chosen = logic.board_settings(config)
 overhead = logic.Overhead(chosen['overhead_seconds'])
 turns = logic.Rotation(chosen['card_seconds'], chosen['screen_seconds'])
+turns.allowed = logic.allowed_kinds(config)
 planes, planes_at = [], -999
 weather, weather_at = None, -999
 cities = {}

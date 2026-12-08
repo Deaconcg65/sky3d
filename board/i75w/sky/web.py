@@ -18,8 +18,10 @@ STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;pad
          '.err{background:#4a1d1d;color:#ffd7d7;padding:10px;border-radius:8px}.small{font-size:13px}'
          '.tab{display:none}.tabs{display:flex;gap:6px;margin:14px 0 4px}.tabs label{flex:1;text-align:center;'
          'margin:0;padding:10px 0;border-radius:8px;background:#111c2e;border:1px solid #33445c;font-weight:600}'
-         '.pane{display:none}#t1:checked~.tabs .l1,#t2:checked~.tabs .l2,#t3:checked~.tabs .l3{background:#3b82f6;'
-         'border-color:#3b82f6}#t1:checked~form .p1,#t2:checked~form .p2,#t3:checked~.p3{display:block}'
+         '.pane{display:none}#t1:checked~.tabs .l1,#t2:checked~.tabs .l2,#t3:checked~.tabs .l3,#t4:checked~.tabs .l4{'
+         'background:#3b82f6;border-color:#3b82f6}#t1:checked~form .p1,#t2:checked~form .p2,#t3:checked~.p3,'
+         '#t4:checked~form .p4{display:block}.check{display:flex;align-items:center;gap:10px;margin:10px 0;'
+         'font-weight:400}.check input{width:22px;height:22px;margin:0}'
          '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}.wait{display:block;margin:24px auto 8px}')
 
 # The SkyPuppy3D puppy, with the white ball going round its orange-red collar when it moves (the waiting spinner).
@@ -93,11 +95,12 @@ def spot_note(old):
 
 
 def form_page(networks, old=None, error='', home=False, token='', typed=None):
-    """The settings page, in three tabs. Flights: the ZIP code where the board hangs and, if wanted, an exact spot
+    """The settings page, in four tabs. Flights: the ZIP code where the board hangs and, if wanted, an exact spot
     (a street address or latitude and longitude), how far out to show flights,
     how long a flight overhead stays and how long each screen shows, up to three flights to follow wherever they
     are, and a house antenna's address. Wi-Fi: the home network (picked from the networks the board can hear, or
-    typed) and its password; an empty password keeps the saved one. Help: how to get back to this page later.
+    typed) and its password; an empty password keeps the saved one. Apps: which apps take turns, or the one to stay on,
+    how long each shows and how screens change. Help: how to get back to this page later.
 
     old is the saved settings ({} the first time); typed is what the phone just sent, shown again with an error.
     home: the page is served on the home network (not the board's own setup network), so it opens on the Flights
@@ -116,10 +119,10 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     inner = '<h1>Flight board settings</h1>'
     if error:
         inner += '<p class="err">' + logic.escape(error) + '</p>'
-    for t in ('t1', 't2', 't3'):
+    for t in ('t1', 't4', 't2', 't3'):
         inner += '<input class="tab" type="radio" name="tab" id="%s"%s>' % (t, ' checked' if t == first else '')
-    inner += ('<div class="tabs"><label class="l1" for="t1">Flights</label><label class="l2" for="t2">Wi-Fi</label>'
-              '<label class="l3" for="t3">Help</label></div>')
+    inner += ('<div class="tabs"><label class="l1" for="t1">Flights</label><label class="l4" for="t4">Apps</label>'
+              '<label class="l2" for="t2">Wi-Fi</label><label class="l3" for="t3">Help</label></div>')
     inner += '<form method="post" action="/save"><input type="hidden" name="t" value="%s">' % logic.escape(token)
     # ---- Flights ----
     inner += ('<div class="pane p1"><label for="zip">ZIP code where the board is</label>'
@@ -138,13 +141,6 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
                       logic.OVERHEAD_LIMITS, 'seconds, at least') +
               _number('card', 'Each flight shows', val('card', str(nums['card_seconds'])), logic.CARD_LIMITS,
                       'seconds') +
-              '</div><div class="row">' +
-              _number('screens', 'Clock and weather show', val('screens', str(nums['screen_seconds'])),
-                      logic.SCREEN_LIMITS, 'seconds each') +
-              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) +
-              '</div><div class="row">' +
-              _onoff('holidays', 'Holiday scenes', val('holidays', 'on' if logic.holidays_on(old) else 'off'),
-                     'Show them', 'Off') +
               '</div><label for="cities">Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>'
               '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
               val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
@@ -159,6 +155,24 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '<label for="antenna">Your own antenna (leave empty if you have none)</label>'
               '<input id="antenna" name="antenna" maxlength="21" placeholder="192.168.1.20" value="' +
               val('antenna', old.get('antenna_typed', '')) + '" autocapitalize="none" autocomplete="off"></div>')
+    # ---- Apps ----
+    if typed.get('apps_form'):
+        off = [k for k, _, _ in logic.APPS if typed.get('app_' + k) != 'on']
+        stay = typed.get('stay', '')
+    else:
+        off, stay = logic.apps_off(old), logic.stay_app(old)
+    inner += ('<div class="pane p4"><input type="hidden" name="apps_form" value="1">'
+              '<label>Apps that take turns on the board</label>')
+    for key, name, _ in logic.APPS:
+        inner += ('<label class="check"><input type="checkbox" name="app_%s" value="on"%s>%s</label>' %
+                  (key, '' if key in off else ' checked', name))
+    choices = [('', 'Take turns')] + [(key, 'Only ' + name) for key, name, _ in logic.APPS]
+    inner += ('<label for="stay">Show</label><select id="stay" name="stay">' +
+              ''.join('<option value="%s"%s>%s</option>' % (k, ' selected' if k == stay else '', w) for k, w in choices) +
+              '</select><p class="small">A flight that comes overhead always takes the screen.</p><div class="row">' +
+              _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
+                      'seconds (a flight card: on the Flights tab)') +
+              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) + '</div></div>')
     # ---- Wi-Fi ----
     inner += '<div class="pane p2">'
     if home and saved:
@@ -243,11 +257,15 @@ def read_choice(fields, zip_lookup, old=None):
         return None, number_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
-    for key in ('wipes', 'holidays'):
-        if key in fields:
-            choice[key] = fields.get(key) != 'off'
-        elif isinstance(old.get(key), bool):
-            choice[key] = old[key]
+    if 'wipes' in fields:
+        choice['wipes'] = fields.get('wipes') != 'off'
+    elif isinstance(old.get('wipes'), bool):
+        choice['wipes'] = old['wipes']
+    apps = logic.read_apps(fields)
+    if apps is not None:
+        choice['apps_off'], choice['stay'] = apps
+    else:
+        choice['apps_off'], choice['stay'] = logic.apps_off(old), logic.stay_app(old)
     if 'cities' in fields:
         choice['cities'] = cities
     elif isinstance(old.get('cities'), list):

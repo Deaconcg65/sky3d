@@ -141,6 +141,14 @@ The weather cities are typed on the settings page, in order: any of the names in
 airport station) or a ZIP code for any town, whose nearest station is looked up once. Up to 10, or none. They are
 asked in turn, every few seconds at the start until each has answered, then one a minute.
 
+## Apps
+
+Each kind of screen is an app (`logic.APPS`): Flights nearby, Weather here, Weather cities, Clock and Holiday scenes.
+The Apps tab on the settings page turns each one on or off, and "Show" picks between taking turns through the apps that
+are on or staying on one. "Each app shows" sets how long each turn lasts, 5 to 60 seconds (30 to start). A flight
+overhead always takes the screen, whatever is picked, and when nothing that is on has anything to show the clock does.
+An app turned off stops at once, not at the end of its turn. "Changing screens" is on the Apps tab too.
+
 ## Changing screens
 
 A new screen comes in with a transition picked at random (`sky/wipe.py`): a slide to the left, a push up, a curtain
@@ -148,14 +156,14 @@ opening from the middle, a dissolve, or a plain swap, each half a second. The ne
 each frame is copied from the two screens a row at a time, so nothing is drawn twice. A flight that has just come
 overhead cuts straight in. The power budget holds: a frame is only lights from the two screens, and when both together
 would be over the budget the board swaps instead. A transition the board can't keep up with ends at once and is left
-out from then on. "Changing screens" on the settings page turns them off (plain swaps only).
+out from then on. "Changing screens" on the Apps tab turns them off (plain swaps only).
 
 ## Holidays
 
 On a holiday the board plays a short scene between the other screens, 12 seconds at most four times an hour
 (`logic.HOLIDAYS`); flights still come first. Christmas (December 24 and 25, by the board's own date) is snow falling
 past a lit tree with a twinkling star, and "Merry Christmas". More holidays come in later updates. "Holiday scenes" on
-the settings page turns them off. Each scene is mostly dark, inside the power budget.
+the Apps tab turns them off. Each scene is mostly dark, inside the power budget.
 
 ## Exact spot
 

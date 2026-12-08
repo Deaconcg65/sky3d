@@ -755,7 +755,7 @@ def ball_spot(step):
 
 
 CARD_LIMITS = (5, 30)      # the settings page's limits for how long each flight card shows, in seconds
-SCREEN_LIMITS = (5, 30)    # and for each of the other screens
+SCREEN_LIMITS = (5, 60)    # and for each of the other apps' screens
 
 
 def face_spans(data, size, face=(246, 241, 231)):
@@ -785,6 +785,7 @@ class Rotation:
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
         self.city_count = 0         # how many weather cities have answered: more than three scroll (city_seconds)
         self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
+        self.allowed = None         # the screens the owner's apps allow (allowed_kinds); None for all
 
     def _plan(self, flights, followed=0, now=0, holiday=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
@@ -810,12 +811,20 @@ class Rotation:
             have = ()
         if self.current is not None and now < self.until:
             kind, i = self.current
-            if (kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed):
+            if ((kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed)
+                    and (self.allowed is None or kind in self.allowed or kind == 'clock')):
                 return self.current
+        plans = 0
         while True:
             if not self.queue:
+                plans += 1
+                if plans > 2:            # nothing the owner's apps allow has anything to show: the clock
+                    self.current, self.until = ('clock', 0), now + self.screen_seconds
+                    return self.current
                 self.queue = self._plan(flights, followed, now, 'holiday' in have)
             kind, i, secs = self.queue.pop(0)
+            if self.allowed is not None and kind not in self.allowed:
+                continue
             if kind == 'flight' and i >= len(flights):
                 continue
             if kind == 'follow' and i >= followed:
@@ -960,8 +969,55 @@ def holiday_of(utc, zone):
 
 
 def holidays_on(c):
-    """Whether the holiday scenes show: on unless the owner turned them off."""
-    return not (isinstance(c, dict) and c.get('holidays') is False)
+    """Whether the holiday scenes show: on unless the owner turned that app off."""
+    return 'holidays' not in apps_off(c)
+
+
+# ---------- the apps ----------
+
+# Each kind of screen belongs to an app the owner can turn on or off on the settings page (Chris, December 8: "Can
+# the board cycle through the apps too"). The apps that are on take turns; or the board stays on one of them. A
+# flight that comes overhead takes the screen whatever is on. (app, name on the settings page, its screens)
+APPS = (
+    ('flights', 'Flights nearby', ('follow', 'flight', 'credit')),
+    ('weather', 'Weather here', ('weather', 'forecast')),
+    ('cities', 'Weather cities', ('cities',)),
+    ('clock', 'Clock', ('clock',)),
+    ('holidays', 'Holiday scenes', ('holiday',)),
+)
+
+
+def apps_off(c):
+    """The apps the owner turned off, from saved settings."""
+    off = c.get('apps_off') if isinstance(c, dict) else None
+    keys = [a[0] for a in APPS]
+    return [k for k in off if k in keys] if isinstance(off, list) else []
+
+
+def stay_app(c):
+    """The one app the board stays on, or '' when the apps take turns."""
+    v = c.get('stay') if isinstance(c, dict) else ''
+    return v if v in [a[0] for a in APPS] else ''
+
+
+def allowed_kinds(c):
+    """The screens that may take turns: the stay app's, or every app's that is on; the clock when that is none."""
+    stay = stay_app(c)
+    out = set()
+    for key, _, kinds in APPS:
+        if (key == stay) if stay else key not in apps_off(c):
+            out.update(kinds)
+    return out or {'clock'}
+
+
+def read_apps(fields):
+    """The apps part of the settings page: (apps turned off, the app to stay on), or None when the page had no apps
+    part (an older page), so the saved choice stays."""
+    if not fields.get('apps_form'):
+        return None
+    off = [key for key, _, _ in APPS if fields.get('app_' + key) != 'on']
+    stay = fields.get('stay') if fields.get('stay') in [a[0] for a in APPS] else ''
+    return off, stay
 
 
 def snowflake(i, ms, width=128, height=64):
@@ -1232,7 +1288,7 @@ SETTINGS = (
     ('max_planes', 'planes', PLANES_LIMITS, NEARBY_SHOWN),
     ('overhead_seconds', 'overhead', OVERHEAD_LIMITS, OVERHEAD_SECONDS),
     ('card_seconds', 'card', CARD_LIMITS, 12),
-    ('screen_seconds', 'screens', SCREEN_LIMITS, 8),
+    ('screen_seconds', 'screens', SCREEN_LIMITS, 30),
 )
 
 

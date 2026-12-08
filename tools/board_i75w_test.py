@@ -762,13 +762,25 @@ check(logic.address_place(census) == (28.5501, -81.3702) and logic.address_place
 check(logic.near_zip((28.55, -81.37), (28.54, -81.38)) and not logic.near_zip((28.55, 81.37), (28.54, -81.38)),
       'a spot must be near the ZIP code (a missing minus sign is caught)')
 form_ok = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
-g, e = web.read_choice(dict(form_ok, wipes='off', holidays='off'), lookup)
+g, e = web.read_choice(dict(form_ok, wipes='off', apps_form='1', app_flights='on', app_clock='on', stay='clock'), lookup)
 g2, e2 = web.read_choice(form_ok, lookup, g)
-check(g['wipes'] is False and g['holidays'] is False and g2['wipes'] is False and g2['holidays'] is False and
+check(g['wipes'] is False and g['apps_off'] == ['weather', 'cities', 'holidays'] and g['stay'] == 'clock' and
+      g2['wipes'] is False and g2['apps_off'] == g['apps_off'] and g2['stay'] == 'clock' and
       web.read_choice(dict(form_ok, wipes='on'), lookup)[0]['wipes'] is True,
-      'transitions and holiday scenes can be turned off on the phone, and stay as they were when not on the form')
-check('name="wipes"' in web.form_page([], {}) and 'name="holidays"' in web.form_page([], {}),
-      'the settings page has both choices')
+      'apps, the one to stay on and transitions are saved from the phone, and kept when not on the form')
+page_html = web.form_page([], g)
+check('name="wipes"' in page_html and 'name="app_flights" value="on" checked' in page_html and
+      'name="app_weather" value="on">' in page_html and '<option value="clock" selected>Only Clock' in page_html and
+      'for="t4">Apps' in page_html, 'the Apps tab shows which apps are on and the one the board stays on')
+check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'clock', 'holiday'} and
+      logic.allowed_kinds({'apps_off': ['clock', 'holidays']}) == {'follow', 'flight', 'credit', 'weather', 'forecast',
+                                                                    'cities'} and
+      logic.allowed_kinds({'stay': 'weather'}) == {'weather', 'forecast'} and
+      logic.allowed_kinds({'apps_off': [a[0] for a in logic.APPS]}) == {'clock'} and
+      not logic.holidays_on({'apps_off': ['holidays']}) and logic.holidays_on({'apps_off': ['bogus']}),
+      'the screens that take turns come from the apps that are on, or the one to stay on')
+check(logic.read_apps({}) is None and logic.read_apps({'apps_form': '1', 'stay': 'nope'}) ==
+      ([a[0] for a in logic.APPS], ''), 'a page without the apps part keeps the saved apps')
 g, e = web.read_choice(dict(form_ok, spot='28.5501, -81.3702'), lookup)
 check(g and g['lat'] == 28.5501 and g['lon'] == -81.3702 and g['exact'] and g['spot'] == '28.5501, -81.3702'
       and 'look_up' not in g, 'typed latitude and longitude are used as the board\'s spot')
@@ -1973,14 +1985,14 @@ check('board/i75w/logos/' in open(os.path.join(ROOT, '..', '..', '.gitignore')).
 
 # ---------- the owner's settings (December 4) ----------
 check(logic.board_settings({}) == {'range_miles': 10, 'max_planes': 5, 'overhead_seconds': 20, 'card_seconds': 12,
-                                   'screen_seconds': 8},
+                                   'screen_seconds': 30},
       'settings start at 10 miles, the nearest 5 flights, 20 seconds overhead, 12 seconds a flight, 8 a screen')
 check(logic.board_settings({'range_miles': 25, 'max_planes': 11, 'overhead_seconds': 4, 'card_seconds': True,
                             'screen_seconds': '12'})
-      == {'range_miles': 25, 'max_planes': 5, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 8},
+      == {'range_miles': 25, 'max_planes': 5, 'overhead_seconds': 20, 'card_seconds': 12, 'screen_seconds': 30},
       'saved settings outside their limits, or not whole numbers, fall back to the defaults')
 check(logic.read_settings({'range': '15', 'planes': '8', 'overhead': '45', 'card': '12', 'screens': ''}) ==
-      ({'range_miles': 15, 'max_planes': 8, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 8}, ''),
+      ({'range_miles': 15, 'max_planes': 8, 'overhead_seconds': 45, 'card_seconds': 12, 'screen_seconds': 30}, ''),
       'the settings page\'s numbers are read, and an empty box keeps the default')
 for field, value in (('planes', '11'), ('planes', '0'), ('range', '30'), ('range', '1'), ('overhead', '200'), ('card', 'ten'), ('screens', '-5'),
                      ('range', '1e3'), ('overhead', '12345')):
@@ -2342,7 +2354,7 @@ check(logic.holiday_of(eve, 'America/New_York') == 'christmas' and
       'Christmas Eve and Christmas Day bring the Christmas scene, the days around them do not')
 check(logic.holiday_of(logic.days_from_civil(2026, 12, 26) * 86400 + 3 * 3600, 'America/Los_Angeles') ==
       'christmas', 'the day is the board\'s own: still Christmas evening in California after midnight in London')
-check(logic.holidays_on({}) and not logic.holidays_on({'holidays': False}), 'holiday scenes are on unless turned off')
+check(logic.holidays_on({}) and not logic.holidays_on({'apps_off': ['holidays']}), 'holiday scenes are on unless turned off')
 flakes = [logic.snowflake(i, t) for i in range(36) for t in range(0, 20000, 250)]
 check(all(0 <= x < 128 and -2 <= y < 66 for x, y, b in flakes) and
       logic.snowflake(3, 1000)[1] > logic.snowflake(3, 0)[1], 'snowflakes stay on the screen and fall')
@@ -2356,6 +2368,23 @@ starts = [t for f, t in seen if f[0] == 'holiday']
 check(len(starts) == 4 and all(b - a >= logic.HOLIDAY_EVERY for a, b in zip(starts, starts[1:])) and
       all(rh.frame(t, [], ('weather',))[0] != 'holiday' for t in range(4000, 4100)),
       'on a holiday its scene plays four times an hour, and not on other days')
+ra = logic.Rotation(card_seconds=5, screen_seconds=5)
+ra.allowed = logic.allowed_kinds({'apps_off': ['weather', 'clock']})
+kinds = set(ra.frame(t, [{'hex': 'a'}], ('weather', 'forecast', 'cities'))[0] for t in range(0, 300))
+check(kinds == {'flight', 'cities', 'credit'}, 'apps turned off never show')
+ra = logic.Rotation(card_seconds=5, screen_seconds=5)
+ra.allowed = logic.allowed_kinds({'stay': 'clock'})
+check(set(ra.frame(t, [{'hex': 'a'}], ('weather', 'cities'))[0] for t in range(300, 600)) == {'clock'},
+      'the board can stay on one app')
+ra = logic.Rotation(card_seconds=5, screen_seconds=5)
+ra.allowed = logic.allowed_kinds({'stay': 'flights'})
+check(ra.frame(700, [], ('weather',)) == ('clock', 0) and ra.frame(720, [{'hex': 'a'}], ('weather',)) == ('flight', 0),
+      'staying on flights with none near shows the clock until one comes')
+
+rb = logic.Rotation(card_seconds=5, screen_seconds=30)
+first = rb.frame(0, [], ('weather', 'cities'))
+rb.allowed = logic.allowed_kinds({'apps_off': [k for k, _, kinds in logic.APPS if first[0] in kinds]})
+check(rb.frame(1, [], ('weather', 'cities'))[0] != first[0], 'an app turned off mid-turn stops at once')
 FakeI75.pushed.clear()
 s.fonts = {}
 scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
