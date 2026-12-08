@@ -29,6 +29,14 @@ TREE_LIGHTS = ((28, 12), (35, 17), (24, 21), (31, 26), (38, 30), (21, 33), (27, 
                (31, 47), (24, 43), (40, 36))
 XMAS_RED = 0xe23b3b
 XMAS_GREEN = 0x3fcf5f
+# Santa's sleigh and reindeer, flying left, one character a light: B reindeer, n Rudolph's nose, Y gold (antlers,
+# runners, harness), R red, W white, S face, K the sack of presents
+REINDEER = (('Y.Y.....', '.YB.....', 'nBBBBBB.', '..BBBBB.', '..B...B.'),
+            ('Y.Y.....', '.YB.....', 'nBBBBBB.', '..BBBBB.', '...B.B..'))
+SLEIGH = ('.......RRRW.....', '......RRRR......', '......WWWW......', '......SSSS......', '.....WWWWW.KKK..',
+          '....RRRRRRRKKKK.', 'YRRRRRRRRRRRRRRR', '.RRRRRRRRRRRRRR.', 'Y..............Y', '.YYYYYYYYYYYYYYY')
+SANTA_COLOURS = {'B': 0x8a5a2b, 'n': 0xff2020, 'Y': 0xd4a017, 'R': XMAS_RED, 'W': 0xffffff, 'S': 0xf1c27d,
+                 'K': 0x6b3a1e}
 
 # Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
 # 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps, but most
@@ -368,6 +376,9 @@ class Screen:
         return self.logo
 
     def _badge(self, text, colour, logo_name):
+        if logo_name == '@sleigh':
+            self._sleigh_badge()
+            return
         logo = self._load_logo(logo_name)
         if logo is not None:
             i = 0
@@ -676,10 +687,48 @@ class Screen:
         if scene == 'christmas':
             self.christmas(ms)
 
+    def _sprite(self, rows, x, y, scale=1, swap=None):
+        """Draw a little picture given as rows of letters (SANTA_COLOURS), scale lights to a letter; '.' is
+        nothing. swap changes one letter's colour for another's (Rudolph's nose on the other reindeer)."""
+        for r, row in enumerate(rows):
+            for c, ch in enumerate(row):
+                if ch == '.':
+                    continue
+                if swap and ch in swap:
+                    ch = swap[ch]
+                px, py = x + c * scale, y + r * scale
+                if px + scale <= 0 or px >= WIDTH or py + scale <= 0 or py >= HEIGHT:
+                    continue
+                self.pen(SANTA_COLOURS[ch], lift=False)
+                self.g.rectangle(px, py, scale, scale)
+
+    def _sleigh(self, x, y, ms):
+        """Santa's sleigh and three reindeer, Rudolph in front, at (x, y), galloping, with a twinkle behind."""
+        legs = (ms // 180) % 2
+        for i in range(3):
+            self._sprite(REINDEER[(legs + i) % 2], x + 9 * i, y + 4, 1, None if i == 0 else {'n': 'B'})
+        self.pen(SANTA_COLOURS['Y'], lift=False)
+        for hx in range(x + 7, x + 28):              # the harness, from Rudolph back to the sleigh
+            if 0 <= hx < WIDTH and (hx - x) % 9 in (6, 7, 8):
+                self.g.pixel(hx, y + 7)
+        self._sprite(SLEIGH, x + 28, y, 1)
+        for k in range(3):                           # a little trail of sparkles behind
+            sx, sy = x + 46 + 4 * k + (ms // 120 + k) % 2, y + 3 + (k * 3 + ms // 200) % 4
+            if 0 <= sx < WIDTH and ((ms // 150) + k) % 3:
+                self.pen(0xfff2a0 if k == 0 else GREY, lift=False)
+                self.g.pixel(sx, sy)
+
+    def _sleigh_badge(self):
+        """Santa's flight card has his sleigh where an airline's logo goes."""
+        self._sprite(SLEIGH, 5, 12, 2)
+        self.pen(0xfff2a0, lift=False)
+        for sx, sy in ((5, 5), (32, 8), (20, 3), (37, 36), (3, 36)):
+            self.g.pixel(sx, sy)
+
     @budget
     def christmas(self, ms):
-        """Christmas: snow falling past a lit tree with a twinkling star, "Merry Christmas" beside it. Mostly dark,
-        so it asks little of the supply."""
+        """Christmas: snow falling past a lit tree with a twinkling star, Santa's sleigh and reindeer flying over it,
+        "Merry Christmas" beside it. Mostly dark, so it asks little of the supply."""
         if not self._start(('xmas', ms)):
             return
         g = self.g
@@ -704,6 +753,9 @@ class Screen:
         self.pen(star, lift=False)
         g.rectangle(31, 2, 3, 5)
         g.rectangle(29, 4, 7, 1)
+        sx, sy = logic.sleigh_spot(ms)                       # Santa, flying over the tree
+        if sx < WIDTH:
+            self._sleigh(sx, sy, ms)
         small = self._font(CLOCK_SMALL)
         for word, colour, y in (('Merry', XMAS_RED, 16), ('Christmas', XMAS_GREEN, 32)):
             if small:

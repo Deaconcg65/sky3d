@@ -787,11 +787,13 @@ class Rotation:
         self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
         self.allowed = None         # the screens the owner's apps allow (allowed_kinds); None for all
 
-    def _plan(self, flights, followed=0, now=0, holiday=False):
+    def _plan(self, flights, followed=0, now=0, holiday=False, santa=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
         if holiday and now - self.holiday_at >= HOLIDAY_EVERY:
             q.append(('holiday', 0, HOLIDAY_SECONDS))
+            if santa:
+                q.append(('santa', 0, SANTA_SECONDS))   # on Christmas Eve, Santa's own flight card after the scene
         for kind in IDLE:
             secs = city_seconds(self.city_count, self.screen_seconds) if kind == 'cities' else self.screen_seconds
             q.append((kind, 0, secs))
@@ -821,7 +823,7 @@ class Rotation:
                 if plans > 2:            # nothing the owner's apps allow has anything to show: the clock
                     self.current, self.until = ('clock', 0), now + self.screen_seconds
                     return self.current
-                self.queue = self._plan(flights, followed, now, 'holiday' in have)
+                self.queue = self._plan(flights, followed, now, 'holiday' in have, 'santa' in have)
             kind, i, secs = self.queue.pop(0)
             if self.allowed is not None and kind not in self.allowed:
                 continue
@@ -829,7 +831,7 @@ class Rotation:
                 continue
             if kind == 'follow' and i >= followed:
                 continue
-            if kind in ('weather', 'forecast', 'cities', 'holiday') and kind not in have:
+            if kind in ('weather', 'forecast', 'cities', 'holiday', 'santa') and kind not in have:
                 continue
             if kind == 'holiday':
                 self.holiday_at = now
@@ -973,6 +975,42 @@ def holidays_on(c):
     return 'holidays' not in apps_off(c)
 
 
+# Santa (Chris, December 8: "Needs Santa"): his sleigh and reindeer fly over the tree in the Christmas scene, and
+# on Christmas Eve evening, after the scene, Santa's own flight card, laid out like any flight's.
+SLEIGH_SPEED = 28     # lights a second, right to left across the top of the scene
+SLEIGH_GAP = 60       # lights of empty sky before it comes round again: once every eight seconds or so
+SLEIGH_WIDTH = 56   # the reindeer, the sleigh and its sparkles
+SANTA_SECONDS = 10
+SANTA_FROM = 18       # Christmas Eve from 6 PM where the board is, until midnight
+
+
+def sleigh_spot(ms, width=128):
+    """Where the sleigh's left edge and top are ms thousandths of a second into the scene: (x, y). It comes in at
+    the right, flies left with a gentle rise and fall, and comes round again after a stretch of empty sky."""
+    lap = width + SLEIGH_WIDTH + SLEIGH_GAP
+    x = width - (ms * SLEIGH_SPEED // 1000) % lap
+    y = 2 + int(round(1.5 + 1.5 * math.sin(ms / 700)))
+    return x, y
+
+
+def santa_time(utc, zone):
+    """Whether it is Christmas Eve evening where the board is, when Santa's flight card shows."""
+    if utc is None:
+        return False
+    t = utc + utc_offset(utc, zone)
+    y, m, d = civil_from_days(t // 86400)
+    return m == 12 and d == 24 and (t % 86400) // 3600 >= SANTA_FROM
+
+
+SANTA_TURNS = (('North Pole', 'To: your house'), ('Rooftop height', 'Very fast, going west'),
+               ('Santa Claus', 'Nearly here: sleep!'))
+
+
+def santa_card(phase):
+    """Santa's flight card, like logic.card: (lines, (under1, under2), climb)."""
+    return ['SANTA1', 'NPL-HOME', 'Sleigh, 9 deer'], SANTA_TURNS[phase % len(SANTA_TURNS)], 0
+
+
 # ---------- the apps ----------
 
 # Each kind of screen belongs to an app the owner can turn on or off on the settings page (Chris, December 8: "Can
@@ -983,7 +1021,7 @@ APPS = (
     ('weather', 'Weather here', ('weather', 'forecast')),
     ('cities', 'Weather cities', ('cities',)),
     ('clock', 'Clock', ('clock',)),
-    ('holidays', 'Holiday scenes', ('holiday',)),
+    ('holidays', 'Holiday scenes', ('holiday', 'santa')),
 )
 
 

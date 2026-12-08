@@ -162,7 +162,9 @@ out from then on. "Changing screens" on the Apps tab turns them off (plain swaps
 
 On a holiday the board plays a short scene between the other screens, 12 seconds at most four times an hour
 (`logic.HOLIDAYS`); flights still come first. Christmas (December 24 and 25, by the board's own date) is snow falling
-past a lit tree with a twinkling star, and "Merry Christmas". More holidays come in later updates. "Holiday scenes" on
+past a lit tree with a twinkling star, Santa's sleigh and reindeer (Rudolph in front) flying over it every eight
+seconds or so, and "Merry Christmas". On Christmas Eve from 6 PM until midnight, Santa's own flight card follows the
+scene: SANTA1, North Pole to your house, with his sleigh where the airline logo goes. More holidays come in later updates. "Holiday scenes" on
 the Apps tab turns them off. Each scene is mostly dark, inside the power budget.
 
 ## Exact spot

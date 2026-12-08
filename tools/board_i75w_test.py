@@ -772,7 +772,8 @@ page_html = web.form_page([], g)
 check('name="wipes"' in page_html and 'name="app_flights" value="on" checked' in page_html and
       'name="app_weather" value="on">' in page_html and '<option value="clock" selected>Only Clock' in page_html and
       'for="t4">Apps' in page_html, 'the Apps tab shows which apps are on and the one the board stays on')
-check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'clock', 'holiday'} and
+check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'clock', 'holiday',
+                                  'santa'} and
       logic.allowed_kinds({'apps_off': ['clock', 'holidays']}) == {'follow', 'flight', 'credit', 'weather', 'forecast',
                                                                     'cities'} and
       logic.allowed_kinds({'stay': 'weather'}) == {'weather', 'forecast'} and
@@ -2394,6 +2395,37 @@ check(len(FakeI75.pushed) == 24 and all(frame_amps(f) <= scr.BUDGET_AMPS for f i
       FakeI75.pushed[0] != FakeI75.pushed[1], 'the Christmas scene moves from frame to frame and stays inside the budget')
 scr.BRAND_DIR = real_brand
 s.fonts = {}
+
+# Santa (December 8, "Needs Santa"): the sleigh over the tree, and his flight card on Christmas Eve evening
+spots = [logic.sleigh_spot(t) for t in range(0, 20000, 50)]
+check(spots[0][0] == 128 and spots[1][0] < spots[0][0] and min(x for x, y in spots) < -logic.SLEIGH_WIDTH and
+      any(x == 128 for x, y in spots[1:]) and all(2 <= y <= 5 for x, y in spots),
+      'the sleigh comes in at the right, flies left across the top of the sky, and comes round again')
+at6 = logic.days_from_civil(2026, 12, 24) * 86400 + 23 * 3600          # 6 PM in Connecticut on Christmas Eve
+check(logic.santa_time(at6, 'America/New_York') and not logic.santa_time(at6 - 60, 'America/New_York') and
+      logic.santa_time(at6 + 6 * 3600 - 60, 'America/New_York') and not logic.santa_time(at6 + 6 * 3600, 'America/New_York')
+      and not logic.santa_time(at6, 'America/Los_Angeles') and not logic.santa_time(None, 'America/New_York'),
+      'Santa\'s flight shows on Christmas Eve from 6 PM to midnight, by the board\'s own clock')
+check(logic.santa_card(0)[0] == ['SANTA1', 'NPL-HOME', 'Sleigh, 9 deer'] and
+      len(set(logic.santa_card(p)[1] for p in range(3))) == 3 and logic.santa_card(3) == logic.santa_card(0),
+      'Santa\'s card reads like a flight\'s, and its two lower lines take turns')
+rs = logic.Rotation(card_seconds=5, screen_seconds=5)
+order = []
+for t in range(0, 900):
+    f = rs.frame(t, [], ('weather', 'holiday', 'santa'))
+    if not order or order[-1] != f[0]:
+        order.append(f[0])
+check('santa' in order and order[order.index('santa') - 1] == 'holiday' and order.count('santa') == 1,
+      'on Christmas Eve evening Santa\'s card follows the Christmas scene')
+rs = logic.Rotation(card_seconds=5, screen_seconds=5)
+rs.allowed = logic.allowed_kinds({'apps_off': ['holidays']})
+check(all(rs.frame(t, [], ('weather', 'holiday', 'santa'))[0] not in ('holiday', 'santa') for t in range(0, 900)),
+      'turning off holiday scenes turns off Santa\'s card too')
+FakeI75.pushed.clear()
+s.flight(('', 0, '@sleigh'), *logic.santa_card(0))
+check(len(FakeI75.pushed) == 1 and frame_amps(FakeI75.pushed[0]) <= scr.BUDGET_AMPS and
+      sum(1 for c in FakeI75.pushed[0] if c[0] == 'rect' and c[1] < 41 and c[3] == 2) > 50,
+      'Santa\'s card draws his sleigh where a logo goes, inside the budget')
 
 
 class FakeQR:

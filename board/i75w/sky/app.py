@@ -250,6 +250,8 @@ while True:
             scene = logic.holiday_of(utc, net.zone) if logic.holidays_on(config) else ''
             if scene:
                 have.append('holiday')
+                if scene == 'christmas' and logic.santa_time(utc, net.zone):
+                    have.append('santa')
             kind, i = turns.frame(now, shown, have, len(far))
             p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
             view_is((kind, p['hex']) if p else (kind, i))
@@ -276,6 +278,9 @@ while True:
                 while ms_since(holiday_from) < stop:
                     screen.holiday(scene, ms_since(holiday_from))
                     time.sleep(0.04)
+            elif kind == 'santa':
+                lines, under, climb = logic.santa_card(phase)
+                screen.flight(('', 0, '@sleigh'), lines, under, climb, 0xe23b3b)
             elif kind == 'credit':
                 screen.page('Flights from', [net.source or 'free networks', 'Routes from', net.route_note], GREY, GREY)
             else:
