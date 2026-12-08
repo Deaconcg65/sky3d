@@ -74,8 +74,12 @@ and the puppy show at full brightness; an all-white screen drops to about 0.36 o
 of full, still inside the same budget. The panel test keeps every light at 0.4, so its all-white screen asks about
 3.7 amps, the most it can, to check the supply holds steady. Don't raise the budget.
 
-To load files with Thonny, plug the Mac's USB-C cable into the controller. Pimoroni recommends keeping the panels'
-supply connected while programming, so the panels don't draw from the Mac.
+Never have the USB-C cable and the wall supply plugged in at the same time. The controller takes its power from the
+screw terminals, so with both in, the wall supply and the Mac feed the same 5 volt line against each other. That
+is what damaged board 1's first controller (smoke and a hot USB-C corner, Dec 8). To load files with Thonny: pull
+the wall plug first, then plug the Mac's USB-C cable into the controller. The panels stay dark while the Mac powers
+the controller, which is fine. When the files are loaded, quit Thonny, pull the USB-C cable, and only then plug the
+wall supply back in.
 
 ## Airline logos
 
