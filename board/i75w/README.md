@@ -11,7 +11,7 @@ and below 12,000 feet, takes over the screen until it has passed and for at leas
 
 When no flight is showing, the screens take turns: the weather now (a picture, the temperature, the words for it,
 today's high and low), the next three days, weather in the cities the owner picks (ten big cities to start; three fit on the screen, and more scroll up slowly, once round the list), and a
-big clock with the day and date. How long each flight and each of these screens shows is set on the settings page.
+big clock with the day and date, in smooth lettering (the Inter typeface, SIL Open Font License, drawn soft-edged at the panel's size by `tools/board_clockfont.py` into `brand/clock_big.bin` and `brand/clock_small.bin`; without those files the clock uses the panel's own font). How long each flight and each of these screens shows is set on the settings page.
 
 This folder has run only on a computer so far (`tools/board_i75w_test.py`). Nothing here has run on the board yet.
 

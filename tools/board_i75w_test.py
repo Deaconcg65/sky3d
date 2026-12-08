@@ -2172,6 +2172,24 @@ check('Phoenix' in ys and 'New York' in ys and ys['Phoenix'] < ys['New York'] an
 s.g.off = []   # a scrolling city half off the edge is meant: the panel's own drawing clips it
 s.clock('12:59 PM', 'Wednesday, September 30')
 check(not s.g.off, 'the longest day and date still fits under the clock')
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+s.fonts = {}
+s.g.off = []
+s.shown = None
+s.clock('12:59 PM', 'Wednesday, September 30')
+rects = [c for c in s.g.calls if c[0] == 'rect']
+check(not [c for c in s.g.calls if c[0] == 'text'] and len(rects) > 300 and not s.g.off and
+      min(c[2] for c in rects) >= scr.CLOCK_TOP and max(c[1] + c[3] for c in rects) <= 126,
+      'with its lettering files the clock is drawn smooth, time, PM and date all on the panels')
+pens = set(c[1] for c in s.g.calls if c[0] == 'pen')
+check(len(pens) > 8, 'its edges use many brightness levels, so they look soft rather than stepped')
+check(s.soft_width(s._font(scr.CLOCK_BIG), '10:00') == s.soft_width(s._font(scr.CLOCK_BIG), '18:88'),
+      'every digit is the same width, so the time does not shift as it changes')
+s.fonts = {scr.CLOCK_BIG: None, scr.CLOCK_SMALL: None}
+s.clock('7:05 AM', 'Monday, December 8')
+check(any(c[0] == 'text' and c[1] == '7:05 AM' for c in s.g.calls), 'without the files the clock uses the plain font')
+scr.BRAND_DIR = real_brand
+s.fonts = {}
 
 
 class FakeQR:

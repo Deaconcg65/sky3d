@@ -74,6 +74,10 @@ PUPPY = 40
 PUPPY_AT = (4, 12)        # where the puppy sits on the waiting screen
 BALL = 0xf6f1e7           # the collar's white ball
 SHOWS_BEHIND = (0x000000, 0x16304f, 0xff7a45, 0xc4562e)   # puppy colours the ball shows over round the back
+# The clock's smooth lettering (tools/board_clockfont.py, from the Inter typeface): big digits for the time, small
+# letters for the date and AM or PM. Without the files the clock uses the panel's own blocky font.
+CLOCK_BIG, CLOCK_SMALL = 'clock_big.bin', 'clock_small.bin'
+CLOCK_TOP = 10            # where the time's digits start
 
 
 def soft(colour, level):
@@ -179,6 +183,7 @@ class Screen:
         self.shown = None
         self.logo_name, self.logo = None, None
         self.puppy, self.puppy_tried, self.face = None, False, None
+        self.fonts = {}           # the clock's smooth lettering, read from the brand folder when first wanted
         self.step, self.ball = 0, None
 
     # ---------- small helpers ----------
@@ -325,23 +330,103 @@ class Screen:
             self.line(text, 2, 18 + 12 * i, WIDTH - 4, colour)
         self._finish()
 
+    # ---------- smooth lettering ----------
+
+    def _font(self, name):
+        """(height, {character: (width, advance, start in the data)}, data) for one of the clock's lettering files,
+        or None when it is missing or does not read right."""
+        if name not in self.fonts:
+            font = None
+            try:
+                with open(BRAND_DIR + name, 'rb') as f:
+                    data = f.read()
+                h, n, i, letters = data[0], data[1], 2, {}
+                for _ in range(n):
+                    ch, w, adv = chr(data[i]), data[i + 1], data[i + 2]
+                    letters[ch] = (w, adv, i + 3)
+                    i += 3 + w * h
+                if i == len(data) and h:
+                    font = (h, letters, data)
+            except (OSError, MemoryError, IndexError):
+                pass
+            self.fonts[name] = font
+        return self.fonts[name]
+
+    def soft_width(self, font, text):
+        h, letters, _ = font
+        w = 0
+        for i, ch in enumerate(text):
+            g = letters.get(ch)
+            if g:
+                w += g[0] if i == len(text) - 1 else g[1]
+        return w
+
+    def soft_text(self, font, text, x, y, colour):
+        """Words in smooth lettering: each light at its own brightness, so the edges are soft rather than stepped.
+        Each row of a letter goes out as runs of one brightness."""
+        h, letters, data = font
+        r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
+        level = self.drawn
+        pens = [None] + [self.g.create_pen(int(r * level * k / 15), int(g * level * k / 15), int(b * level * k / 15))
+                         for k in range(1, 16)]
+        for ch in text:
+            gl = letters.get(ch)
+            if not gl:
+                continue
+            w, adv, start = gl
+            for row in range(h):
+                i = start + row * w
+                col = 0
+                while col < w:
+                    k = data[i + col]
+                    run = 1
+                    while col + run < w and data[i + col + run] == k:
+                        run += 1
+                    if k:
+                        self.g.set_pen(pens[k])
+                        self.g.rectangle(x + col, y + row, run, 1)
+                    col += run
+            x += adv
+
     @budget
     def clock(self, time_text, date_text):
         key = ('c', time_text, date_text)
         if not self._start(key):
             return
-        self.g.set_font('bitmap8')
-        scale = 3 if self.g.measure_text(time_text, 3) <= WIDTH - 4 else 2
-        w = self.g.measure_text(time_text, scale)
-        self.pen(WHITE)
-        self.g.text(time_text, (WIDTH - w) // 2, 10, -1, scale)
-        w = self.g.measure_text(date_text, 1)
-        if w <= WIDTH - 4:
-            self.pen(GREY)
-            self.g.text(date_text, (WIDTH - w) // 2, 46, -1, 1)
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        if big and small:
+            self._smooth_clock(big, small, time_text, date_text)
         else:
-            self.line(date_text, 2, 46, WIDTH - 4, GREY)
+            self.g.set_font('bitmap8')
+            scale = 3 if self.g.measure_text(time_text, 3) <= WIDTH - 4 else 2
+            w = self.g.measure_text(time_text, scale)
+            self.pen(WHITE)
+            self.g.text(time_text, (WIDTH - w) // 2, 10, -1, scale)
+            w = self.g.measure_text(date_text, 1)
+            if w <= WIDTH - 4:
+                self.pen(GREY)
+                self.g.text(date_text, (WIDTH - w) // 2, 46, -1, 1)
+            else:
+                self.line(date_text, 2, 46, WIDTH - 4, GREY)
         self._finish()
+
+    def _smooth_clock(self, big, small, time_text, date_text):
+        """The time in big smooth digits with AM or PM small beside it, and the date under it, shortened until it
+        fits ("Wednesday, September 30", then "Wednesday, Sep 30", then "Wed, Sep 30")."""
+        digits, _, ampm = time_text.partition(' ')
+        tw = self.soft_width(big, digits)
+        aw = self.soft_width(small, ampm) + 3 if ampm else 0
+        x = (WIDTH - tw - aw) // 2
+        self.soft_text(big, digits, x, CLOCK_TOP, WHITE)
+        if ampm:
+            self.soft_text(small, ampm, x + tw + 3, CLOCK_TOP, GREY)
+        day, _, rest = date_text.partition(', ')
+        month, _, num = rest.partition(' ')
+        for d in (date_text, '%s, %s %s' % (day, month[:3], num), '%s, %s %s' % (day[:3], month[:3], num)):
+            w = self.soft_width(small, d)
+            if w <= WIDTH - 4 or not rest:
+                self.soft_text(small, d, max(2, (WIDTH - w) // 2), CLOCK_TOP + big[0] + 8, GREY)
+                break
 
     # ---------- weather ----------
 

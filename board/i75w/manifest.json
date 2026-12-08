@@ -1,6 +1,14 @@
 {
  "board": "skypuppy3d LED flight board, Interstate 75 W",
  "files": {
+  "brand/clock_big.bin": {
+   "sha": "6e73a1151f5f313a49b208fe264494541722db18bc19a0e5e2fed6d45341ae95",
+   "size": 5911
+  },
+  "brand/clock_small.bin": {
+   "sha": "e0f517ac3e53cb66a7fd11bd78e0d9726972f9f146b95a8842ee24d5977e8007",
+   "size": 4991
+  },
   "brand/puppy.bin": {
    "sha": "c61555b22c52fd77df243ad133ec232a834897bc63ea804984e81f3101121b1c",
    "size": 4800
@@ -26,8 +34,8 @@
    "size": 19196
   },
   "sky/screen.py": {
-   "sha": "7de555f4db799e80b65ba53a022064643a2e81571ed4e150acdb9f3bf946c0dc",
-   "size": 26605
+   "sha": "3b1fb2ee7b4e01d502a66aaf9538c151b15a19ff0bcec0eefc6e21ca1788eb4f",
+   "size": 30574
   },
   "sky/setup.py": {
    "sha": "bcc6b968c5ec5cc67556193efe65734ae28207aff1db7404c88c590f3195a705",
