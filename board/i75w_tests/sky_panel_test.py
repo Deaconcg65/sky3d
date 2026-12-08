@@ -17,7 +17,7 @@
 
 PANEL_TYPE = "generic"      # "generic" or "fm6126a"
 COLOUR_ORDER = "rgb"        # "rgb", "rbg", "grb", "gbr", "brg" or "bgr"
-BRIGHT = 0.4                # the same cap the board program uses (MAX_LEVEL in sky/screen.py); never raise it
+BRIGHT = 0.4                # every light in this test stays at 0.4 of full; never raise it
 ALL_WHITE = BRIGHT          # screen 3, every light at once: two panels at this cap stay inside one 5 volt 4 amp supply
 
 import time

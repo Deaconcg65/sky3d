@@ -24,24 +24,35 @@ RAIN = 0x3b82f6
 BOLT = 0xffe000
 
 # Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
-# 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps. Current
-# rises with how bright the lights are, so capping every colour at MAX_LEVEL of full keeps even an all-white screen
-# at 8 x 0.4 = 3.2 amps, and with half an amp for the controller and its Wi-Fi the worst any screen can ask is
-# 3.7 amps of the 4. Nothing brighter than MAX_LEVEL ever reaches the panels, whatever is drawn.
+# 64x64 panel (product 4732) at up to 4 amps with every light fully white, so two panels could ask 8 amps, but most
+# screens light only a small share of the lights: a flight card, the clock or a page of words is mostly black. So each
+# screen is drawn at full brightness and the board adds up the light it asks for as it draws (each light's red, green
+# and blue, over all the lights). If that comes to more than BUDGET_AMPS, the screen is drawn again dimmer, just
+# enough to fit, before it reaches the panels. A mostly dark screen shows at full brightness; an all-white screen
+# drops to about 0.36 of full. Nothing that goes past the budget is ever shown.
 SUPPLY_AMPS = 4.0        # the board's one power supply
 PANEL_AMPS = 4.0         # Adafruit's figure for one 64x64 panel, every light white at full brightness
 PANELS = 2
 CONTROLLER_AMPS = 0.5    # the Interstate 75 W with Wi-Fi on, with room to spare
-MAX_LEVEL = 0.4          # the brightest any colour of any light gets, as a share of full
+BUDGET_AMPS = 3.5        # the most any screen may ask, controller included: half an amp inside the supply
+
+BRIGHT = 1.0             # by day: as bright as the budget lets each screen be
+NIGHT = 0.6              # late at night: this share of full, still inside the budget
 
 
-def worst_amps(level):
-    """The most the board can draw with every light white at this level: the panels plus the controller."""
-    return PANELS * PANEL_AMPS * min(level, MAX_LEVEL) + CONTROLLER_AMPS
+def screen_amps(light):
+    """What a screen asks of the supply: light is its lights' red, green and blue added up (0 to 255 each), so an
+    all-white screen at full is 128 x 64 x 765."""
+    return PANELS * PANEL_AMPS * light / (WIDTH * HEIGHT * 765) + CONTROLLER_AMPS
 
 
-BRIGHT = MAX_LEVEL   # by day
-NIGHT = 0.25         # late at night
+def fit_level(level, light):
+    """The level to draw a screen at so it fits the budget, if it was drawn at level and asked light; None if it fits."""
+    amps = screen_amps(light)
+    if amps <= BUDGET_AMPS:
+        return None
+    return level * (BUDGET_AMPS - CONTROLLER_AMPS) / (amps - CONTROLLER_AMPS) * 0.98
+
 
 # The panel chip and colour order this board's panels need, saved in /panel.txt by board/i75w_tests/sky_panel_test.py
 # once its screens look right (for example "generic rgb"). Without that file: generic panels, red-green-blue. The file
@@ -67,7 +78,7 @@ SHOWS_BEHIND = (0x000000, 0x16304f, 0xff7a45, 0xc4562e)   # puppy colours the ba
 
 def soft(colour, level):
     r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
-    # lift dark airline colours so they still read on black, then scale everything down to the cap
+    # lift dark airline colours so they still read on black, then scale to the screen's level
     most = max(r, g, b, 1)
     if most < 160:
         lift = 160 / most
@@ -90,6 +101,69 @@ def panel_settings(path=PANEL_FILE):
     return chip, order
 
 
+class Lights:
+    """Stands in front of PicoGraphics: everything is drawn as asked, and the light each screen asks for is added up
+    (PicoGraphics can't be read back). Shapes count their whole box and words half of theirs, so the sum is never
+    less than what lights."""
+
+    def __init__(self, g):
+        self.g = g
+        self.light = 0
+        self.weight = 0
+
+    def __getattr__(self, name):
+        return getattr(self.g, name)
+
+    def create_pen(self, r, g, b):
+        return (self.g.create_pen(r, g, b), r + g + b)
+
+    def set_pen(self, pen):
+        self.g.set_pen(pen[0])
+        self.weight = pen[1]
+
+    def clear(self):
+        self.g.clear()
+        self.light = WIDTH * HEIGHT * self.weight
+
+    def _box(self, w, h):
+        if w > 0 and h > 0:
+            self.light += min(w, WIDTH) * min(h, HEIGHT) * self.weight
+
+    def rectangle(self, x, y, w, h):
+        self.g.rectangle(x, y, w, h)
+        self._box(w, h)
+
+    def pixel(self, x, y):
+        self.g.pixel(x, y)
+        self.light += self.weight
+
+    def circle(self, x, y, r):
+        self.g.circle(x, y, r)
+        self._box(2 * r + 1, 2 * r + 1)
+
+    def triangle(self, x1, y1, x2, y2, x3, y3):
+        self.g.triangle(x1, y1, x2, y2, x3, y3)
+        self._box(max(x1, x2, x3) - min(x1, x2, x3) + 1, max(y1, y2, y3) - min(y1, y2, y3) + 1)
+
+    def text(self, text, x, y, wrap=-1, scale=1):
+        self.g.text(text, x, y, wrap, scale)
+        self._box(self.g.measure_text(text, scale), 4 * scale)   # half the 8-tall row: letters light well under half
+
+
+def budget(draw):
+    """Wraps each screen: if the screen came to more light than the budget, draw it again at the level that fits."""
+    def run(self, *a, **k):
+        self.redo = None
+        for _ in range(4):
+            draw(self, *a, **k)
+            if self.redo is None:
+                break
+            self.dim, self.redo = self.redo, None
+            self.shown = None
+        self.dim = None
+    return run
+
+
 class Screen:
     def __init__(self):
         chip, order = panel_settings()
@@ -97,8 +171,11 @@ class Screen:
             display=Interstate75.DISPLAY_INTERSTATE75_128X64,
             panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
             color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
-        self.g = self.i75.display
-        self.level = BRIGHT
+        self.real = self.i75.display
+        self.g = Lights(self.real)
+        self.level = BRIGHT       # day or night
+        self.drawn = BRIGHT       # the level the screen showing now was drawn at, after the budget
+        self.dim, self.redo = None, None
         self.shown = None
         self.logo_name, self.logo = None, None
         self.puppy, self.puppy_tried, self.face = None, False, None
@@ -113,7 +190,7 @@ class Screen:
             self.shown = None    # draw again at the new brightness
 
     def pen(self, colour, lift=True):
-        level = min(self.level, MAX_LEVEL)   # the power cap: see MAX_LEVEL
+        level = self.drawn
         if lift:
             colour = soft(colour, level)
         else:
@@ -146,12 +223,17 @@ class Screen:
         if key == self.shown:
             return False
         self.shown = key
+        self.drawn = self.dim if self.dim is not None else self.level
         self.g.set_pen(self.g.create_pen(0, 0, 0))
         self.g.clear()
         return True
 
-    def _finish(self):
-        self.i75.update(self.g)
+    def _finish(self, check=True):
+        if check:
+            self.redo = fit_level(self.drawn, self.g.light)
+            if self.redo is not None:
+                return           # too bright for the supply: budget draws it again dimmer, and this never shows
+        self.i75.update(self.real)
 
     def _load_logo(self, name):
         if name == self.logo_name:
@@ -202,6 +284,7 @@ class Screen:
 
     # ---------- what the apps show ----------
 
+    @budget
     def flight(self, badge, lines, under, climb=0, colour=WHITE, flash=False):
         """A flight card, laid out like the boards Chris picked: the badge or logo top left, three lines beside it
         (the flight number in colour, the route codes, the aircraft type) and two full-width lines under it, from
@@ -231,6 +314,7 @@ class Screen:
             self.g.rectangle(WIDTH - 1, 0, 1, HEIGHT)
         self._finish()
 
+    @budget
     def page(self, top, lines, top_colour=WHITE, colour=GREY):
         """A full-width page: a heading, then up to four lines under it (weather, messages, setup steps)."""
         key = ('p', top, tuple(lines), top_colour, colour)
@@ -241,6 +325,7 @@ class Screen:
             self.line(text, 2, 18 + 12 * i, WIDTH - 4, colour)
         self._finish()
 
+    @budget
     def clock(self, time_text, date_text):
         key = ('c', time_text, date_text)
         if not self._start(key):
@@ -315,6 +400,7 @@ class Screen:
                 self.g.triangle(mx, bottom - 2, mx - s // 6, bottom + s // 8, mx + 1, bottom + s // 8)
                 self.g.triangle(mx - 1, bottom + s // 8, mx + s // 6, bottom + s // 8, mx - 2, bottom + s // 4)
 
+    @budget
     def weather_now(self, info):
         """The weather now: its picture, the temperature, the words for it, and today's high and low (logic.
         weather_info and logic.high_low_text)."""
@@ -336,6 +422,7 @@ class Screen:
         self.line(hl, 2, 52, WIDTH - 4, GREY)
         self._finish()
 
+    @budget
     def forecast(self, days):
         """The next few days in columns: the day, its picture, the high and the low. days from logic.weather_info."""
         key = ('d', tuple(days))
@@ -358,6 +445,7 @@ class Screen:
                 self.g.text(lo_t, x + (col - self.g.measure_text(lo_t, 1)) // 2, 50, -1, 1)
         self._finish()
 
+    @budget
     def cities(self, rows):
         """Weather around the country: up to three cities, each a picture, the city and its temperature."""
         key = ('u', tuple(rows))
@@ -401,6 +489,7 @@ class Screen:
                     self.g.rectangle(x + (mx + 1) * scale, y + (my + 1) * scale, scale, scale)
         return full
 
+    @budget
     def code_page(self, text, lines, heading=''):
         """A code to scan on the left, words on the right. Without the QR code module: the heading and the words
         across the page."""
@@ -480,6 +569,7 @@ class Screen:
                     self.g.set_pen(self.g.create_pen(0, 0, 0))
                 self.g.pixel(PUPPY_AT[0] + x, PUPPY_AT[1] + y)
 
+    @budget
     def waiting(self, top, bottom='', colour=WHITE):
         """A waiting screen (starting up, joining the Wi-Fi, updating, restarting): Chris's puppy, whose collar ball
         goes round each time spin is called, with two lines beside it. Without the puppy's file, a plain message."""
@@ -504,7 +594,7 @@ class Screen:
         self.step += 1
         self.ball = logic.ball_spot(self.step)
         self._ball(True)
-        self._finish()
+        self._finish(check=False)    # nine lights moving round: the screen's light hardly changes
 
     def spin_for(self, seconds, every=0.1):
         """Keep the ball going round for this long, instead of a plain wait."""

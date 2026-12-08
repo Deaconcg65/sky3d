@@ -66,10 +66,13 @@ adapter's terminals, so cut the forks off and put the bare wire ends in the term
 the arrows down the middle of the backs pointing from the panel the controller sits on toward the other panel (the
 arrows along the sides point to the top of the picture); that way the short ribbon cable reaches between them.
 
-Adafruit rates each 64x64 panel at up to 4 amps with every light fully white, 8 amps for two. The board program
-caps every colour at 0.4 of full (MAX_LEVEL in sky/screen.py), so even an all-white screen asks 3.2 amps for the
-panels, and with half an amp for the controller the worst case is 3.7 of the supply's 4 amps. The panel test uses
-the same cap, and its all-white screen shows that worst case so the supply can be checked. Don't raise the cap.
+Adafruit rates each 64x64 panel at up to 4 amps with every light fully white, 8 amps for two, but most screens
+light only a small share of the lights. So the board program draws each screen at full brightness, adds up the
+light it asks for as it draws, and if that comes to more than 3.5 amps with the controller (BUDGET_AMPS in
+sky/screen.py), draws it again just dim enough to fit before it reaches the panels. Flight cards, the clock, words
+and the puppy show at full brightness; an all-white screen drops to about 0.36 of full. At night everything is 0.6
+of full, still inside the same budget. The panel test keeps every light at 0.4, so its all-white screen asks about
+3.7 amps, the most it can, to check the supply holds steady. Don't raise the budget.
 
 To load files with Thonny, plug the Mac's USB-C cable into the controller. Pimoroni recommends keeping the panels'
 supply connected while programming, so the panels don't draw from the Mac.

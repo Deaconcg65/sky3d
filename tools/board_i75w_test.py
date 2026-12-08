@@ -1339,6 +1339,7 @@ class FakeI75:
     PANEL_GENERIC, PANEL_FM6126A = 0, 1
     DISPLAY_INTERSTATE75_128X64 = 'd128x64'
     pushed = []
+    every = []    # every frame these checks push, kept even where pushed is emptied
 
     COLOR_ORDER_RGB, COLOR_ORDER_RBG, COLOR_ORDER_GRB, COLOR_ORDER_GBR, COLOR_ORDER_BRG, COLOR_ORDER_BGR = range(6)
     made = []
@@ -1350,6 +1351,7 @@ class FakeI75:
 
     def update(self, g=None):
         FakeI75.pushed.append(list(self.display.calls))
+        FakeI75.every.append(FakeI75.pushed[-1])
 
     def switch_pressed(self, n):
         return n in self.held
@@ -1404,28 +1406,74 @@ check(tri and all(scr.UNDER_Y[0] <= c[2] <= scr.UNDER_Y[0] + 8 for c in tri) and
 s.flight(('C172', logic.PLAIN, ''), ['A very long callsign line', 'Something long as well', 'And a third one'],
          ('Dallas-Fort Worth International', 'Departed ~11 hr ago and more'), 0)
 check(not s.g.off, 'long lines are made smaller or cut so they stay on the panels')
-pens = [c[1] for c in s.g.calls if c[0] == 'pen']
-check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.BRIGHT),
-      'no light is brighter than the cap')
+def frame_amps(calls):
+    """What a pushed frame asks of the supply, worked out again from what was drawn: each shape's box clipped to the
+    panels, words at half their row, as the board counts them."""
+    weight, light = 0, 0
+    for c in calls:
+        if c[0] == 'pen':
+            p = c[1]
+            weight = ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)
+        elif c[0] == 'rect':
+            x, y, w, h = c[1:5]
+            light += max(0, min(x + w, 128) - max(x, 0)) * max(0, min(y + h, 64) - max(y, 0)) * weight
+        elif c[0] == 'px':
+            light += weight
+        elif c[0] == 'circle':
+            light += (2 * c[3] + 1) ** 2 * weight
+        elif c[0] == 'tri':
+            xs, ys = c[1::2], c[2::2]
+            light += (max(xs) - min(xs) + 1) * (max(ys) - min(ys) + 1) * weight
+        elif c[0] == 'text':
+            light += len(c[1]) * 6 * c[4] * 4 * c[4] * weight
+    return scr.screen_amps(light)
+
+
+def brightest(calls):
+    return max([max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in (c[1] for c in calls if c[0] == 'pen')] or [0])
+
+
+check(brightest(FakeI75.pushed[-1]) == 255 and frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'a flight card is mostly dark, so it shows at full brightness and stays inside the power budget')
 s.night(True)
 s.page('Now 72F Partly Cloudy', ['Today 81F Sunny and', 'warm'])
-pens = [c[1] for c in s.g.calls if c[0] == 'pen']
-check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.NIGHT) and not s.g.off,
-      'late at night everything is dimmer')
+check(brightest(s.g.calls) <= int(255 * scr.NIGHT) and brightest(s.g.calls) >= int(255 * scr.NIGHT) - 1
+      and not s.g.off, 'late at night everything is dimmer, by the night share')
+s.night(False)
 s.clock('10:04 AM', 'Sun Nov 22')
-check(not s.g.off, 'the clock fits the panels')
-# power: one 5 volt 4 amp supply runs the controller and both panels, so no screen may ask more than it gives
-check(scr.worst_amps(1.0) <= scr.SUPPLY_AMPS - 0.25,
-      'every light white at the cap stays a quarter amp inside the supply (%.2f of %.1f amps)'
-      % (scr.worst_amps(1.0), scr.SUPPLY_AMPS))
-check(scr.BRIGHT <= scr.MAX_LEVEL and scr.NIGHT <= scr.MAX_LEVEL, 'day and night brightness are under the power cap')
-s.level = 1.0    # even if something set full brightness, the cap holds
-s.page('WHITE', ['WHITE'])
-s.flight(('ZZ', 0xffffff, ''), ['WHITE'], ('WHITE', 'WHITE'), 0, 0xffffff)
-pens = [c[1] for c in s.g.calls if c[0] == 'pen']
-check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
-      'no light goes past the power cap even at full brightness')
-s.level = scr.BRIGHT
+check(not s.g.off and brightest(s.g.calls) == 255, 'the clock fits the panels and shows at full brightness by day')
+# power: one 5 volt 4 amp supply runs the controller and both panels, so no screen may ask more than the budget
+check(scr.BUDGET_AMPS <= scr.SUPPLY_AMPS - 0.25 and 0 < scr.NIGHT < scr.BRIGHT <= 1.0,
+      'the budget stays inside the supply, and night is dimmer than day')
+check(scr.fit_level(1.0, 128 * 64 * 765) is not None and scr.fit_level(1.0, 128 * 64 * 765 // 10) is None,
+      'an all-white screen is over the budget at full; one lit a tenth is not')
+
+
+@scr.budget
+def all_white(self, colour=0xffffff):
+    if not self._start(('white', colour)):
+        return
+    self.pen(colour, lift=False)
+    self.g.rectangle(0, 0, 128, 64)
+    self._finish()
+
+
+n = len(FakeI75.pushed)
+all_white(s)
+white = FakeI75.pushed[n:]
+check(len(white) == 1 and frame_amps(white[0]) <= scr.BUDGET_AMPS and 80 <= brightest(white[0]) <= 100,
+      'an all-white screen is drawn again dimmer before it shows, about 0.36 of full (%d of 255, %.2f amps)'
+      % (brightest(white[0]) if white else 0, frame_amps(white[0]) if white else 0))
+check(s.drawn == brightest(white[0]) / 255 or abs(s.drawn - brightest(white[0]) / 255) < 0.01,
+      'the screen remembers the level it was drawn at')
+s.night(True)
+n = len(FakeI75.pushed)
+all_white(s)
+check(len(FakeI75.pushed) == n + 1 and frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'at night an all-white screen still fits the budget')
+s.night(False)
+s.clock('10:05 AM', 'Sun Nov 22')
+check(brightest(s.g.calls) == 255, 'after a bright screen, the next dark one is back at full brightness')
 s.shown = None
 # ---------- the waiting puppy ----------
 real_brand = scr.BRAND_DIR
@@ -1444,8 +1492,8 @@ b.waiting('Joining Wi-Fi', 'Home')
 rects = [c for c in b.g.calls if c[0] == 'rect']
 pens = [c[1] for c in b.g.calls if c[0] == 'pen']
 check(len(rects) > 40 and not b.g.off and all(c[4] == 1 for c in rects), 'the puppy draws a row at a time')
-check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
-      'the puppy stays under the power cap')
+check(frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS and brightest(b.g.calls) == 255,
+      'the puppy shows at full brightness and stays inside the power budget')
 texts = [c for c in b.g.calls if c[0] == 'text']
 check([c[1] for c in texts] == ['Joining Wi-Fi', 'Home'] and all(c[2] == 50 for c in texts) and not b.g.off,
       'the waiting screen shows the puppy with its two lines beside it')
@@ -1489,9 +1537,9 @@ check(len(FakeI75.pushed) == n, 'spin does nothing once another screen shows')
 scr.BRAND_DIR = real_brand
 _pt = open(os.path.join(ROOT, '..', 'i75w_tests', 'sky_panel_test.py')).read()
 _pt_bright = float(re.search(r'^BRIGHT = ([0-9.]+)', _pt, re.M).group(1))
-check(_pt_bright == scr.MAX_LEVEL and re.search(r'^ALL_WHITE = BRIGHT\b', _pt, re.M) is not None
-      and 'level = min(level, BRIGHT)' in _pt,
-      "the panel test uses the board's power cap, all-white screen included")
+check(scr.PANELS * scr.PANEL_AMPS * _pt_bright + scr.CONTROLLER_AMPS <= scr.BUDGET_AMPS + 0.2 and
+      re.search(r'^ALL_WHITE = BRIGHT\b', _pt, re.M) is not None and 'level = min(level, BRIGHT)' in _pt,
+      "the panel test's all-white screen stays inside the supply")
 with tempfile.TemporaryDirectory() as drive:
     os.makedirs(os.path.join(drive, 'logos'))
     with open(os.path.join(drive, 'logos', 'dal.bin'), 'wb') as f:
@@ -2022,9 +2070,8 @@ rects = [c for c in s.g.calls if c[0] == 'rect']
 words = [c for c in s.g.calls if c[0] == 'text']
 check(rects and rects[0][3] == rects[0][4] == 62 and all(c[1] + c[3] <= 63 for c in rects) and
       all(c[2] >= 64 for c in words) and not s.g.off, 'the setup code fills the left half, the words the right')
-pens = [c[1] for c in s.g.calls if c[0] == 'pen']
-check(max(max((p >> 16) & 255, (p >> 8) & 255, p & 255) for p in pens) <= int(255 * scr.MAX_LEVEL),
-      'the code\'s lit square stays under the power cap')
+check(frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'the code\'s lit square stays inside the power budget (%.2f amps)' % frame_amps(FakeI75.pushed[-1]))
 s.code_page('http://192.168.1.23/', ['Settings:', 'scan this', 'or open', 'skypuppy3d', '.local'], 'Settings')
 check([c for c in s.g.calls if c[0] == 'rect'][0][3] == 54, 'a shorter code is smaller')
 scr.qrcode = None
@@ -2240,5 +2287,9 @@ check(how == 'reset' and saved and saved[0]['range_miles'] == 12 and saved[0]['p
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)
 
+over = [i for i, f in enumerate(FakeI75.every) if frame_amps(f) > scr.BUDGET_AMPS]
+check(len(FakeI75.every) > 50 and not over,
+      'every one of the %d screens these checks showed stayed inside the power budget (over: %s)'
+      % (len(FakeI75.every), over[:5]))
 print('errors: %d' % len(errors))
 sys.exit(1 if errors else 0)
