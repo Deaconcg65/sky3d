@@ -2458,6 +2458,44 @@ check(len(FakeI75.pushed) == 1, 'the holiday turn draws the New Year scene')
 scr.BRAND_DIR = real_brand
 s.fonts = {}
 
+# the rest of the year's holidays (December 8)
+check(logic.easter(2026) == (4, 5) and logic.easter(2027) == (3, 28) and logic.easter(2028) == (4, 16) and
+      logic.easter(2030) == (4, 21), 'Easter is reckoned for any year')
+check(logic.thanksgiving(2026) == (11, 26) and logic.thanksgiving(2027) == (11, 25) and logic.thanksgiving(2030) ==
+      (11, 28), 'Thanksgiving is the fourth Thursday in November')
+
+
+def noon(y, m, d):
+    return logic.days_from_civil(y, m, d) * 86400 + 17 * 3600
+
+
+check(logic.hanukkah_night(noon(2026, 12, 4), ny) == 1 and logic.hanukkah_night(noon(2026, 12, 11), ny) == 8 and
+      logic.hanukkah_night(noon(2026, 12, 12), ny) == 0 and logic.hanukkah_night(noon(2026, 12, 3), ny) == 0 and
+      logic.hanukkah_night(noon(2028, 1, 1), ny) == 0 and logic.hanukkah_night(noon(2040, 12, 10), ny) == 0 and
+      logic.hanukkah_night(noon(2027, 12, 31), ny) == 8, 'Hanukkah adds a night each day, from the table')
+expect = {(2, 14): 'valentine', (3, 17): 'stpatrick', (7, 4): 'july4', (10, 31): 'halloween', (3, 28): 'easter',
+          (11, 25): 'thanksgiving', (12, 26): 'hanukkah', (1, 1): 'newyear', (6, 1): ''}
+check(all(logic.holiday_of(noon(2027, m, d), ny) == want for (m, d), want in expect.items()),
+      'each holiday brings its own scene on its own day')
+both = set(logic.holiday_of(noon(2027, 12, 24) + k * logic.HOLIDAY_EVERY, ny) for k in range(4))
+check(both == {'christmas', 'hanukkah'} and logic.holidays_today(noon(2027, 12, 25), ny) == ['christmas', 'hanukkah'],
+      'when Hanukkah and Christmas share a day, their scenes take turns')
+check(logic.holiday_info('hanukkah', noon(2026, 12, 6), ny) == 3 and logic.holiday_info('newyear', noon(2027, 1, 1), ny)
+      == 2027 and logic.holiday_info('july4', noon(2027, 7, 4), ny) == 0 and
+      logic.holiday_info('july4', noon(2027, 7, 4) + 8 * 3600, ny) == 1 and logic.holiday_info('easter', 0, ny) == 0,
+      'a scene gets the night, the year, or whether it is dark yet')
+s.fonts = {}
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+for scene, info in (('hanukkah', 8), ('hanukkah', 1), ('valentine', 0), ('stpatrick', 0), ('easter', 0), ('july4', 1),
+                    ('july4', 0), ('halloween', 0), ('thanksgiving', 0)):
+    FakeI75.pushed.clear()
+    for t in range(0, 6000, 400):
+        s.holiday(scene, t, info)
+    check(len(FakeI75.pushed) == 15 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+          len(set(map(str, FakeI75.pushed))) > 3, 'the %s scene (%d) moves and stays inside the budget' % (scene, info))
+scr.BRAND_DIR = real_brand
+s.fonts = {}
+
 # ---------- baseball scores (December 8: live scores, minor leagues first, the majors as a switch) ----------
 check(logic.read_teams('Hartford Yard Goats, yard goats\nHFD; Portland Sea Dogs') ==
       (['Hartford Yard Goats', 'yard goats', 'HFD', 'Portland Sea Dogs'], '') and

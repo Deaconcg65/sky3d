@@ -16,7 +16,7 @@ OUT = os.path.join(HERE, '..', 'board', 'i75w', 'brand')
 FONTS = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/opentype/inter'
 
 BIG = ('InterDisplay-SemiBold.otf', 26, '0123456789:')     # digits 26 lights tall
-SMALL = ('Inter-SemiBold.otf', 8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.:-')   # capitals 8 tall
+SMALL = ('Inter-SemiBold.otf', 8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.:-!\'')   # capitals 8 tall
 
 
 def font_for(name, cap):

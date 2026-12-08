@@ -959,20 +959,87 @@ def clock_lines(utc, zone):
 HOLIDAYS = (
     (12, 24, 25, 'christmas'),
     (1, 1, 1, 'newyear'),
+    (2, 14, 14, 'valentine'),
+    (3, 17, 17, 'stpatrick'),
+    (7, 4, 4, 'july4'),
+    (10, 31, 31, 'halloween'),
 )
+# Hanukkah moves with the Hebrew calendar: the evening the first candle is lit each year, from hebcal.com (checked
+# December 8, 2026). The scene shows that day and the seven after it, one more candle each day.
+HANUKKAH = {2026: (12, 4), 2027: (12, 24), 2028: (12, 12), 2029: (12, 1), 2030: (12, 20), 2031: (12, 9),
+            2032: (11, 27), 2033: (12, 16), 2034: (12, 6), 2035: (12, 25), 2036: (12, 13)}
 HOLIDAY_SECONDS = 12     # how long a scene plays
 HOLIDAY_EVERY = 15 * 60  # and how often, at most: four times an hour
 
 
-def holiday_of(utc, zone):
-    """The scene for today where the board is ('christmas'), or '' on an ordinary day."""
+def easter(y):
+    """Easter Sunday (month, day) in year y, by the usual Gregorian reckoning (the anonymous algorithm)."""
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    return (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1
+
+
+def thanksgiving(y):
+    """Thanksgiving: the fourth Thursday in November, as (11, day)."""
+    weekday = (days_from_civil(y, 11, 1) + 3) % 7      # 0 is Monday
+    return 11, 1 + (3 - weekday) % 7 + 21
+
+
+def hanukkah_night(utc, zone):
+    """Which night of Hanukkah it is where the board is (1 to 8), or 0 when it is not Hanukkah or the year is past
+    the table."""
     if utc is None:
-        return ''
+        return 0
+    today = (utc + utc_offset(utc, zone)) // 86400
+    y = civil_from_days(today)[0]
+    for year in (y, y - 1):
+        first = HANUKKAH.get(year)
+        if first:
+            n = today - days_from_civil(year, first[0], first[1])
+            if 0 <= n < 8:
+                return n + 1
+    return 0
+
+
+def holidays_today(utc, zone):
+    """Every holiday scene for today where the board is, in order: usually none or one."""
+    if utc is None:
+        return []
     y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
-    for hm, first, last, scene in HOLIDAYS:
-        if m == hm and first <= d <= last:
-            return scene
-    return ''
+    out = [scene for hm, first, last, scene in HOLIDAYS if m == hm and first <= d <= last]
+    if (m, d) == easter(y):
+        out.append('easter')
+    if (m, d) == thanksgiving(y):
+        out.append('thanksgiving')
+    if hanukkah_night(utc, zone):
+        out.append('hanukkah')
+    return out
+
+
+def holiday_of(utc, zone):
+    """The scene for today where the board is ('christmas'), or '' on an ordinary day. When two holidays fall on the
+    same day (Hanukkah and Christmas, some years) they take turns, a scene each quarter hour."""
+    scenes = holidays_today(utc, zone)
+    if not scenes:
+        return ''
+    return scenes[(utc // HOLIDAY_EVERY) % len(scenes)]
+
+
+def holiday_info(scene, utc, zone):
+    """What a scene needs besides the time: the new year for New Year's, the night for Hanukkah, and for the Fourth
+    of July whether it is dark yet (the fireworks get going after dark)."""
+    if scene == 'newyear':
+        return local_year(utc, zone)
+    if scene == 'hanukkah':
+        return hanukkah_night(utc, zone)
+    if scene == 'july4':
+        return 1 if utc is not None and not 6 <= local_hour(utc, zone) < 20 else 0
+    return 0
 
 
 def holidays_on(c):

@@ -2,6 +2,7 @@
 # Interstate 75 W through Pimoroni's PicoGraphics. A flight card puts the airline's logo, or a coloured badge with its
 # code, in the left third and three short lines in the right two thirds, with the route along the bottom. Weather,
 # the clock and messages use the whole width.
+import math
 import time
 
 from interstate75 import Interstate75, SWITCH_A, SWITCH_B
@@ -40,7 +41,7 @@ GOLD = 0xffd24a
 BOTTLE = 0x1f6b40
 FOIL = 0xd4a017
 LABEL = 0xe8dcc0
-SANTA_COLOURS = {'B': 0x8a5a2b, 'n': 0xff2020, 'Y': 0xd4a017, 'R': XMAS_RED, 'W': 0xffffff, 'S': 0xf1c27d,
+SANTA_COLOURS = {'P': 0xff8fab, 'B': 0x8a5a2b, 'n': 0xff2020, 'Y': 0xd4a017, 'R': XMAS_RED, 'W': 0xffffff, 'S': 0xf1c27d,
                  'K': 0x6b3a1e}
 
 # Power. Each board runs from one 5 volt 4 amp supply that feeds the controller and both panels. Adafruit rates one
@@ -716,12 +717,251 @@ class Screen:
 
     # ---------- holiday scenes ----------
 
-    def holiday(self, scene, ms, year=0):
-        """One frame of a holiday scene, ms thousandths of a second in (logic.HOLIDAYS)."""
-        if scene == 'christmas':
-            self.christmas(ms)
+    def holiday(self, scene, ms, info=0):
+        """One frame of a holiday scene, ms thousandths of a second in (logic.holidays_today). info is what
+        logic.holiday_info gives: the new year, the night of Hanukkah, or whether it is dark on the Fourth."""
+        draw = {'christmas': self.christmas, 'valentine': self.valentine, 'stpatrick': self.st_patrick,
+                'easter': self.easter, 'halloween': self.halloween, 'thanksgiving': self.thanksgiving}.get(scene)
+        if draw:
+            draw(ms)
         elif scene == 'newyear':
-            self.new_year(ms, year)
+            self.new_year(ms, info)
+        elif scene == 'hanukkah':
+            self.hanukkah(ms, info)
+        elif scene == 'july4':
+            self.july4(ms, info)
+
+    def _words(self, words, x0):
+        """A scene's words, each centred between x0 and the right edge: (text, colour, top) in the smooth lettering,
+        or the plain font when the lettering file is missing."""
+        small = self._font(CLOCK_SMALL)
+        for word, colour, y in words:
+            if small:
+                w = self.soft_width(small, word)
+                self.soft_text(small, word, x0 + max(0, (WIDTH - x0 - w) // 2), y, colour)
+            else:
+                self.g.set_font('bitmap8')
+                w = min(self.g.measure_text(word, 1), WIDTH - x0)
+                self.line(word, x0 + (WIDTH - x0 - w) // 2, y + 2, WIDTH - x0, colour)
+
+    def _heart(self, cx, cy, r, colour):
+        """A heart r lights across each lobe, its lobes' middle at (cx, cy)."""
+        self.pen(colour, lift=False)
+        self.g.circle(cx - r, cy, r)
+        self.g.circle(cx + r, cy, r)
+        self.g.triangle(cx - 2 * r, cy + 1, cx + 2 * r, cy + 1, cx, cy + 2 * r + 2)
+
+    def _twinkles(self, ms, spots):
+        for k, (x, y) in enumerate(spots):
+            if (ms // 300 + k) % 3:
+                self.pen(0xfff2a0 if k % 2 else GREY, lift=False)
+                self.g.pixel(x, y)
+
+    @budget
+    def hanukkah(self, ms, night=1):
+        """Hanukkah: a menorah with the helper candle and one more candle each night, flames flickering."""
+        if not self._start(('hanukkah', ms // 60, night)):
+            return
+        g = self.g
+        night = max(1, min(8, night or 1))
+        self._twinkles(ms, ((4, 4), (60, 8), (14, 12), (50, 2), (40, 60)))
+        self.pen(FOIL, lift=False)
+        g.rectangle(6, 44, 53, 2)                  # the arms' bar, the stem and the foot
+        g.rectangle(31, 44, 3, 12)
+        g.rectangle(24, 56, 17, 3)
+        order = (8, 7, 6, 5, 3, 2, 1, 0)           # candles go in from the right, one more each night
+        lit = set(order[:night]) | {4}
+        for k in range(9):
+            x = 8 + k * 6
+            top = 22 if k == 4 else 28             # the helper candle stands taller, in the middle
+            g.rectangle(x - 1, 42, 4, 2)           # the cup
+            if k not in lit:
+                continue
+            self.pen(0x9ec5fe if k != 4 else WHITE, lift=False)
+            g.rectangle(x, top, 2, 42 - top)
+            flick = (ms // 110 + k * 3) % 3
+            self.pen(0xffc400, lift=False)
+            g.rectangle(x, top - 4 + (flick == 2), 2, 3)
+            self.pen(0xff7a1a if flick else 0xfff2a0, lift=False)
+            g.pixel(x + (flick == 1), top - 5 + (flick == 2))
+            self.pen(FOIL, lift=False)
+        self._words((('Happy', WHITE, 6), ('Hanukkah', 0x4dabf7, 22), ('Night %d' % night, GREY, 40)), 62)
+        self._finish()
+
+    @budget
+    def valentine(self, ms):
+        """Valentine's Day: a big heart beating and little hearts floating up."""
+        if not self._start(('valentine', ms // 60)):
+            return
+        for i in range(10):                        # little hearts rising, swaying
+            x, y, _, _ = logic.confetti(i * 3 + 1, ms // 3)
+            y = HEIGHT - 4 - y
+            if -4 < y < HEIGHT:
+                self._sprite(('.R.R.', 'RRRRR', '.RRR.', '..R..'), x, y, 1, {'R': 'P'} if i % 2 else None)
+        beat = (ms % 1000) < 140 or 260 < (ms % 1000) < 400
+        self._heart(28, 24, 9 if beat else 8, XMAS_RED)
+        self._words((('Happy', 0xff8fab, 6), ("Valentine's", XMAS_RED, 22), ('Day', 0xff8fab, 40)), 58)
+        self._finish()
+
+    @budget
+    def st_patrick(self, ms):
+        """St. Patrick's Day: a big shamrock and gold sparkling round it."""
+        if not self._start(('patrick', ms // 60)):
+            return
+        g = self.g
+        self.pen(0x2f9e44, lift=False)
+        leaves = (((23, 9), (33, 9), (18, 10, 38, 10, 28, 25)), ((13, 22), (13, 32), (12, 17, 12, 37, 27, 27)),
+                  ((43, 22), (43, 32), (44, 17, 44, 37, 29, 27)))
+        for one, two, tri in leaves:               # each leaf a heart pointing in to the middle
+            g.circle(one[0], one[1], 5)
+            g.circle(two[0], two[1], 5)
+            g.triangle(*tri)
+        for k in range(26):                        # the stem, curving down
+            y = 27 + k
+            g.rectangle(28 + (k * k) // 120, y, 2, 1)
+        self.pen(0x51cf66, lift=False)
+        for cx, cy in ((22, 8), (11, 21), (41, 21)):
+            g.pixel(cx, cy)
+            g.pixel(cx + 1, cy)
+        for k in range(8):                         # gold sparkles coming and going
+            x, y, _, _ = logic.confetti(k * 5 + 2, ms // 4)
+            if (ms // 200 + k) % 3 and y < HEIGHT:
+                self.pen(GOLD if k % 2 else 0xfff2a0, lift=False)
+                g.pixel(x, y)
+        self._words((('Happy', GOLD, 6), ("St. Patrick's", 0x51cf66, 22), ('Day', GOLD, 40)), 54)
+        self._finish()
+
+    @budget
+    def easter(self, ms):
+        """Easter: the sun rising behind a cross on a green hill, with painted eggs in the grass."""
+        if not self._start(('easter', ms // 80)):
+            return
+        g = self.g
+        rise = min(ms // 120, 12)                  # the sun comes up over the first second and a half
+        self.pen(0xffd24a, lift=False)
+        g.circle(14, 50 - rise, 8)
+        self.pen(0xffe8a0, lift=False)
+        for k in range(8):                         # its rays turn slowly
+            a = ms / 2000 + k * 0.785
+            g.pixel(14 + int(13 * math.cos(a)), 50 - rise + int(13 * math.sin(a)))
+        self.pen(0x2b8a3e, lift=False)
+        g.circle(36, 80, 30)                       # the hill
+        g.rectangle(0, 56, 62, 8)
+        self.pen(WHITE, lift=False)
+        g.rectangle(36, 22, 3, 30)                 # the cross on the hill
+        g.rectangle(30, 28, 15, 3)
+        for x, colour in ((8, 0xff8fab), (46, 0x74c0fc), (54, 0xffe066)):
+            self.pen(colour, lift=False)
+            g.rectangle(x, 56, 4, 6)
+            g.rectangle(x - 1, 57, 6, 4)
+            self.pen(WHITE, lift=False)
+            g.rectangle(x - 1, 59, 6, 1)
+        self._words((('Happy', 0xcc99ff, 6), ('Easter', 0xffe066, 22), ('He is Risen', WHITE, 40)), 62)
+        self._finish()
+
+    @budget
+    def july4(self, ms, dark=0):
+        """The Fourth of July: fireworks bursting in red, white, blue and gold, more of them after dark."""
+        if not self._start(('july4', ms // 50, dark)):
+            return
+        g = self.g
+        shells = 5 if dark else 3
+        for k in range(shells):
+            period = 2100 + k * 370
+            t = (ms + k * 900) % period
+            lap = (ms + k * 900) // period
+            bx = 14 + ((lap * 37 + k * 53) % 100)
+            by = 10 + ((lap * 17 + k * 29) % 24)
+            colour = (XMAS_RED, WHITE, 0x4dabf7, GOLD)[(lap + k) % 4]
+            if t < 500:                            # the shell going up
+                self.pen(0xffe8a0, lift=False)
+                g.pixel(bx, HEIGHT - 1 - (HEIGHT - 1 - by) * t // 500)
+                continue
+            age = t - 500
+            if age > 1300:
+                continue
+            fade = max(0.2, 1 - (age / 1300) ** 2)
+            c = (int(((colour >> 16) & 255) * fade) << 16 | int(((colour >> 8) & 255) * fade) << 8 |
+                 int((colour & 255) * fade))
+            self.pen(c, lift=False)
+            r = 2 + age * 15 // 1000
+            drop = age * age // 200000             # the sparks start to fall
+            for n in range(20):
+                a = n * 0.31416
+                g.pixel(bx + int(r * math.cos(a)), by + int(r * math.sin(a)) + drop)
+            if age < 700:                          # a bright heart to each burst at first
+                self.pen(WHITE if colour != WHITE else GOLD, lift=False)
+                for n in range(8):
+                    a = n * 0.785 + 0.39
+                    g.pixel(bx + int(r * 0.5 * math.cos(a)), by + int(r * 0.5 * math.sin(a)) + drop)
+        self._words((('Happy 4th of July', WHITE, 50),), 0)
+        self._finish()
+
+    @budget
+    def halloween(self, ms):
+        """Halloween: a glowing jack-o'-lantern under a moon, with bats flapping by."""
+        if not self._start(('halloween', ms // 60)):
+            return
+        g = self.g
+        self.pen(0xfff3bf, lift=False)
+        g.circle(50, 9, 5)                         # the moon
+        self.pen(0x000000, lift=False)
+        g.circle(53, 7, 5)
+        self.pen(0xf76707, lift=False)
+        g.circle(19, 44, 12)                       # the pumpkin
+        g.circle(33, 44, 12)
+        g.circle(26, 44, 13)
+        self.pen(0x2f9e44, lift=False)
+        g.rectangle(25, 28, 3, 4)
+        glow = 0xffd43b if (ms // 130) % 4 else 0xffa94d
+        self.pen(glow, lift=False)
+        g.triangle(16, 42, 22, 42, 19, 36)         # the eyes, the nose and the grin
+        g.triangle(30, 42, 36, 42, 33, 36)
+        g.triangle(24, 47, 28, 47, 26, 43)
+        g.rectangle(15, 50, 23, 3)
+        self.pen(0xf76707, lift=False)
+        g.rectangle(20, 50, 2, 2)
+        g.rectangle(30, 50, 2, 2)
+        bats = (('B...B', 'BBBBB', '.B.B.'), ('.....', 'BBBBB', 'B.B.B'))
+        for k in range(2):
+            x = WIDTH - ((ms * (22 + 9 * k) // 1000 + k * 70) % (WIDTH + 20))
+            y = 4 + 10 * k + int(2 * math.sin(ms / 300 + k))
+            for r, row in enumerate(bats[(ms // 160 + k) % 2]):
+                for c, ch in enumerate(row):
+                    if ch == 'B' and 0 <= x + c < WIDTH:
+                        self.pen(0x9775fa, lift=False)
+                        g.pixel(x + c, y + r)
+        self._words((('Happy', 0xff922b, 14), ('Halloween', 0xb197fc, 32)), 60)
+        self._finish()
+
+    @budget
+    def thanksgiving(self, ms):
+        """Thanksgiving: a turkey with its tail fanned out, and autumn leaves falling."""
+        if not self._start(('thanks', ms // 60)):
+            return
+        g = self.g
+        for k in range(14):                        # leaves falling and swinging
+            x, y, c, upright = logic.confetti(k * 2 + 3, ms // 2)
+            if -2 < y < HEIGHT:
+                self.pen((0xe8590c, 0xc92a2a, 0xfab005, 0x8a5a2b)[c % 4], lift=False)
+                g.rectangle(x, y, 2, 2 if upright else 1)
+        for k, colour in enumerate((0xc92a2a, 0xe8590c, 0xfab005, 0xe8590c, 0xc92a2a)):
+            a = 3.6 + k * 0.55                     # the tail, fanned out behind
+            self.pen(colour, lift=False)
+            g.circle(24 + int(15 * math.cos(a)), 34 + int(15 * math.sin(a)), 6)
+        self.pen(0x8a5a2b, lift=False)
+        g.circle(24, 38, 10)                       # the body and the head
+        g.circle(30, 26, 4)
+        self.pen(0xfab005, lift=False)
+        g.triangle(34, 25, 37, 26, 34, 27)         # the beak, the feet
+        g.rectangle(20, 48, 2, 6)
+        g.rectangle(27, 48, 2, 6)
+        self.pen(XMAS_RED, lift=False)
+        g.rectangle(33, 28, 2, 4)                  # the wattle
+        self.pen(WHITE, lift=False)
+        g.pixel(31, 25)
+        self._words((('Happy', 0xff922b, 14), ('Thanksgiving', 0xfab005, 32)), 46)
+        self._finish()
 
     def _confetti(self, ms, pieces=40):
         for i in range(pieces):
@@ -772,7 +1012,7 @@ class Screen:
         self._confetti(ms)
         self._bottle(ms)
         small = self._font(CLOCK_SMALL)
-        words = (('Happy', GOLD, 6), ('New Year', WHITE, 22)) + (((str(year), GOLD, 40),) if year else ())
+        words = (('Happy', GOLD, 6), ('New Year!', WHITE, 22)) + (((str(year), GOLD, 40),) if year else ())
         for word, colour, y in words:
             if small:
                 w = self.soft_width(small, word)

@@ -330,7 +330,7 @@ while True:
                     holiday_from = ms()
                 stop = ms_since(holiday_from) + 900
                 while ms_since(holiday_from) < stop:
-                    screen.holiday(scene, ms_since(holiday_from), logic.local_year(utc, net.zone))
+                    screen.holiday(scene, ms_since(holiday_from), logic.holiday_info(scene, utc, net.zone))
                     time.sleep(0.04)
             elif kind == 'santa':
                 lines, under, climb = logic.santa_card(phase)

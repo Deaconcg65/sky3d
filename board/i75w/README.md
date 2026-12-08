@@ -184,7 +184,14 @@ New Year's: in the last ten seconds of December 31 the board counts down from 10
 on the screen, then pops a bottle of champagne under falling confetti with "Happy New Year" and the new year, for a
 minute. For 45 seconds before the countdown it asks nothing of the internet, so a slow answer can't hold the count
 up. The New Year scene then takes its turns all through January 1. The time comes from the web servers the board
-talks to, so the count can be a second or two off the TV. More holidays come in later updates. "Holiday scenes" on
+talks to, so the count can be a second or two off the TV.
+
+The rest of the year (`logic.holidays_today`): Valentine's Day (a beating heart, little hearts floating up),
+St. Patrick's Day (a shamrock with gold sparkles), Easter (the sun rising behind a cross on a hill, eggs in the grass,
+"He is Risen"), the Fourth of July (fireworks, more of them after 8 PM), Halloween (a glowing jack-o'-lantern, a moon
+and bats), Thanksgiving (a turkey and falling leaves) and Hanukkah (a menorah with one more candle each night, from a
+table of dates in `logic.HANUKKAH` through 2036). Easter and Thanksgiving are reckoned for any year. When two fall on
+the same day (Hanukkah and Christmas in 2027 and 2035) their scenes take turns. More holidays come in later updates. "Holiday scenes" on
 the Apps tab turns them off. Each scene is mostly dark, inside the power budget.
 
 ## Exact spot
