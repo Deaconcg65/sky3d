@@ -194,14 +194,40 @@ def serve_settings():
     screen.spin_for(2)
     machine.reset()
 
+def celebrate():
+    """New Year's midnight: the countdown, then the champagne and confetti, on the screen alone for about a
+    minute (logic.new_year_takeover)."""
+    party_from, year = None, 0
+    while True:
+        utc = net.utc()
+        step = logic.new_year_takeover(utc, net.zone)
+        if step is None or step[0] == 'quiet':
+            return
+        if step[0] == 'count':
+            view_is(('count', step[1]), cut=True)
+            screen.countdown(step[1], ms())
+        else:
+            if party_from is None:
+                party_from, year = ms(), logic.local_year(utc, net.zone)
+            view_is(('party', year), cut=True)
+            screen.new_year(ms_since(party_from), year)
+        time.sleep(0.04)
+
+
 while True:
     try:
         now = seconds()
         serve_settings()
+        nye = logic.new_year_takeover(net.utc(), net.zone) if logic.holidays_on(config) else None
+        if nye is not None and nye[0] != 'quiet':
+            celebrate()
+            turns.restart()
+            continue
+        quiet = nye is not None    # just before the countdown: nothing asked of the internet, so nothing holds it up
         if screen.button('A'):
             address_until = now + ADDRESS_SECONDS
             code_until = now + ADDRESS_CODE
-        if now - planes_at >= FLIGHTS_EVERY:
+        if not quiet and now - planes_at >= FLIGHTS_EVERY:
             got = net.planes(lat, lon, antenna, chosen['range_miles'], chosen['max_planes'])
             planes_at = now
             if got is not None:
@@ -212,20 +238,21 @@ while True:
                 planes = []          # a minute with no answer: stop showing flights that may have gone
             if not net.connect(config['ssid'], config['password'], timeout=10):
                 screen.show("Can't reach Wi-Fi", 'Trying again', AMBER)
-        if follows:
+        if follows and not quiet:
             followed = net.follow(lat, lon, follows)
-        if now - weather_at >= WEATHER_EVERY:
+        if not quiet and now - weather_at >= WEATHER_EVERY:
             weather_at = now
             w = net.weather(lat, lon)
             if w is not None:
                 weather = w
-        cities = net.city_weather(places)
+        if not quiet:
+            cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
         turns.city_count = len(city_list)
-        if my_teams and 'scores' in turns.allowed:
+        if my_teams and 'scores' in turns.allowed and not quiet:
             scores = net.scores(my_teams, net.zone)
             turns.score_count = len(scores)
-        if now >= update_at:
+        if now >= update_at and not quiet:
             update_at = now + UPDATE_EVERY
             gc.collect()
             if updater.check():
@@ -241,7 +268,8 @@ while True:
         over = overhead.update(now, planes)
         near = set(p['hex'] for p in shown)
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
-        net.ask_routes(([over] if over else []) + shown + far)
+        if not quiet:
+            net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
         on_cities = on_holiday = on_scores = False
         if now < address_until:
@@ -302,7 +330,7 @@ while True:
                     holiday_from = ms()
                 stop = ms_since(holiday_from) + 900
                 while ms_since(holiday_from) < stop:
-                    screen.holiday(scene, ms_since(holiday_from))
+                    screen.holiday(scene, ms_since(holiday_from), logic.local_year(utc, net.zone))
                     time.sleep(0.04)
             elif kind == 'santa':
                 lines, under, climb = logic.santa_card(phase)

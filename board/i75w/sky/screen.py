@@ -35,6 +35,11 @@ REINDEER = (('Y.Y.....', '.YB.....', 'nBBBBBB.', '..BBBBB.', '..B...B.'),
             ('Y.Y.....', '.YB.....', 'nBBBBBB.', '..BBBBB.', '...B.B..'))
 SLEIGH = ('.......RRRW.....', '......RRRR......', '......WWWW......', '......SSSS......', '.....WWWWW.KKK..',
           '....RRRRRRRKKKK.', 'YRRRRRRRRRRRRRRR', '.RRRRRRRRRRRRRR.', 'Y..............Y', '.YYYYYYYYYYYYYYY')
+CONFETTI = (0xff4d6d, 0xffd24a, 0x4dabf7, 0x51cf66, 0xcc5de8, 0xffffff)   # New Year's confetti, by logic.confetti
+GOLD = 0xffd24a
+BOTTLE = 0x1f6b40
+FOIL = 0xd4a017
+LABEL = 0xe8dcc0
 SANTA_COLOURS = {'B': 0x8a5a2b, 'n': 0xff2020, 'Y': 0xd4a017, 'R': XMAS_RED, 'W': 0xffffff, 'S': 0xf1c27d,
                  'K': 0x6b3a1e}
 
@@ -711,10 +716,103 @@ class Screen:
 
     # ---------- holiday scenes ----------
 
-    def holiday(self, scene, ms):
+    def holiday(self, scene, ms, year=0):
         """One frame of a holiday scene, ms thousandths of a second in (logic.HOLIDAYS)."""
         if scene == 'christmas':
             self.christmas(ms)
+        elif scene == 'newyear':
+            self.new_year(ms, year)
+
+    def _confetti(self, ms, pieces=40):
+        for i in range(pieces):
+            x, y, c, upright = logic.confetti(i, ms)
+            if -2 < y < HEIGHT:
+                self.pen(CONFETTI[c], lift=False)
+                self.g.rectangle(x, y, 1 if upright else 2, 2 if upright else 1)
+
+    def _bottle(self, ms, x=10):
+        """A bottle of champagne at x. The cork pops a little after the scene starts and flies off with a spray;
+        then bubbles keep rising from the neck."""
+        g = self.g
+        self.pen(BOTTLE, lift=False)
+        g.rectangle(x, 34, 13, 24)                 # the body
+        g.rectangle(x + 1, 31, 11, 3)              # the shoulders
+        g.rectangle(x + 3, 28, 7, 3)
+        g.rectangle(x + 4, 20, 5, 8)               # the neck
+        self.pen(LABEL, lift=False)
+        g.rectangle(x + 1, 41, 11, 8)
+        self.pen(FOIL, lift=False)
+        g.rectangle(x + 4, 18, 5, 5)               # the foil
+        g.rectangle(x + 2, 44, 9, 2)               # a gold band on the label
+        neck = x + 6
+        if ms < 500:                               # the cork, about to go
+            self.pen(0xc8a36b, lift=False)
+            g.rectangle(neck - 1, 15 - (ms // 250), 3, 3)
+            return
+        t = ms - 500
+        if t < 900:                                # the cork flies up and away, with a spray of champagne
+            self.pen(0xc8a36b, lift=False)
+            g.rectangle(neck - 1 + t // 60, 15 - t // 25, 3, 3)
+            for k in range(10):
+                dx = (k - 4) * t // 220
+                dy = -t // 30 + (t * t) // 40000 + (k % 3)
+                self.pen(GOLD if k % 2 else WHITE, lift=False)
+                g.pixel(neck + dx, 16 + dy)
+        for k in range(5):                         # bubbles rising from the neck
+            by = 16 - ((ms // 40 + k * 7) % 16)
+            bx = neck + ((k * 3 + ms // 300) % 3) - 1
+            self.pen(0xfff2a0 if k % 2 else WHITE, lift=False)
+            g.pixel(bx, by)
+
+    @budget
+    def new_year(self, ms, year=0):
+        """New Year's: confetti falling, a bottle of champagne popping, and "Happy New Year" with the new year."""
+        if not self._start(('ny', ms, year)):
+            return
+        self._confetti(ms)
+        self._bottle(ms)
+        small = self._font(CLOCK_SMALL)
+        words = (('Happy', GOLD, 6), ('New Year', WHITE, 22)) + (((str(year), GOLD, 40),) if year else ())
+        for word, colour, y in words:
+            if small:
+                w = self.soft_width(small, word)
+                self.soft_text(small, word, 34 + (94 - w) // 2, y, colour)
+            else:
+                self.g.set_font('bitmap8')
+                w = self.g.measure_text(word, 1)
+                self.pen(colour)
+                self.g.text(word, 34 + (94 - w) // 2, y + 2, -1, 1)
+        self._finish()
+
+    @budget
+    def countdown(self, n, ms=0):
+        """The last ten seconds of the year: the number in big smooth digits, and a row of ten lights going out."""
+        if not self._start(('count', n, ms // 250)):
+            return
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        text = str(n)
+        if big:
+            w = self.soft_width(big, text)
+            self.soft_text(big, text, (WIDTH - w) // 2, 20, GOLD)
+        else:
+            self.g.set_font('bitmap8')
+            w = self.g.measure_text(text, 3)
+            self.pen(GOLD)
+            self.g.text(text, (WIDTH - w) // 2, 22, -1, 3)
+        top = 'New Year in'
+        if small:
+            w = self.soft_width(small, top)
+            self.soft_text(small, top, (WIDTH - w) // 2, 3, WHITE)
+        else:
+            self.line(top, 2, 4, WIDTH - 4, WHITE)
+        for k in range(logic.COUNTDOWN):
+            self.pen(GOLD if k < n else 0x30343a, lift=False)
+            self.g.rectangle(19 + k * 9, 56, 5, 3)
+        if (ms // 250) % 2 and n <= 3:                 # the last three blink a sparkle round the number
+            self.pen(WHITE, lift=False)
+            for sx, sy in ((40, 22), (88, 26), (44, 44), (84, 46)):
+                self.g.pixel(sx, sy)
+        self._finish()
 
     def _sprite(self, rows, x, y, scale=1, swap=None):
         """Draw a little picture given as rows of letters (SANTA_COLOURS), scale lights to a letter; '.' is

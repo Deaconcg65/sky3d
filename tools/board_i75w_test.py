@@ -2428,6 +2428,36 @@ check(len(FakeI75.pushed) == 1 and frame_amps(FakeI75.pushed[0]) <= scr.BUDGET_A
       'Santa\'s card draws his sleigh where a logo goes, inside the budget')
 
 
+# New Year's (December 8): a countdown to midnight, then champagne and confetti, and the scene all January 1
+mid = logic.days_from_civil(2027, 1, 1) * 86400 + 5 * 3600            # midnight in Connecticut
+ny = 'America/New_York'
+check(logic.new_year_takeover(mid - 10, ny) == ('count', 10) and logic.new_year_takeover(mid - 1, ny) == ('count', 1)
+      and logic.new_year_takeover(mid, ny) == ('party', 0) and logic.new_year_takeover(mid + 59, ny) == ('party', 59)
+      and logic.new_year_takeover(mid + 60, ny) is None and logic.new_year_takeover(mid - 11, ny) == ('quiet', 11) and
+      logic.new_year_takeover(mid - logic.QUIET - 1, ny) is None and logic.new_year_takeover(mid, 'America/Los_Angeles')
+      is None and logic.new_year_takeover(None, ny) is None,
+      'the countdown runs the last ten seconds of the year, the celebration the first minute, by the board\'s own clock')
+check(logic.holiday_of(mid + 3600, ny) == 'newyear' and logic.holiday_of(mid - 3600, ny) == '' and
+      logic.holiday_of(mid + 86400, ny) == '' and logic.local_year(mid, ny) == 2027 and logic.local_year(mid - 1, ny) == 2026,
+      'the New Year scene takes its turns all of January 1, with the new year on it')
+bits = [logic.confetti(i, t) for i in range(40) for t in range(0, 20000, 250)]
+check(all(0 <= x < 128 and -3 <= y < 67 and 0 <= c < len(scr.CONFETTI) for x, y, c, u in bits) and
+      logic.confetti(5, 1000)[1] != logic.confetti(5, 0)[1], 'confetti stays on the screen and falls')
+FakeI75.pushed.clear()
+s.fonts = {}
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+for t in range(0, 9000, 300):
+    s.new_year(t, 2027)
+for n in range(10, 0, -1):
+    s.countdown(n, 0)
+check(len(FakeI75.pushed) == 40 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+      FakeI75.pushed[0] != FakeI75.pushed[3], 'the countdown and the champagne move from frame to frame, inside the budget')
+FakeI75.pushed.clear()
+s.holiday('newyear', 1000, 2027)
+check(len(FakeI75.pushed) == 1, 'the holiday turn draws the New Year scene')
+scr.BRAND_DIR = real_brand
+s.fonts = {}
+
 # ---------- baseball scores (December 8: live scores, minor leagues first, the majors as a switch) ----------
 check(logic.read_teams('Hartford Yard Goats, yard goats\nHFD; Portland Sea Dogs') ==
       (['Hartford Yard Goats', 'yard goats', 'HFD', 'Portland Sea Dogs'], '') and

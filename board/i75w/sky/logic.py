@@ -958,6 +958,7 @@ def clock_lines(utc, zone):
 # the other screens. Christmas is the first; the others come in later updates. (month, first day, last day, scene).
 HOLIDAYS = (
     (12, 24, 25, 'christmas'),
+    (1, 1, 1, 'newyear'),
 )
 HOLIDAY_SECONDS = 12     # how long a scene plays
 HOLIDAY_EVERY = 15 * 60  # and how often, at most: four times an hour
@@ -1004,6 +1005,49 @@ def santa_time(utc, zone):
     t = utc + utc_offset(utc, zone)
     y, m, d = civil_from_days(t // 86400)
     return m == 12 and d == 24 and (t % 86400) // 3600 >= SANTA_FROM
+
+
+# New Year's (Chris, December 8): a countdown from ten to midnight, then a champagne pop and confetti, which takes
+# the screen whatever else is up; then the New Year scene takes its turns all through January 1. For a little while
+# before the countdown the board asks nothing of the internet, so a slow answer cannot hold up the count.
+COUNTDOWN = 10        # seconds counted down to midnight
+CELEBRATE = 60        # seconds the celebration keeps the screen after midnight
+QUIET = 45            # seconds before midnight from which the board asks nothing of the internet
+CONFETTI_COLOURS = 6
+
+
+def new_year_takeover(utc, zone):
+    """What New Year's midnight needs right now where the board is: ('quiet', seconds to go) just before the
+    countdown, ('count', 10 down to 1) during it, ('party', seconds since midnight) for the celebration after it, or
+    None the rest of the year."""
+    if utc is None:
+        return None
+    t = utc + utc_offset(utc, zone)
+    y, m, d = civil_from_days(t // 86400)
+    secs = t % 86400
+    if m == 12 and d == 31:
+        left = 86400 - secs
+        if left <= COUNTDOWN:
+            return ('count', left)
+        if left <= QUIET:
+            return ('quiet', left)
+    elif m == 1 and d == 1 and secs < CELEBRATE:
+        return ('party', secs)
+    return None
+
+
+def local_year(utc, zone):
+    return civil_from_days((utc + utc_offset(utc, zone)) // 86400)[0] if utc is not None else 0
+
+
+def confetti(i, ms, width=128, height=64):
+    """Where confetti piece i is ms thousandths of a second in: (x, y, colour number, upright). It falls faster than
+    snow, swings side to side and flutters, and comes round again from the top; no list of pieces is kept."""
+    speed = 14 + (i * 11) % 13
+    fall = height + 6
+    y = int((i * 29 + ms * speed // 1000) % fall) - 3
+    x = int((i * 37 + i * i * 5) % width + 3 * math.sin(ms / 400 + i * 1.7)) % width
+    return x, y, i % CONFETTI_COLOURS, (ms // 150 + i) % 2 == 0
 
 
 SANTA_TURNS = (('North Pole', 'To: your house'), ('Rooftop height', 'Very fast, going west'),

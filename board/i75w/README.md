@@ -178,7 +178,13 @@ On a holiday the board plays a short scene between the other screens, 12 seconds
 (`logic.HOLIDAYS`); flights still come first. Christmas (December 24 and 25, by the board's own date) is snow falling
 past a lit tree with a twinkling star, Santa's sleigh and reindeer (Rudolph in front) flying over it every eight
 seconds or so, and "Merry Christmas". On Christmas Eve from 6 PM until midnight, Santa's own flight card follows the
-scene: SANTA1, North Pole to your house, with his sleigh where the airline logo goes. More holidays come in later updates. "Holiday scenes" on
+scene: SANTA1, North Pole to your house, with his sleigh where the airline logo goes.
+
+New Year's: in the last ten seconds of December 31 the board counts down from 10 in big gold digits, whatever else is
+on the screen, then pops a bottle of champagne under falling confetti with "Happy New Year" and the new year, for a
+minute. For 45 seconds before the countdown it asks nothing of the internet, so a slow answer can't hold the count
+up. The New Year scene then takes its turns all through January 1. The time comes from the web servers the board
+talks to, so the count can be a second or two off the TV. More holidays come in later updates. "Holiday scenes" on
 the Apps tab turns them off. Each scene is mostly dark, inside the power budget.
 
 ## Exact spot
