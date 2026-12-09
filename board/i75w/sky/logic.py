@@ -1762,6 +1762,35 @@ def find_zip(f, size, zipcode):
     return None
 
 
+# ---------- when the saved Wi-Fi is gone ----------
+# A board that moves house (or whose router's password changes) cannot find or join the Wi-Fi it was given. After a
+# few tries it opens its own setup network by itself, so a phone can give it the new Wi-Fi with no button to find.
+# A router that was only off for a while is no harm: setup mode gives up after ten quiet minutes with no phone on it,
+# and the board restarts and tries the saved Wi-Fi again.
+AWAY_TRIES = 6        # failed tries at the saved Wi-Fi (about four minutes) before setup opens by itself
+AWAY_RETRY = 600      # seconds of setup mode with no phone on it before the board tries the saved Wi-Fi again
+
+
+def away_why(ssid, reason):
+    """The note on the setup page when the board has opened it by itself: reason is net.why_not()'s words."""
+    if reason == 'Wrong password':
+        return "Couldn't join %s. Check its password, or pick another Wi-Fi network." % ssid
+    return "Couldn't find %s. Pick the Wi-Fi network where the board is now." % ssid
+
+
+def away_lines(ssid, reason):
+    """The lines under the board's own warning in setup mode, when it opened setup by itself."""
+    if reason == 'Wrong password':
+        return [ssid, 'Check its password', 'on your phone']
+    return [ssid, 'Pick your Wi-Fi', 'on your phone']
+
+
+def setup_gives_up(retry_after, quiet, phone_here):
+    """Whether setup mode should stop and the board try its saved Wi-Fi again: only when it was opened by itself
+    (retry_after is set), no phone is on its network, and nothing has asked it anything for retry_after seconds."""
+    return bool(retry_after) and not phone_here and quiet >= retry_after
+
+
 # ---------- the setup page ----------
 
 def escape(text):

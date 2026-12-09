@@ -81,6 +81,14 @@ while not net.connect(config['ssid'], config['password'], tick=screen.spin):
         # the settings were just typed and do not work: back to setup, so the phone can fix them
         from sky import setup
         setup.run(screen, config, "Couldn't join that Wi-Fi. Check the name and password.")
+    if not config.get('fresh') and tries >= logic.AWAY_TRIES:
+        # the Wi-Fi that used to work is gone (the board has moved house) or its password changed: open setup by
+        # itself, so a phone can give it the new one; with no phone it tries the saved Wi-Fi again in ten minutes
+        from sky import setup
+        why = net.why_not()
+        setup.run(screen, config, logic.away_why(config['ssid'], why),
+                  "Can't join Wi-Fi" if why == 'Wrong password' else "Can't find Wi-Fi",
+                  logic.away_lines(config['ssid'], why), logic.AWAY_RETRY)
     screen.page("Can't join Wi-Fi", [net.why_not(), 'Trying again soon', 'Hold A + replug: setup'], AMBER)
     time.sleep(20)
     screen.waiting('Joining Wi-Fi', config['ssid'])

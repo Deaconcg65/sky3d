@@ -1691,6 +1691,168 @@ class Scanner:
 sys.modules['network'].WLAN = Scanner
 check(setup.heard_networks() == ['Home', 'Weak'], 'the setup page lists heard networks, strongest first, once each')
 
+# ---------- when the saved Wi-Fi is gone (a board that has moved house) ----------
+check(logic.AWAY_TRIES >= 4 and logic.AWAY_RETRY == 600, 'setup opens by itself after a few failed tries, and gives up '
+      'after ten quiet minutes')
+check(logic.away_why('Greer Home', 'Network not found') ==
+      "Couldn't find Greer Home. Pick the Wi-Fi network where the board is now." and
+      'password' in logic.away_why('Greer Home', 'Wrong password'), 'the setup page says why it opened by itself')
+check(logic.away_lines('Greer Home', 'Network not found') == ['Greer Home', 'Pick your Wi-Fi', 'on your phone'] and
+      logic.away_lines('X', 'Wrong password')[1] == 'Check its password', 'the board says why on its own screen too')
+check(logic.setup_gives_up(600, 601, False) and not logic.setup_gives_up(600, 601, True) and
+      not logic.setup_gives_up(600, 300, False) and not logic.setup_gives_up(None, 99999, False),
+      'setup mode gives up only when it opened by itself, no phone is on it, and ten minutes have passed')
+_app = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check("not config.get('fresh') and tries >= logic.AWAY_TRIES" in _app and 'logic.AWAY_RETRY)' in _app,
+      'a board whose saved Wi-Fi is gone opens setup by itself, with the ten-minute retry')
+
+
+class FakeUdp:
+    def __init__(self, n):
+        self.n, self.sent = n, 0
+
+    def recvfrom(self, size):
+        if self.n <= 0:
+            raise OSError(11)
+        self.n -= 1
+        return b'not a query', ('192.168.4.2', 5353)
+
+    def sendto(self, data, to):
+        self.sent += 1
+
+
+check(setup.answer_names(FakeUdp(2), '192.168.4.1') == 2 and setup.answer_names(FakeUdp(0), '192.168.4.1') == 0,
+      'setup mode counts the name lookups it answers, to know a phone is using it')
+
+
+class Ap:
+    def __init__(self, stations):
+        self.stations = stations
+
+    def status(self, what=None):
+        if self.stations is None:
+            raise ValueError('unknown status param')
+        return self.stations
+
+
+check(setup.phone_on(Ap([(b'\x01' * 6,)])) and not setup.phone_on(Ap([])) and not setup.phone_on(Ap(None)),
+      'setup mode sees a phone on its network, and counts a radio that cannot say as no phone')
+
+
+class Gone(Exception):
+    pass
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def time(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += max(s, 1)
+
+
+class FakeServer:
+    def setsockopt(self, *a):
+        pass
+
+    def bind(self, *a):
+        pass
+
+    def listen(self, *a):
+        pass
+
+    def settimeout(self, *a):
+        pass
+
+    def accept(self):
+        raise OSError(11)
+
+
+class FakeScreen:
+    def __init__(self):
+        self.said = []
+
+    def show(self, *a):
+        self.said.append(a)
+
+    def led(self, *a):
+        pass
+
+    def page(self, top, lines, *a):
+        self.said.append((top,) + tuple(lines))
+
+    def code_page(self, *a):
+        pass
+
+
+def run_setup(retry_after, stations):
+    clock = Clock()
+    saved = (setup.time, setup.socket, setup.machine, setup.network, setup.start_names, setup.start_network,
+             setup.heard_networks)
+    setup.time = clock
+    setup.socket = types.SimpleNamespace(socket=lambda *a: FakeServer(), getaddrinfo=lambda *a: [[0, 0, 0, 0, 0]],
+                                         AF_INET=0, SOCK_STREAM=0, SOL_SOCKET=0, SO_REUSEADDR=0)
+
+    def reset():
+        raise Gone()
+    setup.machine = types.SimpleNamespace(reset=reset)
+    setup.network = types.SimpleNamespace(AP_IF=1, WLAN=lambda i: Ap(stations))
+    setup.start_names = lambda: FakeUdp(0)
+    setup.start_network = lambda: '192.168.4.1'
+    setup.heard_networks = lambda: ['Beach House']
+    scr_ = FakeScreen()
+    gone = False
+    try:
+        while clock.t < 1000 + 3600:      # run never returns on its own: a reset or the test's clock ends it
+            setup.run(scr_, {'ssid': 'Greer Home'}, logic.away_why('Greer Home', 'Network not found'), "Can't find Wi-Fi",
+                      logic.away_lines('Greer Home', 'Network not found'), retry_after)
+    except Gone:
+        gone = True
+    finally:
+        (setup.time, setup.socket, setup.machine, setup.network, setup.start_names, setup.start_network,
+         setup.heard_networks) = saved
+    return gone, clock.t - 1000, scr_.said
+
+
+class StopAt(Exception):
+    pass
+
+
+gone, took, said = run_setup(600, [])
+check(gone and 600 <= took < 700 and ("Can't find Wi-Fi", 'Greer Home', 'Pick your Wi-Fi', 'on your phone') in said and
+      ('Trying Wi-Fi', 'Greer Home') in said,
+      'opened by itself, setup shows why, then after ten quiet minutes restarts to try the saved Wi-Fi (%d s)' % took)
+_old_sleep = Clock.sleep
+
+
+def _stop_sleep(self, s):
+    self.t += max(s, 1)
+    if self.t > 1000 + 2000:
+        raise StopAt()
+
+
+Clock.sleep = _stop_sleep
+try:
+    run_setup(600, [(b'\x01' * 6,)])
+    phone_kept = False
+except StopAt:
+    phone_kept = True
+except Gone:
+    phone_kept = False
+try:
+    run_setup(None, [])
+    first_kept = False
+except StopAt:
+    first_kept = True
+except Gone:
+    first_kept = False
+Clock.sleep = _old_sleep
+check(phone_kept and first_kept, 'setup mode waits as long as it takes while a phone is on it, and when it was opened '
+      'by hand or for new settings')
+
 # ---------- the internet code ----------
 class Radio:
     def __init__(self, i):

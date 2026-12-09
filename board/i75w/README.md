@@ -230,6 +230,11 @@ the ball. The phone's page after a save shows the same puppy as a spinner.
 The board's radio only hears 2.4 GHz networks. If the password was wrong, the board comes back to setup by itself.
 To move it to another Wi-Fi, hold **A** while plugging the board in.
 
+A board taken to a new house needs no button. When the Wi-Fi it was given can't be found (or its password has
+changed), it tries for about four minutes, showing "Can't join Wi-Fi", then opens **skypuppy3d-setup** by itself with
+"Can't find Wi-Fi" and the code to scan, so a phone can give it the new Wi-Fi. If no phone joins for ten minutes it
+restarts and tries the saved Wi-Fi again, so a router that was only off for a while does no harm.
+
 ## The settings page on the home Wi-Fi
 
 Once the board is on the home Wi-Fi it serves the same page there, so nobody has to join the setup network again.
