@@ -285,8 +285,8 @@ Every file's checksum is in the signed list, so no file can be swapped on the wa
 only in a signed list, and the new address has to serve lists signed with the same key.
 
 The private key is made once, with openssl, and never goes in this repository. It lives in the repository secret
-`BOARD_SIGNING_KEY`, and `.github/workflows/board-sign.yml` signs the list on every change to this folder on main or
-board-i75w and commits `manifest.json`, `manifest.sig` and, the first time, `update_key.txt`. Keep a copy of the key
+`BOARD_SIGNING_KEY`, and `.github/workflows/board-sign.yml` signs the list on every change to this folder on main,
+board-i75w or board-features and commits `manifest.json`, `manifest.sig` and, the first time, `update_key.txt`. Keep a copy of the key
 somewhere safe. A lost key means every board has to be given a new `update_key.txt` over USB.
 
 To sign on a computer instead: `python3 -I tools/board_sign.py --key PATH_TO_KEY.pem`.
