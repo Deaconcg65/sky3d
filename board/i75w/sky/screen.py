@@ -621,7 +621,8 @@ class Screen:
         weather_info and logic.high_low_text)."""
         from sky import logic
         hl = logic.high_low_text(info)
-        key = ('w', info.get('kind'), info.get('temp'), info.get('words'), hl)
+        town = info.get('town') or ''
+        key = ('w', info.get('kind'), info.get('temp'), info.get('words'), hl, town)
         if not self._start(key):
             return
         if info.get('kind'):
@@ -632,8 +633,12 @@ class Screen:
             scale = 3 if self.g.measure_text(t, 3) <= WIDTH - 40 else 2
             w = self.g.measure_text(t, scale)
             self.pen(WHITE)
-            self.g.text(t, 36 + (WIDTH - 38 - w) // 2, 6, -1, scale)
-        self.line(info.get('words', ''), 2, 36, WIDTH - 4, WHITE)
+            self.g.text(t, 36 + (WIDTH - 38 - w) // 2, 2 if town else 6, -1, scale)
+        if town:                                  # the town under the temperature, such as Redding, CT
+            self.g.set_font('bitmap8')
+            tw = min(self.g.measure_text(town, 1), WIDTH - 38)
+            self.line(town, 36 + (WIDTH - 38 - tw) // 2, 27, WIDTH - 38, GREY)
+        self.line(info.get('words', ''), 2, 38 if town else 36, WIDTH - 4, WHITE)
         self.line(hl, 2, 52, WIDTH - 4, GREY)
         self._finish()
 
@@ -675,15 +680,18 @@ class Screen:
         for i, y in spots:
             if y <= -logic.CITY_ROW or y >= HEIGHT:
                 continue
-            name, temp, kind = rows[i]
+            name, temp, kind, words = (tuple(rows[i]) + ('',))[:4]
             if kind:
                 self.icon(kind, 2, y + 2, 16)
             t = '%dF' % temp
             self.g.set_font('bitmap8')
             tw = self.g.measure_text(t, 1)
+            top = y + 2 if words else y + 6       # the name and temperature, with the sky in words under them
             self.pen(WHITE)
-            self.g.text(t, WIDTH - 2 - tw, y + 6, -1, 1)
-            self.line(name, 22, y + 6, WIDTH - 26 - tw, WHITE)
+            self.g.text(t, WIDTH - 2 - tw, top, -1, 1)
+            self.line(name, 22, top, WIDTH - 26 - tw, WHITE)
+            if words:
+                self.line(words, 22, y + 11, WIDTH - 24, GREY)
         self._finish()
 
     @budget

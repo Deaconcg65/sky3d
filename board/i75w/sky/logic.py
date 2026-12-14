@@ -1396,22 +1396,38 @@ def city_places(picked, zip_lookup):
     return places
 
 
+def town_name(rel):
+    """The town the Weather Service names nearest a spot, with its state, such as Redding, CT, from a points
+    answer's relativeLocation; '' when it names none. Kept short enough for the screen."""
+    p = rel.get('properties') if isinstance(rel, dict) else None
+    if not isinstance(p, dict) or not isinstance(p.get('city'), str):
+        return ''
+    city = _text_words(p['city'])[:16]
+    state = _text_words(p['state'])[:2] if isinstance(p.get('state'), str) else ''
+    return (city + ', ' + state) if city and state else city
+
+
 def city_reading(obs, utc, zone):
-    """(temperature F, picture) for a city from its station's latest observation, or None."""
+    """(temperature F, picture, words such as Cloudy) for a city from its station's latest observation, or None."""
     t = _fahrenheit(obs)
     if t is None:
         return None
     words = _text_words(obs['properties'].get('textDescription'))
     day = True if utc is None else 7 <= local_hour(utc, zone) < 18
-    return t, sky_kind(words, day)
+    return t, sky_kind(words, day), words[:21]
 
 
 def city_rows(readings, places=None):
-    """Every city that has answered, as (name, temperature, picture), in the owner's order (places, or the default
-    cities). readings is key: (temperature, picture). [] until any city has answered."""
+    """Every city that has answered, as (name, temperature, picture, words), in the owner's order (places, or the
+    default cities). readings is key: (temperature, picture, words). [] until any city has answered."""
     if places is None:
         places = [{'key': c[0], 'name': c[0]} for c in CITIES if c[0] in DEFAULT_CITIES]
-    return [(p['name'], readings[p['key']][0], readings[p['key']][1]) for p in places if p['key'] in readings]
+    out = []
+    for p in places:
+        r = readings.get(p['key'])
+        if r:
+            out.append((p['name'], r[0], r[1], r[2] if len(r) > 2 else ''))
+    return out
 
 
 def city_scroll(count, ms):
@@ -1456,15 +1472,23 @@ def read_teams(text):
     return out, ''
 
 
+# The teams a board starts with (Chris, December 14): the Miami Marlins and their minor league teams, for his son in
+# Florida. Typed on the setup page like any others, so they can be changed there.
+DEFAULT_TEAMS = ('Miami Marlins', 'Jacksonville Jumbo Shrimp', 'Pensacola Blue Wahoos', 'Beloit Sky Carp',
+                 'Jupiter Hammerheads')
+
+
 def team_names(c):
-    """The baseball teams the owner typed, from saved settings."""
+    """The baseball teams the owner typed, from saved settings; the starting teams until any are saved."""
+    if isinstance(c, dict) and 'teams' not in c:
+        return list(DEFAULT_TEAMS)
     v = c.get('teams') if isinstance(c, dict) else None
     return [t for t in v if isinstance(t, str) and t][:MOST_TEAMS] if isinstance(v, list) else []
 
 
 def mlb_on(c):
     """Whether major league teams count too (off: minor leagues only)."""
-    return isinstance(c, dict) and c.get('mlb') is True
+    return isinstance(c, dict) and (c.get('mlb') is True or ('mlb' not in c and 'teams' not in c))
 
 
 def score_levels(c):

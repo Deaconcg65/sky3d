@@ -75,6 +75,7 @@ class Net:
         self.routes_asked = -999
         self.wx_place = None        # (forecast address, station address, time zone, when to look again)
         self.wx_station = None
+        self.wx_town = ''              # the town the Weather Service names for the board's spot, such as Redding, CT
         self.zone = 'America/New_York'
         self.cities = {}            # city key: (temperature, picture), the owner's weather cities
         self.city_turn, self.city_asked = 0, -999
@@ -394,6 +395,7 @@ class Net:
                 return None
             if isinstance(props.get('timeZone'), str):
                 self.zone = props['timeZone']
+            self.wx_town = logic.town_name(props.get('relativeLocation'))
             self.wx_place, self.wx_station = (fc, st, self.zone, now + 86400), None
         if self.wx_station is None:
             sts = self.get_json(self.wx_place[1])
@@ -414,7 +416,10 @@ class Net:
         fc = None
         utc = self.utc()
         day = True if utc is None else 7 <= logic.local_hour(utc, self.zone) < 18
-        return logic.weather_info(obs, periods, day)
+        info = logic.weather_info(obs, periods, day)
+        if isinstance(info, dict) and self.wx_town:
+            info['town'] = self.wx_town
+        return info
 
     def city_weather(self, places):
         """Ask after one weather city's weather, in turn (logic.city_places), every few seconds until each has

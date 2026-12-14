@@ -232,13 +232,15 @@ for words, kind in (('Sunny', 'sun'), ('Clear', 'sun'), ('Mostly Cloudy', 'cloud
     check(logic.sky_kind(words) == kind, 'the picture for ' + (words or 'nothing') + ' is ' + (kind or 'none'))
 check(logic.sky_kind('Clear', day=False) == 'moon', 'a clear night shows the moon')
 noon = logic.days_from_civil(2026, 12, 4) * 86400 + 17 * 3600
-check(logic.city_reading(obs, noon, 'America/Los_Angeles') == (72, 'partly') and
+check(logic.city_reading(obs, noon, 'America/Los_Angeles') == (72, 'partly', 'Partly Cloudy') and
       logic.city_reading(dict(obs, properties=dict(obs['properties'], textDescription='Clear')), noon + 9 * 3600,
-                         'America/New_York') == (72, 'moon') and logic.city_reading(None, noon, ny) is None,
-      'a city reading: its temperature and picture, a moon after dark there')
-readings = {'New York': (40, 'sun'), 'Miami': (80, 'sun'), 'Denver': (30, 'snow'), 'Seattle': (45, 'rain')}
-check(logic.city_rows(readings) == [('New York', 40, 'sun'), ('Miami', 80, 'sun'), ('Denver', 30, 'snow'),
-                                    ('Seattle', 45, 'rain')] and logic.city_rows({}) == [],
+                         'America/New_York') == (72, 'moon', 'Clear') and logic.city_reading(None, noon, ny) is None,
+      'a city reading: its temperature, picture and words, a moon after dark there')
+readings = {'New York': (40, 'sun', 'Sunny'), 'Miami': (80, 'sun', 'Clear'), 'Denver': (30, 'snow'),
+            'Seattle': (45, 'rain', 'Light Rain')}
+check(logic.city_rows(readings) == [('New York', 40, 'sun', 'Sunny'), ('Miami', 80, 'sun', 'Clear'),
+                                    ('Denver', 30, 'snow', ''), ('Seattle', 45, 'rain', 'Light Rain')]
+      and logic.city_rows({}) == [],
       'the cities that have answered, in order')
 zips_known = {'06896': (41.30, -73.38), '32801': (28.54, -81.38)}
 picked, err = logic.read_cities('Denver, 06896\nnew york; st louis, Denver', zips_known.get)
@@ -253,7 +255,7 @@ check(logic.city_list({}) == list(logic.DEFAULT_CITIES) and len(logic.DEFAULT_CI
       logic.city_list({'cities': []}) == [] and logic.city_list({'cities': ['Denver', 'bad', '06896']}) ==
       ['Denver', '06896'], 'without a pick the board shows ten big cities')
 pl = logic.city_places(['Tampa'], zips_known.get)
-check(logic.city_rows({'Tampa': (77, 'sun')}, pl) == [('Tampa', 77, 'sun')], 'one picked city shows on its own')
+check(logic.city_rows({'Tampa': (77, 'sun', 'Sunny')}, pl) == [('Tampa', 77, 'sun', 'Sunny')], 'one picked city shows on its own')
 check(len(logic.CITIES) == len(set(c[0] for c in logic.CITIES)) and
       all(c[1].isalpha() and c[1].isupper() and len(c[1]) == 4 for c in logic.CITIES) and
       all(logic.zone_rule(c[2]) == logic.ZONES[c[2]] for c in logic.CITIES), 'every city has its station and zone')
@@ -848,9 +850,66 @@ def ask(raw, networks=('Home',), old=None, home=False, hosts=()):
 
 
 html, choice = ask(b'GET /hotspot-detect.html HTTP/1.1\r\nHost: captive.apple.com\r\n\r\n')
-check(html.startswith('HTTP/1.1 200') and 'Flight board settings' in html and choice is None and
-      'id="t2" checked' in html and 'value="abc123def4567890"' in html,
-      'any address shows the setup form, on its Wi-Fi tab, carrying this start\'s token')
+check(html.startswith('HTTP/1.1 200') and 'Set up your SkyView' in html and choice is None and
+      'id="w1" checked' in html and 'value="abc123def4567890"' in html,
+      'any address shows the simple setup, on its Wi-Fi step, carrying this start\'s token')
+html, choice = ask(b'GET /all HTTP/1.1\r\nHost: 192.168.4.1\r\n\r\n')
+check('Flight board settings' in html and 'id="t2" checked' in html and 'value="abc123def4567890"' in html,
+      'All settings (/all) shows the full form on its Wi-Fi tab')
+html, choice = ask(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True, hosts=web.home_hosts(''))
+check('Flight board settings' in html and 'Set up your SkyView' not in html and 'Add to Home Screen' in html,
+      'on the home Wi-Fi the full settings page shows, with how to keep it on the phone')
+html, choice = ask(b'GET /manifest.webmanifest HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True,
+                   hosts=web.home_hosts(''))
+man_head, _, man_body = html.partition('\r\n\r\n')
+check('application/manifest+json' in man_head and json.loads(man_body)['name'] == 'SkyView' and
+      json.loads(man_body)['display'] == 'standalone', 'the page offers a web app manifest named SkyView')
+_real_open = open
+web.open = lambda p, m='r': _real_open(os.path.join(ROOT, p.lstrip('/')), m)
+a2, b2 = socket.socketpair()
+a2.sendall(b'GET /icon.png HTTP/1.1\r\n\r\n')
+web.handle(b2, [], {}, lookup, TOKEN)
+b2.close()
+got2 = b''
+while True:
+    chunk = a2.recv(65536)
+    if not chunk:
+        break
+    got2 += chunk
+a2.close()
+del web.open
+icon_head, _, icon_body = got2.partition(b'\r\n\r\n')
+check(b'image/png' in icon_head and icon_body[:8] == b'\x89PNG\r\n\x1a\n' and
+      icon_body == _real_open(os.path.join(ROOT, 'brand', 'icon.bin'), 'rb').read() and
+      'apple-touch-icon' in web.page('x', '') and 'manifest.webmanifest' in web.page('x', ''),
+      'the SkyView icon is served for the home screen')
+check(logic.team_names({}) == list(logic.DEFAULT_TEAMS) and logic.mlb_on({}) and logic.team_names({'teams': []}) == []
+      and not logic.mlb_on({'teams': []}) and logic.DEFAULT_TEAMS[0] == 'Miami Marlins',
+      'a new board starts with the Marlins and their minor league teams; a saved list wins')
+wz = web.wizard_page(['Home', 'Home 5G'], {'zip': '06896', 'spot': '1 Main St', 'cities': ['Denver'],
+                                           'follow': ['DAL'], 'range_miles': 25, 'wipes': False}, '', TOKEN)
+check('Step 1 of 4' in wz and 'Step 4 of 4' in wz and 'Choose your Wi-Fi' in wz and '06896' not in wz and
+      '1 Main St' not in wz and 'Miami Marlins' in wz and 'name="mlb" value="on" checked' in wz and
+      'name="range" value="25"' in wz and 'name="cities" value="Denver"' in wz and 'name="follow" value="DAL"' in wz
+      and 'name="wipes" value="off"' in wz and 'href="/all"' in wz and ' required' not in wz,
+      'the simple setup asks Wi-Fi, ZIP and teams fresh, and carries every other setting over')
+body = (b'step=on&t=abc123def4567890&wizard=1&teams_form=1&range=25&planes=5&overhead=60&card=12&screens=30'
+        b'&cities=Denver&follow=DAL&antenna=&wipes=off&pick=Home&ssid=&password=longenough&zip=32801&spot='
+        b'&teams=Miami+Marlins%2C+Jupiter+Hammerheads')
+html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body,
+                   old={'range_miles': 25, 'mlb': True, 'teams': ['Hartford Yard Goats']})
+check(choice and choice['ssid'] == 'Home' and choice['zip'] == '32801' and choice['range_miles'] == 25 and
+      choice['teams'] == ['Miami Marlins', 'Jupiter Hammerheads'] and choice['mlb'] is False and
+      choice['follow'] == ['DAL'] and choice['wipes'] is False and 'Add to Home Screen' in html,
+      'saving the simple setup keeps the carried settings; an unticked major league box turns it off')
+body = (b't=abc123def4567890&wizard=1&teams_form=1&pick=Home&password=longenough&zip=12345&teams=Miami+Marlins'
+        b'&mlb=on')
+html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+check(choice is None and 'Set up your SkyView' in html and 'id="w2" checked' in html and 'not one the board knows'
+      in html and 'value="12345"' in html, 'a bad ZIP in the simple setup opens it again on the location step')
+body = b't=abc123def4567890&wizard=1&teams_form=1&pick=&ssid=&password=&zip=32801'
+html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+check(choice is None and 'id="w1" checked' in html, 'no Wi-Fi picked opens the simple setup on the Wi-Fi step')
 body = b'pick=Home&ssid=&password=longenough&zip=32801&antenna=&t=abc123def4567890'
 html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n'
                    % len(body) + body)
@@ -1672,8 +1731,8 @@ while True:
         break
     got += chunk
 a.close()
-check(got.startswith(b'HTTP/1.1 200') and b'Flight board settings' in got and choice is None,
-      'setup mode serves the form through MicroPython-style sockets')
+check(got.startswith(b'HTTP/1.1 200') and b'Set up your SkyView' in got and choice is None,
+      'setup mode serves the simple setup through MicroPython-style sockets')
 
 
 class Scanner:
@@ -2332,9 +2391,16 @@ s.weather_now(info)
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('72F' in texts and 'Partly Cloudy' in texts and 'High 81  Low 62' in texts and not s.g.off,
       'the weather now: picture, temperature, words, high and low, all on the panels')
+s.weather_now(dict(info, town='Redding, CT'))
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check('Redding, CT' in texts and '72F' in texts and 'High 81  Low 62' in texts and not s.g.off,
+      'the weather now shows its town under the temperature')
 s.forecast(info['days'])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next three days in columns')
+s.cities([('Los Angeles', 102, 'sun', 'Sunny'), ('New York', -5, 'snow', 'Light Snow'), ('Las Vegas', 75, 'moon')])
+texts = [c[1] for c in s.g.calls if c[0] == 'text']
+check('Sunny' in texts and 'Light Snow' in texts and not s.g.off, 'each city shows its sky in words: New York 41F Cloudy')
 s.cities([('Los Angeles', 102, 'sun'), ('New York', -5, 'snow'), ('Las Vegas', 75, 'moon')])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('Los Angeles' in texts and '-5F' in texts and not s.g.off, 'three cities with their temperatures')
@@ -2819,7 +2885,8 @@ def wx_answer(method, url, data=None, headers=None, timeout=None):
         return FakeResponse(200, json.dumps({'properties': {
             'forecast': 'https://api.weather.gov/gridpoints/MLB/26,68/forecast',
             'observationStations': 'https://api.weather.gov/gridpoints/MLB/26,68/stations',
-            'timeZone': 'America/New_York'}}).encode())
+            'timeZone': 'America/New_York',
+            'relativeLocation': {'properties': {'city': 'Orlando', 'state': 'FL'}}}}).encode())
     if url.endswith('/stations'):
         return FakeResponse(200, json.dumps({'features': [{'properties': {'stationIdentifier': 'KORL'}}]}).encode())
     if '/observations/latest' in url:
@@ -2837,12 +2904,20 @@ check(wx_asked[-1] == 'https://api.adsb.lol/v2/point/28.5400/-81.3800/22', 'the 
 nt.planes(28.54, -81.38)
 check(wx_asked[-1].endswith('/9'), 'and for 10 miles unless set otherwise')
 w = nt.weather(28.54, -81.38)
-check(w and w['temp'] == 72 and w['high'] == 81 and w['days'][0][0] == 'Sat', 'the weather screens\' readings')
+check(w and w['temp'] == 72 and w['high'] == 81 and w['days'][0][0] == 'Sat' and w['town'] == 'Orlando, FL',
+      'the weather screens\' readings, with the town the Weather Service names')
+check(logic.town_name({'properties': {'city': 'Redding', 'state': 'CT'}}) == 'Redding, CT' and
+      logic.town_name({'properties': {'city': 'Redding'}}) == 'Redding' and logic.town_name(None) == '' and
+      logic.town_name({'properties': {'city': 'A' * 40, 'state': 'Connecticut'}}) == 'A' * 16 + ', Co',
+      'the town name is kept short: Redding, CT')
+app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check('weather_at = now - WEATHER_EVERY + WEATHER_RETRY' in app_src and 'WEATHER_RETRY = 60' in app_src,
+      'when the local weather does not answer, the board asks again in a minute')
 wx_asked.clear()
 default_places = logic.city_places(logic.city_list({}), lambda z: None)
 got = nt.city_weather(default_places)
 again = nt.city_weather(default_places)
-check(wx_asked == ['https://api.weather.gov/stations/KLGA/observations/latest'] and got == {'New York': (72, 'partly')}
+check(wx_asked == ['https://api.weather.gov/stations/KLGA/observations/latest'] and got == {'New York': (72, 'partly', 'Partly Cloudy')}
       and again == got, 'one city at a time, in turn, starting with New York')
 nt.city_asked -= netmod.CITY_FIRST
 check('Chicago' in nt.city_weather(default_places) and wx_asked[-1].endswith('/KORD/observations/latest'),
@@ -2856,7 +2931,7 @@ check(wx_asked[:3] == ['https://api.weather.gov/points/28.5400,-81.3800',
                        'https://api.weather.gov/gridpoints/MLB/26,68/stations',
                        'https://api.weather.gov/stations/KORL/observations/latest'] and '32801' in got
       and mine[0]['station'] == 'KORL', 'a city typed as a ZIP code has its station looked up once, then its weather')
-check(logic.city_rows(got, mine) == [('32801', 72, 'partly')], 'its screen uses the name it found, or the ZIP')
+check(logic.city_rows(got, mine) == [('Orlando', 72, 'partly', 'Partly Cloudy')], 'its screen uses the name it found, or the ZIP')
 check(nt.city_weather([]) == {}, 'no weather cities: nothing to ask')
 check(nt.address() == '' or isinstance(nt.address(), str), 'the board says its address when it has one')
 
@@ -2975,8 +3050,9 @@ cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, '
 texts, saved, how = run_app(400, cfg, presses=(200,))
 flat = [t for frame in texts for t in frame]
 check(how == 'steps done' and not any('Oops' in t for t in flat), 'the board program runs on a pretend board, no errors')
+steady = [t for t in texts if t[:1] != ['Finding']]      # a new board first looks up its starting teams
 check(texts[0][0] == 'Starting' and texts[1] == ['Joining Wi-Fi', 'Home'] and
-      'Settings:' in texts[2] and 'skypuppy3d' in texts[2],
+      'Settings:' in steady[2] and 'skypuppy3d' in steady[2],
       'after joining the Wi-Fi it shows how to reach settings')
 check('72F' in flat and 'High 81  Low 62' in flat and 'Sat' in flat and 'New York' in flat and
       any(t.endswith(', November 22') or ',' in t for t in flat), 'with no flights it shows weather, days, cities, clock')

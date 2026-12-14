@@ -9,6 +9,11 @@ MOST_BODY = 4096
 NAME = 'skypuppy3d'                 # the board's name on the home network: http://skypuppy3d.local
 SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
+APP_NAME = 'SkyView'                # the name under the icon when the page is added to a phone's home screen
+ICON_FILE = '/brand/icon.bin'        # that icon, 180 by 180, from Chris's SkyView logo (a PNG, named .bin because the updater only takes .py, .mpy, .json, .bin and .txt; served at /icon.png)
+MANIFEST = ('{"name":"SkyView","short_name":"SkyView","start_url":"/","display":"standalone",'
+            '"background_color":"#0b1320","theme_color":"#0b1320",'
+            '"icons":[{"src":"/icon.png","sizes":"180x180","type":"image/png"}]}')
 
 STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:20px;background:#0b1320;'
          'color:#e8eef7}h1{font-size:22px;margin:0 0 6px}p,li{color:#9fb0c8;line-height:1.4}label{display:block;'
@@ -22,7 +27,13 @@ STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;pad
          'background:#3b82f6;border-color:#3b82f6}#t1:checked~form .p1,#t2:checked~form .p2,#t3:checked~.p3,'
          '#t4:checked~form .p4{display:block}.check{display:flex;align-items:center;gap:10px;margin:10px 0;'
          'font-weight:400}.check input{width:22px;height:22px;margin:0}'
-         '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}.wait{display:block;margin:24px auto 8px}')
+         '.row{display:flex;gap:10px}.row div{flex:1}b{color:#e8eef7}.wait{display:block;margin:24px auto 8px}'
+         '.step{color:#7fb2e5;font-size:14px;font-weight:600;margin:18px 0 0}.big{font-size:17px}'
+         'label.go{display:block;text-align:center;margin-top:22px;font-size:20px;padding:14px;border-radius:10px;'
+         'background:#3b82f6;color:#fff}label.back{display:block;text-align:center;margin-top:10px;'
+         'font-weight:400;color:#9fb0c8}.go+.back{margin-top:12px}button.go{font-size:20px;padding:14px}'
+         '#w1:checked~form .q1,#w2:checked~form .q2,#w3:checked~form .q3,#w4:checked~form .q4{display:block}'
+         'a{color:#7fb2e5}')
 
 # The SkyPuppy3D puppy, with the white ball going round its orange-red collar when it moves (the waiting spinner).
 COLLAR_BACK = 'M86.56 61.75A36.8 9.14 0 0 0 13 61.75'
@@ -57,8 +68,16 @@ SPINNER = _puppy_svg(96, True, " class='wait' role='img' aria-label='Working'")
 
 
 def page(title, inner):
+    """A whole page. Its head lets a phone keep it on the home screen as the SkyView app: Safari's Share, then Add
+    to Home Screen, gives Chris's SkyView icon, and the page then opens full screen like an app."""
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" '
-            'content="width=device-width,initial-scale=1"><title>' + logic.escape(title) + '</title><style>' + STYLE +
+            'content="width=device-width,initial-scale=1"><title>' + logic.escape(title) + '</title>'
+            '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon.png">'
+            '<meta name="apple-mobile-web-app-capable" content="yes">'
+            '<meta name="mobile-web-app-capable" content="yes">'
+            '<meta name="apple-mobile-web-app-title" content="' + APP_NAME + '">'
+            '<meta name="apple-mobile-web-app-status-bar-style" content="black">'
+            '<meta name="theme-color" content="#0b1320"><style>' + STYLE +
             '</style></head><body>' + inner + '</body></html>')
 
 
@@ -202,7 +221,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     inner += ('<div class="pane p3"><p><b>Getting back to this page.</b> With your phone on the same Wi-Fi as the '
               'board, open <b>http://' + NAME + '.local</b> in Safari. Easier still: press and hold button A on the '
               'back of the board for a second. It shows its address and a code; point the phone\'s camera at the '
-              'code and tap the link.</p><p><b>Moving the board to a new Wi-Fi</b> (a new router, a new house): unplug '
+              'code and tap the link.</p>' + HOME_TIP + '<p><b>Moving the board to a new Wi-Fi</b> (a new router, a new house): unplug '
               'it, hold button A while you plug it back in, and keep holding until it says Set me up. Then on your '
               'phone join the Wi-Fi network <b>' + SETUP_NETWORK + '</b>. This page opens by itself; if it does not, '
               'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
@@ -230,6 +249,104 @@ def _teams(value, mlb, old):
             note + '</p>')
 
 
+HOME_TIP = ('<p><b>Keep this page on your phone like an app.</b> With your phone on the same Wi-Fi as the board, open '
+            '<b>http://' + NAME + '.local</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. '
+            'The SkyView icon then opens this page.</p>')
+
+# Which step of the simple setup holds the box each error is about, so the page opens on it.
+WIZARD_STEP_OF = (('Wi-Fi', 1), ('ZIP', 2), ('latitude', 2), ('address', 2), ('spot', 2), ('team', 3))
+
+
+def wizard_step(error):
+    for words, step in WIZARD_STEP_OF:
+        if words in error:
+            return step
+    return 1
+
+
+def wizard_page(networks, old=None, error='', token='', typed=None):
+    """The simple setup a phone sees first on the board's own setup network: four short steps with big buttons. 1 Wi-Fi,
+    2 where the board is (ZIP code and, if wanted, the street address), 3 baseball teams (the Miami Marlins and their
+    minor league teams to start), 4 save. It never fills in the ZIP code or address saved before, because a board
+    that comes here has usually moved house. Every other setting is carried over unchanged in hidden boxes, and
+    All settings (at /all) has the full page. typed is what the phone just sent, shown again with an error."""
+    old = old if isinstance(old, dict) else {}
+    typed = typed if isinstance(typed, dict) else {}
+    nums = logic.board_settings(old)
+
+    def val(field, saved):
+        v = typed.get(field)
+        return logic.escape(v if isinstance(v, str) else saved)
+
+    def hidden(field, value):
+        return '<input type="hidden" name="%s" value="%s">' % (field, logic.escape(str(value)))
+
+    first = wizard_step(error) if error else 1
+    inner = '<h1>Set up your ' + APP_NAME + '</h1><p class="big">Four quick steps, then the board starts.</p>'
+    if error:
+        inner += '<p class="err">' + logic.escape(error) + '</p>'
+    for i in (1, 2, 3, 4):
+        inner += '<input class="tab" type="radio" name="step" id="w%d"%s>' % (i, ' checked' if i == first else '')
+    inner += ('<form method="post" action="/save">' + hidden('t', token) + hidden('wizard', '1') +
+              hidden('teams_form', '1'))
+    # everything the simple steps don't ask about stays as it was
+    for field, key in (('range', 'range_miles'), ('planes', 'max_planes'), ('overhead', 'overhead_seconds'),
+                       ('card', 'card_seconds'), ('screens', 'screen_seconds')):
+        inner += hidden(field, nums[key])
+    inner += hidden('cities', ', '.join(logic.city_list(old)))
+    inner += hidden('follow', ', '.join(c for c in old.get('follow', []) if isinstance(c, str)))
+    inner += hidden('antenna', old.get('antenna_typed', '') if isinstance(old.get('antenna_typed'), str) else '')
+    inner += hidden('wipes', 'on' if logic.wipes_on(old) else 'off')
+    # ---- 1: Wi-Fi ----
+    picked = typed.get('pick') if isinstance(typed.get('pick'), str) else ''
+    inner += ('<div class="pane q1"><p class="step">Step 1 of 4</p><h1>Your Wi-Fi</h1>'
+              '<p>Pick the Wi-Fi in your home and type its password. The board only sees 2.4 GHz Wi-Fi, so if your '
+              'network shows twice, pick the one without 5G in its name.</p>')
+    if networks:
+        opts = '<option value="">Choose your Wi-Fi</option>' + ''.join(
+            '<option value="%s"%s>%s</option>' % (logic.escape(n), ' selected' if n == picked else '', logic.escape(n))
+            for n in networks)
+        inner += ('<label for="pick">Wi-Fi network</label><select id="pick" name="pick">' + opts + '</select>'
+                  '<label for="ssid">Not in the list? Type its name</label>')
+    else:
+        inner += '<label for="ssid">Wi-Fi network name</label>'
+    inner += ('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off" value="' +
+              val('ssid', '') + '"><label for="password">Wi-Fi password</label>'
+              '<input id="password" name="password" type="password" maxlength="63" autocomplete="off">'
+              '<label class="go" for="w2">Next</label></div>')
+    # ---- 2: where the board is ----
+    inner += ('<div class="pane q2"><p class="step">Step 2 of 4</p><h1>Where is the board?</h1>'
+              '<p>The board shows the planes flying near here and the weather here.</p>'
+              '<label for="zip">Your ZIP code</label>'
+              '<input id="zip" name="zip" inputmode="numeric" maxlength="5" placeholder="33139" value="' +
+              val('zip', '') + '"><label for="spot">Your street address (optional, for planes right over '
+              'your house)</label><input id="spot" name="spot" maxlength="100" placeholder="12 Ocean Dr, Miami FL" '
+              'value="' + val('spot', '') + '" autocomplete="off">'
+              '<label class="go" for="w3">Next</label><label class="back" for="w1">Back</label></div>')
+    # ---- 3: teams ----
+    if typed.get('teams_form'):
+        teams, mlb = val('teams', ''), typed.get('mlb') == 'on'
+    elif isinstance(old.get('teams'), list):
+        teams, mlb = logic.escape(', '.join(logic.team_names(old))), logic.mlb_on(old)
+    else:
+        teams, mlb = logic.escape(', '.join(logic.DEFAULT_TEAMS)), True
+    inner += ('<div class="pane q3"><p class="step">Step 3 of 4</p><h1>Your baseball teams</h1>'
+              '<p>On game days the board shows their live scores. Change them if you like, with commas between '
+              'them, or leave the box empty for none.</p>'
+              '<label for="teams">Teams (up to ' + str(logic.MOST_TEAMS) + ')</label>'
+              '<textarea id="teams" name="teams" rows="4" maxlength="250" autocomplete="off">' + teams +
+              '</textarea><label class="check"><input type="checkbox" name="mlb" value="on"' +
+              (' checked' if mlb else '') + '>Major league teams too</label>'
+              '<label class="go" for="w4">Next</label><label class="back" for="w2">Back</label></div>')
+    # ---- 4: save ----
+    inner += ('<div class="pane q4"><p class="step">Step 4 of 4</p><h1>All set</h1>'
+              '<p class="big">Tap Save. The board restarts, joins your Wi-Fi and starts showing the planes near you. '
+              'It takes about a minute.</p><button class="go" type="submit">Save and start</button>'
+              '<label class="back" for="w3">Back</label></div></form>'
+              '<p class="small"><a href="/all">All settings</a> (flights to follow, weather cities, apps and more)</p>')
+    return page('Set up ' + APP_NAME, inner)
+
+
 def done_page(ssid, home=False, wifi_changed=True):
     if home and not wifi_changed:
         return page('Saved', SPINNER + '<h1>Saved</h1><p>The board restarts with the new settings and is back in '
@@ -238,7 +355,7 @@ def done_page(ssid, home=False, wifi_changed=True):
     return page('Saved', SPINNER + '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
                 '</b>. Watch its screen. If it cannot join, it opens its setup network again by itself, and you can '
                 'join ' + SETUP_NETWORK + ' to fix it.</p><p>Later, with your phone on ' + logic.escape(ssid) +
-                ', open <b>http://' + NAME + '.local</b> or press button A on the board to come back here.</p>')
+                ', open <b>http://' + NAME + '.local</b> or press button A on the board to come back here.</p>' + HOME_TIP)
 
 
 def read_choice(fields, zip_lookup, old=None):
@@ -291,7 +408,8 @@ def read_choice(fields, zip_lookup, old=None):
     else:
         choice['apps_off'], choice['stay'] = logic.apps_off(old), logic.stay_app(old)
     choice['teams'] = teams if 'teams' in fields else logic.team_names(old)
-    choice['mlb'] = (fields.get('mlb') == 'on') if fields.get('apps_form') else logic.mlb_on(old)
+    choice['mlb'] = ((fields.get('mlb') == 'on') if fields.get('apps_form') or fields.get('teams_form')
+                     else logic.mlb_on(old))
     if logic.saved_teams(old) is not None and old.get('teams_for') == [choice['teams'], choice['mlb']]:
         for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
             if key in old:
@@ -360,9 +478,12 @@ def read_request(conn):
 
 
 def send(conn, status, html):
-    data = html.encode('utf-8')
-    head = ('HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\n'
-            'Cache-Control: no-store\r\nConnection: close\r\n\r\n' % (status, len(data))).encode()
+    send_bytes(conn, status, html.encode('utf-8'), 'text/html; charset=utf-8', 'no-store')
+
+
+def send_bytes(conn, status, data, kind, cache='max-age=86400'):
+    head = ('HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n'
+            'Cache-Control: %s\r\nConnection: close\r\n\r\n' % (status, kind, len(data), cache)).encode()
     for part in (head, data):
         view = memoryview(part)
         while len(view):
@@ -390,6 +511,17 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     if home and host not in hosts:
         send(conn, '403 Forbidden', page('Not here', '<p>Open http://' + NAME + '.local instead.</p>'))
         return None
+    if method == 'GET' and path == '/icon.png':
+        try:
+            with open(ICON_FILE, 'rb') as f:
+                send_bytes(conn, '200 OK', f.read(), 'image/png')
+        except OSError:
+            send(conn, '404 Not Found', page('Not here', '<p>No icon.</p>'))
+        return None
+    if method == 'GET' and path == '/manifest.webmanifest':
+        send_bytes(conn, '200 OK', MANIFEST.encode(), 'application/manifest+json')
+        return None
+    wizard = not home and path != '/all'      # the board's own setup network: the four simple steps first
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
         if fields.get('t') != token:
@@ -398,7 +530,10 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
             return None
         choice, error = read_choice(fields, zip_lookup, old)
         if choice is None:
-            send(conn, '200 OK', form_page(networks, old, error, home, token, fields))
+            if fields.get('wizard'):
+                send(conn, '200 OK', wizard_page(networks, old, error, token, fields))
+            else:
+                send(conn, '200 OK', form_page(networks, old, error, home, token, fields))
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
         changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')
@@ -407,7 +542,10 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
         send(conn, '200 OK', done_page(choice['ssid'], home, changed))
         return choice
     # every other address shows the form, so a phone that asks for anything lands on it
-    send(conn, '200 OK', form_page(networks, old, old.get('error', ''), home, token))
+    if wizard:
+        send(conn, '200 OK', wizard_page(networks, old, old.get('error', ''), token))
+    else:
+        send(conn, '200 OK', form_page(networks, old, old.get('error', ''), home, token))
     return None
 
 

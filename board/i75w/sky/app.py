@@ -15,6 +15,7 @@ from sky.screen import Screen, WHITE, GREY, AMBER
 VERSION = '4'
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
+WEATHER_RETRY = 60          # after the local weather did not answer
 UPDATE_EVERY = 60 * 60
 CARD_TURN = 3               # the line along the bottom of a flight card takes its next turn every 3 seconds
 HEALTHY = 10 * 60           # after an update, this long running means the new version works
@@ -253,6 +254,8 @@ while True:
             w = net.weather(lat, lon)
             if w is not None:
                 weather = w
+            else:
+                weather_at = now - WEATHER_EVERY + WEATHER_RETRY   # no answer: try again in a minute
         if not quiet:
             cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
