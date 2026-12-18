@@ -2206,8 +2206,30 @@ route_asks.clear()
 netmod.http.request = lambda *a, **k: FakeResponse(403, b'no')
 nq = netmod.Net()
 nq.ask_routes([dict(plane(), flight='DAL1234', lat=33.6, lon=-84.4)])
-check(nq.routes == {} and nq.route_note == 'adsb.im 403, adsb.lol 403',
+check(nq.routes == {} and nq.route_note.startswith('adsb.im 403, adsb.lol 403'),
       'when no service answers nothing is kept, so the next minute asks again, and the note gives the codes')
+table_asks = []
+
+
+def table_only(method, url, data=None, headers=None, timeout=None):
+    table_asks.append((method, url))
+    if url == netmod.STANDING % ('KA', 'KAP1234'):
+        return FakeResponse(200, json.dumps({'callsign': 'KAP1234', '_airports': ans['_airports']}).encode())
+    if 'vrs-standing-data' in url:
+        return FakeResponse(404, b'')
+    return FakeResponse(500, b'')
+
+
+netmod.http.request = table_only
+nq = netmod.Net()
+nq.ask_routes([dict(plane(), flight='KAP1234', lat=41.3, lon=-73.4), dict(plane(), flight='DAL55', lat=41.3, lon=-73.4)])
+check(nq.leg(dict(plane(), flight='KAP1234'))['codes'] == 'MCO-ATL' and nq.routes['DAL55'][0] == [] and
+      ('GET', netmod.STANDING % ('KA', 'KAP1234')) in table_asks and
+      ('the route table', 1, 2, None) in nq.route_tries,
+      'when neither route service answers, the route table they are built from is read, as the SkyPuppy3D app does')
+table_asks.clear()
+nq.ask_routes([dict(plane(), flight='KAP1234', lat=41.3, lon=-73.4)])
+check(not table_asks, 'routes are asked about at most every %d seconds' % netmod.ROUTES_EVERY)
 
 good, err = web.read_choice({'pick': 'Home', 'password': 'longenough', 'zip': '32801', 'follow': 'DL1234, ua455'},
                             lookup)

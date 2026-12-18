@@ -37,6 +37,12 @@ CITY_EVERY = 60             # seconds between asks for one city's weather, in tu
 CITY_FIRST = 6              # at the start, until every city has answered once (three tries each at most)
 ROUTES = ('https://adsb.im/api/0/routeset', 'https://api.adsb.lol/api/0/routeset')
 ROUTE_TIMEOUT = 12
+# When neither route service answers, the route table they are both built from is read instead, one small file a
+# flight, as the SkyPuppy3D app's relay does (relay/relay.py). It cannot judge whether a route fits where the flight
+# is, so it is used only then.
+STANDING = 'https://vrs-standing-data.adsb.lol/routes/%s/%s.json'
+STANDING_MOST = 2           # flights looked up in the table each time
+ROUTES_EVERY = 30           # seconds between asks about routes
 SCORES = 'https://statsapi.mlb.com/api/v1/'   # MLB's free stats service: no key, individual non-commercial use
 SCORES_LIVE = 60            # seconds between asks for scores while one of the owner's games is being played
 SCORES_IDLE = 5 * 60        # and otherwise (start times, finals, or no game today)
@@ -322,7 +328,7 @@ class Net:
         are kept for half an hour, a flight neither knows for ten minutes. route_note says how the last ask went,
         for the credit screen."""
         now = seconds()
-        if now - self.routes_asked < 60:
+        if now - self.routes_asked < ROUTES_EVERY:
             return
         for k in [k for k, v in self.routes.items() if v[1] < now]:
             del self.routes[k]
@@ -360,6 +366,23 @@ class Net:
         if answered:
             for w in want:
                 self.routes[w['callsign']] = ([], now + 600)
+        else:
+            looked, found_n = 0, 0
+            for w in want[:STANDING_MOST]:
+                cs = w['callsign']
+                if not (cs[:3].isalpha() and cs[3:4].isdigit()):
+                    continue
+                looked += 1
+                got = self.get_json(STANDING % (cs[:2], cs), timeout=ROUTE_TIMEOUT)
+                found = logic.route_airports(got) if isinstance(got, dict) else []
+                if found:
+                    found_n += 1
+                    self.routes[cs] = (found, now + 1800)
+                elif self.status == 404 or isinstance(got, dict):
+                    self.routes[cs] = ([], now + 600)      # the table has no route for this flight
+            if looked:
+                notes.append('table %d/%d' % (found_n, looked))
+                tries.append(('the route table', found_n, looked, None))
         self.route_note = ', '.join(notes)[:40]
         self.route_tries = tries
 
