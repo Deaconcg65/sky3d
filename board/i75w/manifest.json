@@ -26,16 +26,16 @@
    "size": 0
   },
   "sky/app.py": {
-   "sha": "37585c7e099d0db1ad8f6a96ab535ea930e02d51d8415231b368cf767d228dab",
-   "size": 20966
+   "sha": "0596518e2d82b3cd362fb67840e9ad1b3624d941c57a5dccf5379896616ab204",
+   "size": 21050
   },
   "sky/http.py": {
    "sha": "51df53b70f6cde31b45cec8596db96f93f791500e9cb53cc990aab923b9a6119",
    "size": 7977
   },
   "sky/logic.py": {
-   "sha": "4088601494dda6f7dcdfe5458d7cf2553edccc135586f3b9dc055d114b974d73",
-   "size": 119011
+   "sha": "d9e338a691108b07dedbd248a85cf91c37d0a3c1ff04b1b16ee59d5b2a8baba9",
+   "size": 121800
   },
   "sky/net.py": {
    "sha": "c1a170bc294143a002bc373d885ceaee5cebdb10f8a93e5f36f4428d8807079c",
@@ -54,8 +54,8 @@
    "size": 2045
   },
   "sky/web.py": {
-   "sha": "0fb805cb1eb9e1e3bdffbde2a73000c50a383e7f75ca2719de9f57d00d21bd87",
-   "size": 48605
+   "sha": "efccf0e9404a4d109fb06409067423574ae59c565a5afec5169312689ff11b21",
+   "size": 52168
   },
   "sky/wipe.py": {
    "sha": "d21c18f779b10440d1a20040708404c051c7e4ea1a223e22acc3dd4fd0a33077",
@@ -66,6 +66,6 @@
    "size": 304119
   }
  },
- "release": "1.3.0",
+ "release": "1.3.1",
  "version": 1797248742
 }

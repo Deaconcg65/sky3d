@@ -2,6 +2,8 @@
 # checks in tools/board_i75w_test.py. The board serves it in setup mode on its own Wi-Fi network (at
 # http://192.168.4.1, and the page opens by itself when a phone joins), and once it is on the home Wi-Fi at
 # http://skypuppy3d.local or its address, which it shows when button A is pressed.
+import gc
+
 from sky import logic
 
 MOST_HEADERS = 2048
@@ -45,7 +47,10 @@ STYLE = ('body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;pad
          'background:#3b82f6;color:#fff}label.back{display:block;text-align:center;margin-top:10px;'
          'font-weight:400;color:#9fb0c8}.go+.back{margin-top:12px}button.go{font-size:20px;padding:14px}'
          '#w1:checked~form .q1,#w2:checked~form .q2,#w3:checked~form .q3,#w4:checked~form .q4{display:block}'
-         'a{color:#7fb2e5}')
+         'a{color:#7fb2e5}.cz{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:6px 0}'
+         '.cz select{flex:3;min-width:0}.cz input{flex:2;min-width:0}'
+         '.cz select:not(:has(option[value=zip]:checked))+input{display:none}'
+         '.zn{flex-basis:100%;font-size:14px;color:#9fb0c8;padding-left:4px}')
 
 # The SkyPuppy3D puppy, with the white ball going round its orange-red collar when it moves (the waiting spinner).
 COLLAR_BACK = 'M86.56 61.75A36.8 9.14 0 0 0 13 61.75'
@@ -116,6 +121,8 @@ def _wipes(value):
 # Without them (tests, or the setup network for an address) an address is looked up at the next start instead.
 find_address = None
 zip_nearest = None
+city_names = {}       # a weather city's ZIP code: the town the Weather Service names for it (set by sky/app.py)
+error_tab = ''        # the settings tab the last refused save was about ('t4', the Apps tab), so the page opens there
 
 
 def spot_note(old):
@@ -138,7 +145,7 @@ def spot_note(old):
             'Bureau, then only the spot is kept.' + at)
 
 
-def form_page(networks, old=None, error='', home=False, token='', typed=None):
+def form_page(networks, old=None, error='', home=False, token='', typed=None, tab=''):
     """The settings page, in four tabs. Flights: the ZIP code where the board hangs and, if wanted, an exact spot
     (a street address or latitude and longitude), how far out to show flights,
     how long a flight overhead stays and how long each screen shows, up to three flights to follow wherever they
@@ -158,7 +165,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
         return logic.escape(v if isinstance(v, str) else saved)
 
     saved = bool(old.get('ssid'))
-    first = 't1' if (home or saved) else 't2'
+    first = tab if (error and tab) else ('t1' if (home or saved) else 't2')
     follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
     inner = '<h1>' + APP_NAME + ' settings</h1>'
     if error:
@@ -206,7 +213,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
         stay = typed.get('stay', '')
     else:
         off, stay = logic.apps_off(old), logic.stay_app(old)
-    inner += ('<div class="pane p4"><input type="hidden" name="apps_form" value="1">'
+    inner += ('<div class="pane p4"><input type="hidden" name="apps_form" value="1">' +
+              ('<p class="err">' + logic.escape(error) + ' Nothing was saved yet.</p>' if error and tab == 't4' else '') +
               '<label>Apps that take turns on the board</label>')
     for key, name, _ in logic.APPS:
         inner += ('<label class="check"><input type="checkbox" name="app_%s" value="on"%s>%s</label>' %
@@ -274,7 +282,7 @@ def typed_list(typed, field, saved):
     error, else what is saved."""
     v = typed.get(field)
     if isinstance(v, str):
-        return v.replace(',', '\n').split('\n')
+        return v.split('\n')
     return list(saved)
 
 
@@ -299,15 +307,52 @@ def join_lines(fields, prefix, count, field):
     return fields
 
 
+def city_slot(i, v):
+    """One weather city: a drop-down of the big cities the board knows (filled in by the page's script from one
+    list, to keep the page small), with "Other: type a ZIP" showing a ZIP code box beside it. A saved ZIP code shows
+    the town the Weather Service names for it, once the board has looked it up (city_names)."""
+    known = logic.city_named(v) if v else None
+    other = bool(v) and not known
+    opts = '<option value="">None</option>'
+    if known:
+        opts += '<option selected>%s</option>' % logic.escape(known[0])
+    opts += '<option value="zip"%s>Other: type a ZIP code</option>' % (' selected' if other else '')
+    name = city_names.get(v, '') if other else ''
+    return ('<div class="cz"><select class="cs" name="city%d" aria-label="City %d">%s</select>'
+            '<input name="cityzip%d" inputmode="numeric" maxlength="10" placeholder="ZIP code" autocomplete="off" '
+            'value="%s" aria-label="ZIP code %d">%s</div>'
+            % (i, i, opts, i, logic.escape(v) if other else '', i,
+               ('<span class="zn">' + logic.escape(name) + '</span>') if name else ''))
+
+
+CITY_SCRIPT = ("<script>(function(){var n=document.getElementById('cn').getAttribute('data-n').split('|');"
+               "var s=document.querySelectorAll('select.cs');for(var i=0;i<s.length;i++){var e=s[i],v=e.value,"
+               "h='<option value=\"\">None</option>';for(var j=0;j<n.length;j++)h+='<option>'+n[j]+'</option>';"
+               "e.innerHTML=h+'<option value=\"zip\">Other: type a ZIP code</option>';e.value=v;}})();</script>")
+
+
 def _cities(values):
-    """The weather cities part of the Apps tab: one box for each city, in the order to show them."""
+    """The weather cities part of the Apps tab: ten drop-downs, in the order to show them (Chris, December 18: "a
+    pull down for major cities it knows or other is enter zipcode")."""
+    values = [' '.join(v.split()) for v in values if isinstance(v, str) and v.strip()][:logic.MOST_CITIES]
+    names = sorted(c[0] for c in logic.CITIES)
     return ('<label>Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>' +
-            line_boxes('city', values, logic.MOST_CITIES, 'Atlanta, or a ZIP code') +
-            '<p class="small">Type a ZIP for any town (Key West, FL = 33040), or a big-city name like Miami.</p>' +
+            '<div id="cn" data-n="' + logic.escape('|'.join(names)) + '"></div>' +
+            ''.join(city_slot(i + 1, values[i] if i < len(values) else '') for i in range(logic.MOST_CITIES)) +
+            CITY_SCRIPT +
+            '<p class="small">Pick a big city, or pick Other and type the ZIP code of any town (Oldsmar, FL is '
+            '34677).</p>' +
             ('<p class="small">' + logic.escape(city_status) + '</p>' if city_status else '') +
             '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up '
-            'slowly. One city in each box; leave the boxes empty for none. Type a ZIP code for any town, or one of '
-            'these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>')
+            'slowly. Pick None for a box you do not need.</p>')
+
+
+def zip_slots(fields):
+    """Each weather city picked as Other takes the ZIP code typed beside it."""
+    for i in range(1, logic.MOST_CITIES + 1):
+        if fields.get('city%d' % i) == 'zip':
+            fields['city%d' % i] = fields.get('cityzip%d' % i) or ''
+    return fields
 
 
 def _teams(values, mlb, old):
@@ -483,6 +528,8 @@ def read_choice(fields, zip_lookup, old=None):
     """Check a submitted form. Returns (settings, error): the settings to save, or an error to show on the form. An
     empty password for the Wi-Fi network the board already has keeps its saved password, so changing the flights to
     follow does not mean typing the password again."""
+    global error_tab
+    error_tab = ''
     old = old if isinstance(old, dict) else {}
     ssid = (fields.get('ssid') or '').strip() or (fields.get('pick') or '').strip()
     password = fields.get('password') or ''
@@ -517,6 +564,7 @@ def read_choice(fields, zip_lookup, old=None):
         return None, 'The antenna address should look like 192.168.1.20, on your home network.'
     if follow_error:
         return None, follow_error
+    error_tab = 't4'          # the errors from here on are about the Apps tab: the page opens there to show them
     if cities_error:
         return None, cities_error
     if number_error:
@@ -693,7 +741,7 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
         return None
     wizard = not home and path != '/all'      # the board's own setup network: the four simple steps first
     if method == 'POST' and path == '/save':
-        fields = logic.form_fields(body)
+        fields = zip_slots(logic.form_fields(body))
         join_lines(join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES,
                               'cities'), 'steam', logic.MOST_SPORT_TEAMS, 'sport_teams')
         if fields.get('t') != token:
@@ -702,10 +750,19 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
             return None
         choice, error = read_choice(fields, zip_lookup, old)
         if choice is None:
-            if fields.get('wizard'):
-                send(conn, '200 OK', wizard_page(networks, old, error, token, fields))
-            else:
-                send(conn, '200 OK', form_page(networks, old, error, home, token, fields))
+            try:
+                if fields.get('wizard'):
+                    html = wizard_page(networks, old, error, token, fields)
+                else:
+                    html = form_page(networks, old, error, home, token, fields, error_tab)
+            except MemoryError:
+                # the whole page did not fit in the memory left (Dec 18: the phone said the connection was lost):
+                # the reason alone, short, so the phone always hears why nothing was saved
+                html = None
+                gc.collect()
+                html = page('Not saved', '<h1>Not saved</h1><p class="err">' + logic.escape(error) + '</p>'
+                            '<form action="/" method="get"><button type="submit">Back to settings</button></form>')
+            send(conn, '200 OK', html)
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
         changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')

@@ -206,6 +206,7 @@ def serve_settings():
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
     web.city_status = logic.city_words(places, cities, net.city_notes)
+    web.city_names = {p['key']: p['name'] for p in places if p.get('name') and p['name'] != p['key']}
     web.sport_status = net.sport_note
     web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
         (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '') + \
@@ -383,8 +384,8 @@ while True:
                 screen.scoreboard(game)
                 kind, i = 'board', 0
             else:
-                kind, i = turns.frame(now, shown, have, len(far))
-            p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
+                kind, i = turns.frame(now, shown, have, far)
+            p = turns.plane_now(planes + far) if kind in ('flight', 'follow') else None
             if kind != 'board':
                 view_is((kind, p['hex']) if p else (kind, i))
             if kind == 'board':
