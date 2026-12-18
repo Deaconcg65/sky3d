@@ -204,6 +204,7 @@ def serve_settings():
         return
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
+    web.city_status = logic.city_words(places, cities, net.city_notes)
     web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
         (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '')
     choice = None

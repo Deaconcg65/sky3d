@@ -1578,6 +1578,53 @@ def town_name(rel):
     return (city + ', ' + state) if city and state else city
 
 
+class StationIds:
+    """The first few weather station ids in a Weather Service stations list, read a piece at a time so the whole
+    list (tens of thousands of letters for a gridpoint) is never in memory at once."""
+
+    KEY = b'"stationIdentifier"'
+
+    def __init__(self, most=3):
+        self.most, self.ids, self.tail = most, [], b''
+
+    def feed(self, data):
+        if len(self.ids) >= self.most:
+            return
+        buf = self.tail + data
+        at = 0
+        while len(self.ids) < self.most:
+            i = buf.find(self.KEY, at)
+            if i < 0:
+                break
+            q1 = buf.find(b'"', i + len(self.KEY))
+            q2 = buf.find(b'"', q1 + 1) if q1 >= 0 else -1
+            if q2 < 0:
+                at = i
+                break                       # the id runs on into the next piece
+            sid = ''.join(chr(c) for c in buf[q1 + 1:q2] if chr(c).isalpha() or chr(c).isdigit())[:8]
+            if sid and sid not in self.ids:
+                self.ids.append(sid)
+            at = q2 + 1
+        else:
+            at = len(buf)
+        keep = max(at, len(buf) - 40)
+        self.tail = buf[keep:]
+
+
+def city_words(places, readings, notes):
+    """The settings page's line on the weather cities that have not given a reading yet, with why, or ''. notes is
+    key: why, from the internet code."""
+    waiting = []
+    for p in places:
+        if p['key'] not in readings:
+            why = notes.get(p['key'], 'not asked yet')
+            name = p['name'] if p['name'] == p['key'] else '%s (%s)' % (p['name'], p['key'])
+            waiting.append('%s: %s' % (name, why))
+    if not waiting:
+        return ''
+    return 'Weather cities with no reading yet: ' + '; '.join(waiting) + '.'
+
+
 def city_reading(obs, utc, zone):
     """(temperature F, picture, words such as Cloudy) for a city from its station's latest observation, or None."""
     t = _fahrenheit(obs)

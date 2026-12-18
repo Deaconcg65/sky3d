@@ -93,6 +93,7 @@ class Net:
         self.wx_town = ''              # the town the Weather Service names for the board's spot, such as Redding, CT
         self.zone = 'America/New_York'
         self.cities = {}            # city key: (temperature, picture), the owner's weather cities
+        self.city_notes = {}        # city key: why it has no reading yet, for the settings page
         self.city_turn, self.city_asked = 0, -999
         self.score_rows, self.scores_at = [], -99999   # today's games for the owner's baseball teams (scores)
 
@@ -471,13 +472,8 @@ class Net:
             self.wx_town = logic.town_name(props.get('relativeLocation'))
             self.wx_place, self.wx_station = (fc, st, self.zone, now + 86400), None
         if self.wx_station is None:
-            sts = self.get_json(self.wx_place[1])
-            feats = sts.get('features') if isinstance(sts, dict) else None
-            sid = None
-            if isinstance(feats, list) and feats and isinstance(feats[0], dict):
-                fp = feats[0].get('properties')
-                if isinstance(fp, dict) and isinstance(fp.get('stationIdentifier'), str):
-                    sid = ''.join(c for c in fp['stationIdentifier'] if c.isalpha() or c.isdigit())[:8]
+            ids = self._station_ids(self.wx_place[1], 1)
+            sid = ids[0] if ids else None
             if not sid:
                 return None
             self.wx_station = WEATHER + 'stations/%s/observations/latest' % sid
@@ -507,12 +503,22 @@ class Net:
             self.city_asked = now
             place = places[self.city_turn % len(places)]
             self.city_turn += 1
+            key = place['key']
             if place['station'] is None and not self._find_station(place):
+                self.city_notes[key] = 'its weather station not found yet' + (' (%s)' % self.why if self.why else '')
                 return self.cities
             got = logic.city_reading(self.get_json(WEATHER + 'stations/%s/observations/latest' % place['station']),
                                      self.utc(), place['zone'])
             if got is not None:
-                self.cities[place['key']] = got
+                self.cities[key] = got
+                self.city_notes.pop(key, None)
+            else:
+                self.city_notes[key] = ('station %s gave no temperature' % place['station'] +
+                                        (' (%s)' % self.why if self.why else ''))
+                more = place.get('stations') or []
+                if place['station'] in more and len(more) > 1:
+                    # the nearest station sent nothing usable: the next nearest is asked next time
+                    place['station'] = more[(more.index(place['station']) + 1) % len(more)]
         return self.cities
 
     def _find_station(self, place):
@@ -530,17 +536,41 @@ class Net:
             if name:
                 place['name'] = name
         stations, pts, props = props['observationStations'], None, None
-        sts = self.get_json(stations)
-        feats = sts.get('features') if isinstance(sts, dict) else None
-        sts = None
-        if isinstance(feats, list) and feats and isinstance(feats[0], dict):
-            fp = feats[0].get('properties')
-            if isinstance(fp, dict) and isinstance(fp.get('stationIdentifier'), str):
-                sid = ''.join(c for c in fp['stationIdentifier'] if c.isalpha() or c.isdigit())[:8]
-                if sid:
-                    place['station'] = sid
-                    return True
+        ids = self._station_ids(stations)
+        if ids:
+            place['stations'], place['station'] = ids, ids[0]
+            return True
         return False
+
+    def _station_ids(self, url, most=3):
+        """The nearest few weather station ids from a Weather Service stations list, read a piece at a time
+        (logic.StationIds), or [] when it did not answer."""
+        r = None
+        self.status, self.wait = 0, 0
+        try:
+            r = self._ask('GET', url, None, 8)
+            self._note_date(r)
+            self.why, self.ok_at = '', seconds()
+            if self._refused(r):
+                return []
+            reader = logic.StationIds(most)
+            while len(reader.ids) < most:
+                data = r.read(1024)
+                if not data:
+                    break
+                reader.feed(data)
+            return reader.ids
+        except (OSError, ValueError, MemoryError, IndexError) as e:
+            self.why = logic.fail_words(e)
+            if self.why == 'Out of memory' and self.on_memory is not None:
+                self.on_memory()
+            return []
+        finally:
+            if r is not None:
+                try:
+                    r.close()
+                except Exception:   # the connection is already gone
+                    pass
 
 
 def _ours(url):

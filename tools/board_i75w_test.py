@@ -3173,6 +3173,58 @@ check(wx_asked[:3] == ['https://api.weather.gov/points/28.5400,-81.3800',
                        'https://api.weather.gov/stations/KORL/observations/latest'] and '32801' in got
       and mine[0]['station'] == 'KORL', 'a city typed as a ZIP code has its station looked up once, then its weather')
 check(logic.city_rows(got, mine) == [('Orlando', 72, 'partly', 'Partly Cloudy')], 'its screen uses the name it found, or the ZIP')
+# a gridpoint's stations list is long: only the first few ids are read, a piece at a time
+big = json.dumps({'features': [{'id': 'x' * 300, 'properties': {'stationIdentifier': sid, 'name': 'y' * 500}}
+                               for sid in ('KDXR', 'KBDR', 'KHPN', 'KOXC', 'KHVN')]}).encode()
+for size in (1, 7, 64, 1024):
+    rd = logic.StationIds(3)
+    for i in range(0, len(big), size):
+        rd.feed(big[i:i + size])
+    check(rd.ids == ['KDXR', 'KBDR', 'KHPN'], 'the station reader finds the nearest three, in pieces of %d' % size)
+real_answer = netmod.http.request
+null_obs = {'properties': {'temperature': {'value': None}, 'textDescription': ''}}
+
+
+def ct_answer(method, url, data=None, headers=None, timeout=None):
+    wx_asked.append(url)
+    if url.endswith('/points/41.3000,-73.4000'):
+        return FakeResponse(200, json.dumps({'properties': {
+            'observationStations': 'https://api.weather.gov/gridpoints/OKX/20,70/stations',
+            'timeZone': 'America/New_York', 'relativeLocation': {'properties': {'city': 'Redding', 'state': 'CT'}}}}).encode())
+    if url.endswith('/OKX/20,70/stations'):
+        return FakeResponse(200, big)
+    if url.endswith('/KDXR/observations/latest'):
+        return FakeResponse(200, json.dumps(null_obs).encode())
+    if url.endswith('/KBDR/observations/latest'):
+        return FakeResponse(200, json.dumps(station_obs).encode())
+    return FakeResponse(500, b'')
+
+
+netmod.http.request = ct_answer
+nt.cities.clear()
+nt.city_notes.clear()
+wx_asked.clear()
+ct = logic.city_places(['06896'], lambda z: (41.3, -73.4))
+nt.city_turn, nt.city_asked = 0, -999
+got = nt.city_weather(ct)
+check('06896' not in got and ct[0]['stations'] == ['KDXR', 'KBDR', 'KHPN'] and ct[0]['station'] == 'KBDR' and
+      ct[0]['name'] == 'Redding' and 'KDXR gave no temperature' in nt.city_notes['06896'],
+      'a ZIP city whose nearest station sends no temperature moves on to the next nearest')
+words = logic.city_words(ct, got, nt.city_notes)
+check(words.startswith('Weather cities with no reading yet: Redding (06896): station KDXR'),
+      'the settings page says which city has no reading yet and why')
+nt.city_asked -= netmod.CITY_FIRST
+got = nt.city_weather(ct)
+check(got.get('06896') == (72, 'partly', 'Partly Cloudy') and '06896' not in nt.city_notes and
+      logic.city_words(ct, got, nt.city_notes) == '' and
+      logic.city_rows(got, ct) == [('Redding', 72, 'partly', 'Partly Cloudy')],
+      'then Redding shows with the next station\'s reading, and the note goes')
+netmod.http.request = real_answer
+web.city_status = 'Weather cities with no reading yet: Redding (06896): station KDXR gave no temperature.'
+check('Redding (06896): station KDXR gave no temperature.' in web.form_page([], {}),
+      'the Apps tab shows that line under the weather city boxes')
+web.city_status = ''
+check('no reading yet' not in web.form_page([], {}), 'and nothing when every city has a reading')
 check(nt.city_weather([]) == {}, 'no weather cities: nothing to ask')
 check(nt.address() == '' or isinstance(nt.address(), str), 'the board says its address when it has one')
 

@@ -12,6 +12,7 @@ SETUP_ADDRESS = '192.168.4.1'
 route_status = ''                    # how the board's last look for flights' routes went (set by sky/app.py)
 flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
 internet_status = ''                 # how the board's asks of the internet are going (set by sky/app.py)
+city_status = ''                     # which weather cities have no reading yet, and why (set by sky/app.py)
 pages_shown = 0                      # how many times a phone has opened the settings page since the board started
 last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
@@ -287,6 +288,7 @@ def _cities(values):
     return ('<label>Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>' +
             line_boxes('city', values, logic.MOST_CITIES, 'Atlanta, or a ZIP code') +
             '<p class="small">Type a ZIP for any town (Key West, FL = 33040), or a big-city name like Miami.</p>' +
+            ('<p class="small">' + logic.escape(city_status) + '</p>' if city_status else '') +
             '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up '
             'slowly. One city in each box; leave the boxes empty for none. Type a ZIP code for any town, or one of '
             'these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>')
