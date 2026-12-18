@@ -24,6 +24,8 @@ ADDRESS_CODE = 30           # how much of that is the code
 STARTUP_ADDRESS = 60        # how long it shows once the board has joined the Wi-Fi
 STARTUP_CODE = 45           # and how much of that is the code
 STARTUP_LATEST = 90         # shown by then even if the time or the first look for flights and weather has not come
+STUCK_NOTE = 120            # no answer from the internet this long: the clock says why in small letters
+STUCK_RESTART = 300         # and this long with a memory or secure-link failure: the board restarts, which clears it
 
 
 def ms():
@@ -67,6 +69,7 @@ setup_asked = screen.button('A')
 screen.waiting('Starting', 'v' + VERSION)
 config = store.load_config()
 screen.wipes = logic.wipes_on(config)
+flip = logic.flip_on(config)           # the flip clock in place of the plain one
 routes_on = logic.routes_on(config)   # where each flight is from and going, on its card
 
 if config is None or setup_asked:
@@ -201,6 +204,8 @@ def serve_settings():
         return
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
+    web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
+        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '')
     choice = None
     for _ in range(4):
         choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()), 2)
@@ -250,6 +255,8 @@ def celebrate():
 
 
 net.between = serve_settings
+net.on_memory = screen.drop_buffers   # the transitions give way when the internet needs their memory
+screen.allow_buffers = False          # and wait for the first weather answer before taking it
 
 while True:
     try:
@@ -293,6 +300,7 @@ while True:
             w = net.weather(lat, lon)
             if w is not None:
                 weather = w
+                screen.allow_buffers = True      # the internet answers: the transitions may have their memory now
             else:
                 weather_at = now - WEATHER_EVERY + WEATHER_RETRY   # no answer: try again in a minute
         if not quiet:
@@ -311,6 +319,12 @@ while True:
                 machine.reset()
         if net.utc() is None:
             net.clock_from_ntp()     # no web server has answered yet: ask a time server
+        quiet_for = now - net.ok_at
+        if net.why in logic.MEMORY_WORDS and quiet_for > STUCK_RESTART and not quiet:
+            screen.waiting('Restarting', net.why)   # the board's memory is too broken up to reach the internet
+            screen.spin_for(2)
+            machine.reset()
+        stuck = net.why if net.why and quiet_for > STUCK_NOTE else ''
         utc = net.utc()
         if utc is not None:
             hour = logic.local_hour(utc, net.zone)
@@ -393,7 +407,7 @@ while True:
                     screen.spin()
                 else:
                     a, b = logic.clock_lines(utc, net.zone)
-                    screen.clock(a, b)
+                    (screen.flip_clock if flip else screen.clock)(a, b, stuck)
         if not on_cities:
             city_from = None
         if not on_holiday:

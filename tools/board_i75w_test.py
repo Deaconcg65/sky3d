@@ -180,6 +180,14 @@ check(logic.fail_words(OSError(-2)) == "Can't find server" and logic.fail_words(
       and logic.fail_words(ValueError('x')) == 'Answer unreadable' and logic.fail_words(OSError(5)) == 'Network error 5'
       and len(logic.fail_words(OSError('a very long reason for no answer at all'))) <= 20,
       'says in a few words why the internet did not answer')
+check(logic.fail_words(OSError(12)) == 'Out of memory' and logic.fail_words(OSError(-32512)) == 'Out of memory',
+      'a failed memory request inside the secure link counts as out of memory')
+check(logic.internet_words('', 5) == 'Internet: answering.' and
+      logic.internet_words('Timed out', 190) == 'Internet: no answer for 3 minutes (Timed out).' and
+      logic.internet_words('Timed out', 20) == 'Internet: no answer for under a minute (Timed out).',
+      'the settings page says how the internet is answering')
+check(not logic.flip_on({}) and logic.flip_on({'flip': True}) and not logic.flip_on(None),
+      'the plain clock unless the flip clock is picked')
 check(logic.http_date('garbage') is None and logic.http_date('') is None, 'a bad Date is ignored')
 check(logic.civil_from_days(logic.days_from_civil(2024, 2, 29)) == (2024, 2, 29), 'dates convert both ways')
 check(logic.nth_sunday(2026, 3, 2) == 8 and logic.nth_sunday(2026, 11, 1) == 1, 'daylight time 2026: Mar 8, Nov 1')
@@ -808,6 +816,11 @@ check(g['wipes'] is False and g['apps_off'] == ['weather', 'forecast', 'cities',
       'routes' not in web.read_choice(form_ok, lookup)[0] and logic.routes_on({}) and
       not logic.routes_on({'routes': False}),
       'apps, the one to stay on and transitions are saved from the phone, and kept when not on the form')
+check(web.read_choice(dict(form_ok, flip='on'), lookup)[0]['flip'] is True and
+      web.read_choice(form_ok, lookup, {'flip': True})[0]['flip'] is True and
+      web.read_choice(dict(form_ok, flip='off'), lookup)[0]['flip'] is False and
+      'name="flip"' in web.form_page([], {}) and '<option value="on" selected>Flip clock' in web.form_page([], {'flip': True}),
+      'the clock face (plain or flip) is picked on the Apps tab and kept')
 page_html = web.form_page([], g)
 web.route_status = logic.route_words([('adsb.im', 2, 5, None), ('adsb.lol', 1, 3, None)])
 web.flight_source = 'airplanes.live'
@@ -2511,6 +2524,32 @@ pens = set(c[1] for c in s.g.calls if c[0] == 'pen')
 check(len(pens) > 8, 'its edges use many brightness levels, so they look soft rather than stepped')
 check(s.soft_width(s._font(scr.CLOCK_BIG), '10:00') == s.soft_width(s._font(scr.CLOCK_BIG), '18:88'),
       'every digit is the same width, so the time does not shift as it changes')
+_sm = s._font(scr.CLOCK_SMALL)
+check(all(_sm[2][st + k] in (0, 15) for ch, (w, adv, st) in _sm[1].items() for k in range(w * _sm[0])),
+      'the small letters (AM, PM and the date) are crisp: every light fully on or off, none half-lit')
+s.shown = None
+s.clock('9:14 AM', 'Friday, December 18', 'Out of memory')
+_pens = [c[1] for c in s.g.calls if c[0] == 'pen']
+check(any((p & 255) == 0 and (p >> 16) > ((p >> 8) & 255) > 0 for p in _pens if isinstance(p, int)),
+      'a reason under the clock shows in amber, on the panels')
+s.shown, s.flip_was = None, None
+s.flip_clock('9:59 AM', 'Friday, December 18')
+_rects = [c for c in s.g.calls if c[0] == 'rect']
+check(any(c[1:5] == (1, 0, 50, 41) for c in _rects) and any(c[1:5] == (1, 44, 40, 20) for c in _rects),
+      'the flip clock: hours, minutes and AM on big cards, the day and date on small ones')
+_pushes = len(FakeI75.pushed)
+s.flip_clock('10:00 AM', 'Friday, December 18')
+check(len(FakeI75.pushed) - _pushes == scr.FLIP_STEPS, 'when the minute changes the cards flip, in %d pictures'
+      % scr.FLIP_STEPS)
+_pushes = len(FakeI75.pushed)
+s.flip_clock('10:00 AM', 'Friday, December 18')
+check(len(FakeI75.pushed) == _pushes, 'nothing is drawn again while the time stays the same')
+s.allow_buffers = False
+check(not s._buffers() and not s.no_buffers, 'the transitions wait for their memory until the board allows it')
+s.allow_buffers = True
+s.drop_buffers()
+check(s.fb is None and s.last is None and s.no_buffers and not s._buffers(),
+      'when the internet runs short of memory, the transitions give theirs back for good')
 s.fonts = {scr.CLOCK_BIG: None, scr.CLOCK_SMALL: None}
 s.clock('7:05 AM', 'Monday, December 8')
 check(any(c[0] == 'text' and c[1] == '7:05 AM' for c in s.g.calls), 'without the files the clock uses the plain font')
@@ -3323,6 +3362,18 @@ netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(OSError(-2))
 texts, saved, how = run_app(40, cfg)
 check(['Waiting for', "Can't find server"] in texts and 1 <= NtpSock.asked <= 2,
       'with no internet the waiting screen says why, and the time server is asked at most each half minute')
+NtpSock.answer = bytes(40) + (1795359845 + 2208988800).to_bytes(4, 'big') + bytes(4)
+texts, saved, how = run_app(200, cfg)
+check(how == 'steps done' and any("Can't find server" in f and any(':' in t for t in f) for f in texts),
+      'when nothing has answered for two minutes, the clock says why in small letters')
+netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(MemoryError())
+texts, saved, how = run_app(400, cfg)
+check(how == 'reset' and ['Restarting', 'Out of memory'] in texts,
+      'five minutes of memory failures restart the board, which clears them')
+texts, saved, how = run_app(120, dict(cfg, flip=True))
+check(how == 'steps done' and any('FRI' in f or 'SUN' in f for f in texts),
+      'with the flip clock picked, the clock shows on cards')
+NtpSock.answer = b''
 netmod.http.request = wx_answer
 real_wx = netmod.http.request
 census_asked = []

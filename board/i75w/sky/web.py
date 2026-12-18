@@ -11,6 +11,7 @@ SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
 route_status = ''                    # how the board's last look for flights' routes went (set by sky/app.py)
 flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
+internet_status = ''                 # how the board's asks of the internet are going (set by sky/app.py)
 pages_shown = 0                      # how many times a phone has opened the settings page since the board started
 last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
@@ -194,6 +195,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     for key, name, _ in logic.APPS:
         inner += ('<label class="check"><input type="checkbox" name="app_%s" value="on"%s>%s</label>' %
                   (key, '' if key in off else ' checked', name))
+    inner += _onoff('flip', 'Clock face', val('flip', 'on' if logic.flip_on(old) else 'off'), 'Flip clock',
+                    'Plain clock')
     choices = [('', 'Take turns')] + [(key, 'Only ' + name) for key, name, _ in logic.APPS]
     inner += ('<label for="stay">Show</label><select id="stay" name="stay">' +
               ''.join('<option value="%s"%s>%s</option>' % (k, ' selected' if k == stay else '', w) for k, w in choices) +
@@ -244,7 +247,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
               'setup network by itself after a minute, so you can fix it.</p></div>')
     inner += '<p class="small">' + CREDITS + (' Flights are coming from ' + logic.escape(flight_source) + ' now.'
-                                              if flight_source else '') + '</p>'
+                                              if flight_source else '') + (' ' + logic.escape(internet_status)
+                                                                            if internet_status else '') + '</p>'
     return page(APP_NAME + ' settings', inner)
 
 
@@ -354,6 +358,7 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     inner += hidden('antenna', old.get('antenna_typed', '') if isinstance(old.get('antenna_typed'), str) else '')
     inner += hidden('wipes', 'on' if logic.wipes_on(old) else 'off')
     inner += hidden('routes', 'on' if logic.routes_on(old) else 'off')
+    inner += hidden('flip', 'on' if logic.flip_on(old) else 'off')
     inner += hidden('bday', logic.birthday_text(old))
     inner += hidden('bday_name', (logic.birthday(old) or {}).get('name', ''))
     # ---- 1: Wi-Fi ----
@@ -463,6 +468,10 @@ def read_choice(fields, zip_lookup, old=None):
         choice['routes'] = fields.get('routes') != 'off'
     elif isinstance(old.get('routes'), bool):
         choice['routes'] = old['routes']
+    if 'flip' in fields:
+        choice['flip'] = fields.get('flip') == 'on'
+    elif isinstance(old.get('flip'), bool):
+        choice['flip'] = old['flip']
     if 'wipes' in fields:
         choice['wipes'] = fields.get('wipes') != 'off'
     elif isinstance(old.get('wipes'), bool):

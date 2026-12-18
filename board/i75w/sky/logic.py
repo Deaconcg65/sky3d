@@ -1813,6 +1813,8 @@ def fail_words(e):
     if isinstance(e, (ValueError, IndexError)):
         return 'Answer unreadable'
     code = e.args[0] if getattr(e, 'args', None) and isinstance(e.args[0], int) else None
+    if code in (12, -16, -32512):
+        return 'Out of memory'             # ENOMEM, or the TLS library could not get the memory it needed
     if code in (-2, -3, -6, 202):
         return "Can't find server"         # the name lookup failed: no internet, or no DNS
     if code in (110, 116, -110):
@@ -1832,6 +1834,19 @@ def ntp_seconds(answer):
         return None
     t = int.from_bytes(answer[40:44], 'big') - 2208988800      # the server counts from 1900
     return t if t > 1767225600 else None                         # nothing before 2026 is right
+
+
+MEMORY_WORDS = ('Out of memory', 'Secure link failed')   # failures a restart of the board clears
+
+
+def internet_words(why, quiet_for):
+    """How the board's asks of the internet are going, in a sentence for the settings page: quiet_for is the
+    seconds since the last answer."""
+    if not why:
+        return 'Internet: answering.'
+    mins = int(quiet_for // 60)
+    return 'Internet: no answer for %s (%s).' % ('%d minute%s' % (mins, '' if mins == 1 else 's') if mins else
+                                                'under a minute', why)
 
 
 def routes_on(c):
@@ -1858,6 +1873,12 @@ def route_words(tries, on=True):
             words.append('%s did not answer' % name)
     return head + 'found %d of the last %d flights looked up (%s).' % (sum(t[1] for t in tries), tries[0][2],
                                                                        '; '.join(words))
+
+
+def flip_on(c):
+    """Whether the clock shows as a flip clock (cards that flip each minute) rather than the plain clock: the plain
+    one unless the owner picked the flip clock (Chris, December 18)."""
+    return isinstance(c, dict) and c.get('flip') is True
 
 
 def wipes_on(c):

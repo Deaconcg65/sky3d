@@ -3,6 +3,7 @@
 # code, in the left third and three short lines in the right two thirds, with the route along the bottom. Weather,
 # the clock and messages use the whole width.
 import math
+import gc
 import time
 
 from interstate75 import Interstate75, SWITCH_A, SWITCH_B
@@ -101,6 +102,9 @@ SHOWS_BEHIND = (0x000000, 0x16304f, 0xff7a45, 0xc4562e)   # puppy colours the ba
 # letters for the date and AM or PM. Without the files the clock uses the panel's own blocky font.
 CLOCK_BIG, CLOCK_SMALL = 'clock_big.bin', 'clock_small.bin'
 CLOCK_TOP = 10            # where the time's digits start
+# The flip clock (an Apps tab choice): grey cards with a dark hinge across the middle, the falling half a shade lighter.
+FLIP_CARD, FLIP_FLAP, FLIP_HINGE = 0x22262c, 0x343a42, 0x000000
+FLIP_STEPS, FLIP_FRAME = 8, 60    # a flip: 8 pictures 60 thousandths of a second apart
 
 
 def soft(colour, level):
@@ -237,6 +241,8 @@ class Screen:
         self.logo_name, self.logo = None, None
         self.puppy, self.puppy_tried, self.face = None, False, None
         self.fonts = {}           # the clock's smooth lettering, read from the brand folder when first wanted
+        self.flip_was = None      # what the flip clock showed last, so a change can flip
+        self.allow_buffers = True  # sky/app.py holds the transitions back until the internet has answered
         self.wipes = True         # transitions between screens (the owner can turn them off)
         self.pending = None       # the transition the next screen shows with (change)
         self.fb, self.last, self.nxt, self.bpp = None, None, None, 0
@@ -320,6 +326,8 @@ class Screen:
         """The panels' drawing buffer and two copies of a screen, made once; False where the firmware does not let
         the buffer be read, or memory is short, and then every change is a plain swap."""
         if self.fb is None and not self.no_buffers:
+            if not self.allow_buffers:
+                return False      # not yet: the board's first asks of the internet need the memory more
             self.no_buffers = True
             try:
                 fb = memoryview(self.real)
@@ -331,6 +339,15 @@ class Screen:
             except (TypeError, ValueError, MemoryError, AttributeError):
                 self.fb, self.last, self.nxt = None, None, None
         return self.fb is not None
+
+    def drop_buffers(self):
+        """Give back the two screen copies the transitions use (two thirds of a screen's memory or more each), for
+        good: after this every change is a plain swap. Called when the internet could not be reached for lack of
+        memory, since a secure connection needs a big piece of it."""
+        self.fb, self.last, self.nxt, self.no_buffers = None, None, None, True
+        if self.pending and self.pending != 'swap':
+            self.pending = 'swap'
+        gc.collect()
 
     def _transition(self, kind):
         """Show the new screen, now in the drawing buffer, coming in over the old one, in wipe.STEPS frames over
@@ -493,20 +510,25 @@ class Screen:
                 w += g[0] if i == len(text) - 1 else g[1]
         return w
 
-    def soft_text(self, font, text, x, y, colour):
+    def soft_text(self, font, text, x, y, colour, rows=None):
         """Words in smooth lettering: each light at its own brightness, so the edges are soft rather than stepped.
-        Each row of a letter goes out as runs of one brightness."""
+        Each row of a letter goes out as runs of one brightness. rows, when given, is (row of the lettering, where
+        on the screen) pairs: only those rows are drawn, there (the flip clock squeezes a falling card this way)."""
         h, letters, data = font
         r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
         level = self.drawn
         pens = [None] + [self.g.create_pen(int(r * level * k / 15), int(g * level * k / 15), int(b * level * k / 15))
                          for k in range(1, 16)]
+        if rows is None:
+            rows = [(row, y + row) for row in range(h)]
         for ch in text:
             gl = letters.get(ch)
             if not gl:
                 continue
             w, adv, start = gl
-            for row in range(h):
+            for row, at in rows:
+                if not 0 <= row < h:
+                    continue
                 i = start + row * w
                 col = 0
                 while col < w:
@@ -516,49 +538,167 @@ class Screen:
                         run += 1
                     if k:
                         self.g.set_pen(pens[k])
-                        self.g.rectangle(x + col, y + row, run, 1)
+                        self.g.rectangle(x + col, at, run, 1)
                     col += run
             x += adv
 
     @budget
-    def clock(self, time_text, date_text):
-        key = ('c', time_text, date_text)
+    def clock(self, time_text, date_text, note=''):
+        """The time, AM or PM, and the date. note, when there is one, says in small amber letters under the date
+        why the internet is not answering."""
+        key = ('c', time_text, date_text, note)
         if not self._start(key):
             return
         big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
         if big and small:
-            self._smooth_clock(big, small, time_text, date_text)
+            self._smooth_clock(big, small, time_text, date_text, note)
         else:
             self.g.set_font('bitmap8')
             scale = 3 if self.g.measure_text(time_text, 3) <= WIDTH - 4 else 2
             w = self.g.measure_text(time_text, scale)
             self.pen(WHITE)
-            self.g.text(time_text, (WIDTH - w) // 2, 10, -1, scale)
-            w = self.g.measure_text(date_text, 1)
-            if w <= WIDTH - 4:
-                self.pen(GREY)
-                self.g.text(date_text, (WIDTH - w) // 2, 46, -1, 1)
-            else:
-                self.line(date_text, 2, 46, WIDTH - 4, GREY)
+            self.g.text(time_text, (WIDTH - w) // 2, 10 - (4 if note else 0), -1, scale)
+            self.line(date_text, 2, 46 - (6 if note else 0), WIDTH - 4, WHITE)
+            if note:
+                self.line(note, 2, 54, WIDTH - 4, AMBER)
         self._finish()
 
-    def _smooth_clock(self, big, small, time_text, date_text):
-        """The time in big smooth digits with AM or PM small beside it, and the date under it, shortened until it
-        fits ("Wednesday, September 30", then "Wednesday, Sep 30", then "Wed, Sep 30")."""
+    def _smooth_clock(self, big, small, time_text, date_text, note=''):
+        """The time in big smooth digits with AM or PM small beside it, and the date under it in crisp full-bright
+        letters, shortened until it fits ("Wednesday, September 30", then "Wednesday, Sep 30", then "Wed, Sep 30")."""
+        top = CLOCK_TOP - (4 if note else 0)
         digits, _, ampm = time_text.partition(' ')
         tw = self.soft_width(big, digits)
         aw = self.soft_width(small, ampm) + 3 if ampm else 0
         x = (WIDTH - tw - aw) // 2
-        self.soft_text(big, digits, x, CLOCK_TOP, WHITE)
+        self.soft_text(big, digits, x, top, WHITE)
         if ampm:
-            self.soft_text(small, ampm, x + tw + 3, CLOCK_TOP, GREY)
+            self.soft_text(small, ampm, x + tw + 3, top, WHITE)
+        self._fit_small(small, self._date_forms(date_text), top + big[0] + 8, WHITE)
+        if note:
+            self._fit_small(small, (note,), 53, AMBER)
+
+    def _date_forms(self, date_text):
         day, _, rest = date_text.partition(', ')
         month, _, num = rest.partition(' ')
-        for d in (date_text, '%s, %s %s' % (day, month[:3], num), '%s, %s %s' % (day[:3], month[:3], num)):
+        if not rest:
+            return (date_text,)
+        return (date_text, '%s, %s %s' % (day, month[:3], num), '%s, %s %s' % (day[:3], month[:3], num))
+
+    def _fit_small(self, small, forms, y, colour):
+        """The first of forms that fits across the screen, centred (the last one, cut short, if none does)."""
+        for d in forms:
             w = self.soft_width(small, d)
-            if w <= WIDTH - 4 or not rest:
-                self.soft_text(small, d, max(2, (WIDTH - w) // 2), CLOCK_TOP + big[0] + 8, GREY)
-                break
+            if w <= WIDTH - 4 or d == forms[-1]:
+                while w > WIDTH - 4 and len(d) > 1:
+                    d = d[:-1]
+                    w = self.soft_width(small, d)
+                self.soft_text(small, d, max(2, (WIDTH - w) // 2), y, colour)
+                return
+
+    # ---------- flip clock ----------
+
+    def flip_clock(self, time_text, date_text, note=''):
+        """The time on cards, like a flip clock: hours, minutes and AM or PM on big cards, the day and the date on
+        small ones under them. When a card's words change while the flip clock is showing, its top half falls
+        over the hinge and the new bottom half drops into place, in about half a second."""
+        now = (time_text, date_text, note)
+        was, self.flip_was = self.flip_was, now
+        if was is not None and was != now and self.shown and self.shown[0] == 'f' and self.shown[-1] is None:
+            for k in range(1, FLIP_STEPS):
+                start = _ms()
+                self._flip(time_text, date_text, note, was, k / FLIP_STEPS)
+                _pace(start, FLIP_FRAME, FLIP_FRAME)
+        self._flip(time_text, date_text, note, None, None)
+
+    def _flip_cards(self, time_text, date_text, note):
+        """(x, y, width, height, words, colour, big) for each card."""
+        digits, _, ampm = time_text.partition(' ')
+        hours, _, mins = digits.partition(':')
+        if ampm:
+            cards = [(1, 0, 50, 41, hours, WHITE, True), (54, 0, 50, 41, mins, WHITE, True),
+                     (107, 0, 20, 41, ampm, WHITE, False)]
+        else:
+            cards = [(1, 0, 61, 41, hours, WHITE, True), (66, 0, 61, 41, mins, WHITE, True)]
+        if note:
+            cards.append((1, 44, 126, 20, note, AMBER, False))
+        else:
+            day, _, rest = date_text.partition(', ')
+            month, _, num = rest.partition(' ')
+            cards += [(1, 44, 40, 20, day[:3].upper(), WHITE, False),
+                      (44, 44, 83, 20, ('%s %s' % (month[:3], num)).upper() if rest else date_text.upper(), WHITE,
+                       False)]
+        return cards
+
+    @budget
+    def _flip(self, time_text, date_text, note, was, t):
+        if not self._start(('f', time_text, date_text, note, t)):
+            return
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        new = self._flip_cards(time_text, date_text, note)
+        old = self._flip_cards(*was) if was is not None else new
+        for i, card in enumerate(new):
+            gone = old[i] if i < len(old) and old[i][:4] == card[:4] else card
+            font = (big if card[6] else small) or None
+            self._card(card, gone[4], font, t if gone[4] != card[4] else None)
+        self._finish()
+
+    def _card(self, card, old_words, font, t):
+        x, y, w, h, words, colour, _ = card
+        half = h // 2
+        self.pen(FLIP_CARD, lift=False)
+        self.g.rectangle(x, y, w, h)
+        self.pen(FLIP_HINGE, lift=False)
+        self.g.rectangle(x, y + half, w, 1)          # the hinge, under the words on a small card
+        if font is None:                            # no lettering file: the panel's own font, no flip
+            self.g.set_font('bitmap8')
+            tw = self.g.measure_text(words, 1)
+            self.pen(colour)
+            self.g.text(words, x + max(0, (w - tw) // 2), y + (h - 8) // 2, -1, 1)
+        else:
+            tall = font[0] if font[0] > 16 else 8    # the digits fill their lettering; capitals are 8 lights tall
+            top = (h - tall) // 2
+
+            def place(words):
+                return x + max(0, (w - self.soft_width(font, words)) // 2)
+
+            def rows(card_rows, squeeze=None):
+                # card row -> lettering row; squeeze maps where each row shows to the card row it shows
+                out = []
+                for at in card_rows:
+                    src = squeeze(at) if squeeze else at
+                    out.append((src - top, y + at))
+                return out
+
+            new_top, new_bottom = range(0, half), range(half + 1, h)
+            if t is None:
+                self.soft_text(font, words, place(words), 0, colour, rows(range(h)))
+            elif t < 0.5:
+                # the new top half waits behind; the old top falls toward the hinge; the old bottom still shows
+                self.soft_text(font, words, place(words), 0, colour, rows(new_top))
+                self.soft_text(font, old_words, place(old_words), 0, colour, rows(new_bottom))
+                fall = max(1, int(round(half * (1 - t * 2))))
+                self.pen(FLIP_FLAP, lift=False)
+                self.g.rectangle(x, y + half - fall, w, fall)
+                self.soft_text(font, old_words, place(old_words), 0, colour,
+                               rows(range(half - fall, half), lambda at: (at - half + fall) * half // fall))
+            else:
+                # the new bottom half drops from the hinge over the old one
+                below = h - half - 1
+                drop = max(1, int(round(below * (t * 2 - 1))))
+                self.soft_text(font, words, place(words), 0, colour, rows(new_top))
+                self.soft_text(font, old_words, place(old_words), 0, colour, rows(new_bottom))
+                self.pen(FLIP_FLAP, lift=False)
+                self.g.rectangle(x, y + half + 1, w, drop)
+                self.soft_text(font, words, place(words), 0, colour,
+                               rows(range(half + 1, half + 1 + drop),
+                                    lambda at: half + 1 + (at - half - 1) * below // drop))
+        if font is not None and font[0] > 16:
+            self.pen(FLIP_HINGE, lift=False)
+            self.g.rectangle(x, y + half, w, 1)      # the hinge cuts through the big digits, as on a real one
+        self.pen(0, lift=False)
+        for cx, cy in ((x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)):
+            self.g.pixel(cx, cy)                     # rounded corners
 
     # ---------- weather ----------
 

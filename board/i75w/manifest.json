@@ -6,7 +6,7 @@
    "size": 5911
   },
   "brand/clock_small.bin": {
-   "sha": "1a7c6ed0a1fe94fab83cea74ed415c6bdb9e4f2d4e5bb8dea77e38440d965b50",
+   "sha": "47028d4897aa82d2b506d6ea935f7e73870881e81351b31ed486e46cf2db70b6",
    "size": 5057
   },
   "brand/icon.bin": {
@@ -22,24 +22,24 @@
    "size": 0
   },
   "sky/app.py": {
-   "sha": "17e7c31945d81baa162bcb076fc207e6685a6304b1425a69ce9c19344e59fede",
-   "size": 18633
+   "sha": "b9c44e9f57882bc8249c11494d25673ff553d3113e35e0907a074f5ed278ed1c",
+   "size": 19830
   },
   "sky/http.py": {
    "sha": "51df53b70f6cde31b45cec8596db96f93f791500e9cb53cc990aab923b9a6119",
    "size": 7977
   },
   "sky/logic.py": {
-   "sha": "202ec8c108813dc2edef96126bc51f9ec35f80af195aeb3d5476caf8bc37b57b",
-   "size": 93637
+   "sha": "e8b3757c571f55bc4caeb47f89cd166be76c4a9ee53955217d230c7dccc9b9ee",
+   "size": 94594
   },
   "sky/net.py": {
-   "sha": "8e218b2279369181bd7257ec2ae6afabac0e6ff59e56d82cc8c6758eae399a29",
-   "size": 25129
+   "sha": "a4f0ba3fc6e0494b599d79deb1aec73d3264b09f5f706e28f4984122e3a9ada6",
+   "size": 25744
   },
   "sky/screen.py": {
-   "sha": "60408bda2cacd5bcd3d2322c640425cd89f86205772b853ce3749802b64c58fb",
-   "size": 61924
+   "sha": "196dc1be10b7c8b903f75803f1b90082590c15bb9c085acb86594d3c80c05dc2",
+   "size": 69745
   },
   "sky/setup.py": {
    "sha": "2612eb215b62ebb91d94ad76f0cd3329f2c7aa9bd9aadef96ed2e4ca7a23fdd7",
@@ -50,8 +50,8 @@
    "size": 1845
   },
   "sky/web.py": {
-   "sha": "dee5dff369045a2aaa8f843cf31ae29471f90486948481e9c6039f7462d3b684",
-   "size": 41668
+   "sha": "086d26a6e51b11b923a4fe6bc3ed815addf83d46607f95e3ccb70aed3c7da099",
+   "size": 42285
   },
   "sky/wipe.py": {
    "sha": "d21c18f779b10440d1a20040708404c051c7e4ea1a223e22acc3dd4fd0a33077",

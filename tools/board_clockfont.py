@@ -1,5 +1,5 @@
 """Makes the clock's smooth lettering for the board: brand/clock_big.bin (the time's digits) and brand/clock_small.bin
-(the date, AM and PM), from the Inter typeface (SIL Open Font License 1.1, https://rsms.me/inter/), drawn soft-edged
+(the date, AM and PM, drawn crisp: each light fully on or off), from the Inter typeface (SIL Open Font License 1.1, https://rsms.me/inter/), drawn soft-edged
 at the panel's own size so the clock reads smooth rather than blocky.
 
 Run: python3 -I tools/board_clockfont.py [path to Inter fonts]  (needs Pillow)
@@ -16,6 +16,7 @@ OUT = os.path.join(HERE, '..', 'board', 'i75w', 'brand')
 FONTS = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/opentype/inter'
 
 BIG = ('InterDisplay-SemiBold.otf', 26, '0123456789:')     # digits 26 lights tall
+CRISP = 7      # a small letter's light is on where the letter covers about half of it or more (levels 0 to 15)
 SMALL = ('Inter-SemiBold.otf', 8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.:-!\'')   # capitals 8 tall
 
 
@@ -40,7 +41,7 @@ def ink(f, ch, top, height):
     return box[0] - f.size, box[2] - box[0], img.crop((box[0], 0, box[2], height))
 
 
-def glyphs(name, cap, chars, tabular=False):
+def glyphs(name, cap, chars, tabular=False, crisp=False):
     f = font_for(name, cap)
     top = min(f.getbbox(c)[1] for c in chars if c != ' ')         # the highest ink, round tops included
     # the line: from there to the lowest ink (the descenders of g, y and comma, when there are any)
@@ -61,6 +62,8 @@ def glyphs(name, cap, chars, tabular=False):
         else:
             adv = max(int(round(f.getlength(ch))) - left, w + 1)
         rows = [bytes(min(15, (img.getpixel((x, y)) + 8) // 17) for x in range(w)) for y in range(height)]
+        if crisp:       # small letters lit or dark, never half-lit: soft edges read as faded at this size
+            rows = [bytes(15 if v >= CRISP else 0 for v in row) for row in rows]
         out.append((ch, w, adv, b''.join(rows)))
     return height, out
 
@@ -76,7 +79,7 @@ def write(path, height, items):
 
 def main():
     for (name, cap, chars), file, tab in ((BIG, 'clock_big.bin', True), (SMALL, 'clock_small.bin', False)):
-        h, items = glyphs(name, cap, chars, tab)
+        h, items = glyphs(name, cap, chars, tab, crisp=file == 'clock_small.bin')
         n = write(os.path.join(OUT, file), h, items)
         print('%s: %d letters, %d lights tall, %d bytes' % (file, len(items), h, n))
 

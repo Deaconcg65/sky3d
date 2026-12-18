@@ -1,5 +1,6 @@
 # Everything the board asks the internet besides its own updates (sky/updater.py): flights, routes and weather. Every
 # request goes out from the board; nothing ever connects in, so the home router needs no change.
+import gc
 import json
 import socket
 import time
@@ -54,8 +55,10 @@ def seconds():
 class Net:
     def __init__(self):
         self.why = ''           # why the last ask of the internet got no answer, in a few words ('' when it did)
+        self.ok_at = seconds()  # when the internet last answered an ask (from the start until the first answer)
         self.ntp_at = -999     # when the board last asked a time server (clock_from_ntp)
         self.between = None      # called before each ask of the internet (sky/app.py answers phones there)
+        self.on_memory = None    # called when an ask failed for lack of memory (sky/app.py frees the screen copies)
         network.country('US')
         try:
             network.hostname('skypuppy3d')     # so a phone on the home Wi-Fi finds it at http://skypuppy3d.local
@@ -171,6 +174,7 @@ class Net:
     def _ask(self, method, url, body, timeout):
         if self.between is not None:
             self.between()        # a phone waiting for the settings page is answered before the board asks again
+        gc.collect()              # a secure connection needs a big piece of free memory: tidy up just before it
         headers = {'User-Agent': AGENT, 'Accept': 'application/json'}
         if body is not None:
             headers['Content-Type'] = 'application/json'
@@ -197,12 +201,14 @@ class Net:
         try:
             r = self._ask(method, url, body, timeout)
             self._note_date(r)
-            self.why = ''
+            self.why, self.ok_at = '', seconds()
             if self._refused(r):
                 return None
             return r.json()
         except (OSError, ValueError, MemoryError, IndexError) as e:
             self.why = logic.fail_words(e)
+            if self.why == 'Out of memory' and self.on_memory is not None:
+                self.on_memory()
             return None
         finally:
             if r is not None:
@@ -219,7 +225,7 @@ class Net:
         try:
             r = self._ask('GET', url, None, timeout)
             self._note_date(r)
-            self.why = ''
+            self.why, self.ok_at = '', seconds()
             if self._refused(r):
                 return None
             reader = logic.NearestReader(lat, lon, miles, most)
@@ -231,6 +237,8 @@ class Net:
             return reader.planes()
         except (OSError, ValueError, MemoryError, IndexError) as e:
             self.why = logic.fail_words(e)
+            if self.why == 'Out of memory' and self.on_memory is not None:
+                self.on_memory()
             return None
         finally:
             if r is not None:
