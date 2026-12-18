@@ -169,7 +169,8 @@ def show_address(page):
     """How to reach the settings page: a code to scan, then the words."""
     ip = net.address()
     if page == 0 and ip:
-        screen.code_page('http://%s/' % ip, ['Settings:', 'scan this', 'or open', web.NAME, '.local'], 'Settings')
+        # in capitals the address makes the smallest code (the alphanumeric kind), so its squares can be bigger
+        screen.code_page('HTTP://%s' % ip, ['Settings:', 'scan, or', 'type', ip, 'in Safari'], 'Settings')
     else:
         screen.page('Settings', ['On your phone, on the', 'same Wi-Fi, open', web.NAME + '.local',
                                  ('or ' + ip) if ip else ''], WHITE, GREY)
@@ -300,7 +301,7 @@ while True:
         phase = now // CARD_TURN
         on_cities = on_holiday = on_scores = False
         if now < address_until:
-            view_is(('address', now < code_until))
+            view_is(('address', now < code_until), cut=True)   # straight on, so a camera reads it at once
             show_address(0 if now < code_until else 1)
         elif over:
             # a flight that has just come overhead goes up at once, with no transition to wait through

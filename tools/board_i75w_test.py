@@ -2391,7 +2391,7 @@ aaaa = web.dns_answer(q[:-4] + b'\x00\x1c\x00\x01', '192.168.4.1')
 check(aaaa[6:8] == b'\x00\x00' and len(aaaa) == len(q), 'other lookups get an empty answer')
 check(web.dns_answer(b'\x00' * 5, '192.168.4.1') is None and web.dns_answer(ans, '192.168.4.1') is None and
       web.dns_answer(q[:-3], '192.168.4.1') is None, 'answers, scraps and cut lookups get no reply')
-check(setup.JOIN_CODE == 'WIFI:T:nopass;S:skypuppy3d-setup;;', 'the setup code joins the open setup network')
+check(setup.JOIN_CODE == 'WIFI:S:skypuppy3d-setup;;', 'the setup code joins the open setup network')
 
 # ---------- more airlines for logo names ----------
 codes = [v[0] for v in logic.AIRLINES.values() if v[0]]
@@ -2932,7 +2932,11 @@ class FakeQR:
         self.text = t
 
     def get_size(self):
-        n = 25 if len(self.text) < 30 else 29
+        # the smallest version at the lowest error correction, as Pimoroni's module picks: capitals, digits and a
+        # few marks make the smaller alphanumeric kind, anything else bytes
+        alnum = all(c in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:' for c in self.text)
+        caps = (25, 47, 77) if alnum else (17, 32, 53)
+        n = next(21 + 4 * i for i, c in enumerate(caps) if len(self.text) <= c)
         return n, n
 
     def get_module(self, x, y):
@@ -2940,15 +2944,26 @@ class FakeQR:
 
 
 scr.qrcode = types.SimpleNamespace(QRCode=FakeQR)
-s.code_page(setup.JOIN_CODE, ['Scan with', 'phone camera', 'to join', 'skypuppy3d', '-setup'], 'Set me up')
+s.code_page(setup.JOIN_CODE, ['Scan to join', 'skypuppy3d', '-setup', 'then open', '192.168.4.1'], 'Set me up')
 rects = [c for c in s.g.calls if c[0] == 'rect']
 words = [c for c in s.g.calls if c[0] == 'text']
-check(rects and rects[0][3] == rects[0][4] == 62 and all(c[1] + c[3] <= 63 for c in rects) and
-      all(c[2] >= 64 for c in words) and not s.g.off, 'the setup code fills the left half, the words the right')
+check(rects and rects[0][1:5] == (0, 0, 62, 62) and all(c[1] + c[3] <= 62 and c[2] + c[4] <= 62 for c in rects) and
+      all(c[2] >= 64 for c in words) and not s.g.off,
+      'the setup code (25 squares) fills the left half, squares two lights wide with a three-square border; words right')
+check(all((c[1] - 6) % 2 == 0 and (c[2] - 6) % 2 == 0 and c[4] == 2 and c[3] % 2 == 0 for c in rects[1:]),
+      'every dark square of the code is two by two lights, on the grid')
+lit = s.g.calls[s.g.calls.index(rects[0]) - 1]
+check(lit[0] == 'pen' and 0 < (lit[1] >> 16) <= 0x80, 'the code is lit a steady mid grey, not full white, so it does not bleed')
 check(frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
       'the code\'s lit square stays inside the power budget (%.2f amps)' % frame_amps(FakeI75.pushed[-1]))
-s.code_page('http://192.168.1.23/', ['Settings:', 'scan this', 'or open', 'skypuppy3d', '.local'], 'Settings')
-check([c for c in s.g.calls if c[0] == 'rect'][0][3] == 54, 'a shorter code is smaller')
+s.code_page('HTTP://192.168.1.23', ['Settings:', 'scan, or', 'type', '192.168.1.23', 'in Safari'], 'Settings')
+check([c for c in s.g.calls if c[0] == 'rect'][0][1:5] == (0, 0, 58, 58) and
+      '192.168.1.23' in [c[1] for c in s.g.calls if c[0] == 'text'],
+      'the settings address in capitals is the smallest code: two-light squares with the full four-square border, '
+      'and the address in words beside it')
+s.code_page('http://192.168.100.200/some/longer/path', ['a'], 'x')
+r0 = [c for c in s.g.calls if c[0] == 'rect'][0]
+check(r0[1:3] == (0, 0) and r0[3] <= 64, 'a longer code still fits, with smaller squares or border')
 scr.qrcode = None
 s.code_page(setup.JOIN_CODE, ['a', 'b'], 'Set me up')
 check([c[1] for c in s.g.calls if c[0] == 'text'][:1] == ['Set me up'] and not
@@ -3137,7 +3152,7 @@ flat = [t for frame in texts for t in frame]
 check(how == 'steps done' and not any('Oops' in t for t in flat), 'the board program runs on a pretend board, no errors')
 steady = [t for t in texts if t[:1] != ['Finding']]      # a new board first looks up its starting teams
 check(texts[0][0] == 'Starting' and texts[1] == ['Joining Wi-Fi', 'Home'] and
-      'Settings:' in steady[2] and 'skypuppy3d' in steady[2],
+      'Settings:' in steady[2] and '192.168.1.23' in steady[2],
       'after joining the Wi-Fi it shows how to reach settings')
 check('72F' in flat and 'High 81  Low 62' in flat and 'Sat' in flat and 'New York' in flat and
       any(t.endswith(', November 22') or ',' in t for t in flat), 'with no flights it shows weather, days, cities, clock')

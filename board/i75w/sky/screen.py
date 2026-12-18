@@ -56,6 +56,8 @@ PANEL_AMPS = 4.0         # Adafruit's figure for one 64x64 panel, every light wh
 PANELS = 2
 CONTROLLER_AMPS = 0.5    # the Interstate 75 W with Wi-Fi on, with room to spare
 BUDGET_AMPS = 3.5        # the most any screen may ask, controller included: half an amp inside the supply
+CODE_LIGHT = 0x787878     # the lit part of a code to scan: a steady mid grey, so it does not bleed on the panel
+CODE_BORDER = 4           # the light border round a code, in code squares, where it fits
 
 BRIGHT = 1.0             # by day: as bright as the budget lets each screen be
 NIGHT = 0.6              # late at night: this share of full, still inside the budget
@@ -1191,7 +1193,11 @@ class Screen:
 
     def _code(self, text, x, y, most):
         """A code a phone camera reads (a QR code) for text, drawn dark on a lit square inside most by most lights
-        at (x, y). Returns its width, or 0 when the firmware has no QR code module or the code does not fit."""
+        at (x, y). Each square of the code is as many whole lights across as fit with a light border at least three
+        squares wide round it (four where there is room): a camera needs that border, and squares of two or three
+        lights read far better than single lights on a panel. The light is a steady mid grey, not full white, so the
+        lit lights do not bleed into the dark squares. Returns its width, or 0 when the firmware has no QR code
+        module or the code does not fit."""
         if qrcode is None:
             return 0
         try:
@@ -1200,17 +1206,27 @@ class Screen:
             size, _ = code.get_size()
         except Exception:   # the module's own errors
             return 0
-        scale = 2 if (size + 2) * 2 <= most else 1
-        if size + 2 > most:
+        scale = border = 0
+        for s in (3, 2, 1):
+            b = min(CODE_BORDER, (most // s - size) // 2)
+            if b >= 3 or (s == 1 and b >= 1):
+                scale, border = s, b
+                break
+        if not scale:
             return 0
-        full = (size + 2) * scale
-        self.pen(WHITE, lift=False)
+        full = (size + 2 * border) * scale
+        self.pen(CODE_LIGHT, lift=False)
         self.g.rectangle(x, y, full, full)
         self.g.set_pen(self.g.create_pen(0, 0, 0))
         for my in range(size):
-            for mx in range(size):
-                if code.get_module(mx, my):
-                    self.g.rectangle(x + (mx + 1) * scale, y + (my + 1) * scale, scale, scale)
+            run = None
+            for mx in range(size + 1):
+                dark = mx < size and code.get_module(mx, my)
+                if dark and run is None:
+                    run = mx
+                elif not dark and run is not None:
+                    self.g.rectangle(x + (run + border) * scale, y + (my + border) * scale, (mx - run) * scale, scale)
+                    run = None
         return full
 
     @budget
@@ -1220,9 +1236,9 @@ class Screen:
         key = ('q', text, tuple(lines), heading)
         if not self._start(key):
             return
-        w = self._code(text, 1, (HEIGHT - min(HEIGHT, 62)) // 2, 62)
+        w = self._code(text, 0, 0, HEIGHT)
         if w:
-            x = w + 4
+            x = w + 3
             for i, t in enumerate(lines[:5]):
                 self.line(t, x, 4 + 12 * i, WIDTH - x - 1, WHITE if i < len(lines) - 1 else GREY)
         else:

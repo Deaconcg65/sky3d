@@ -16,7 +16,8 @@ from sky.screen import AMBER, GREY, WHITE
 
 NETWORK = web.SETUP_NETWORK
 ADDRESS = web.SETUP_ADDRESS
-JOIN_CODE = 'WIFI:T:nopass;S:%s;;' % NETWORK    # a phone camera reads this code and offers to join the network
+JOIN_CODE = 'WIFI:S:%s;;' % NETWORK   # a phone camera reads this and offers to join the open network (no T: means no
+#                                      password, and the shorter code gets bigger squares)
 PAGE_SECONDS = {'warn': 8, 'code': 30, 'text': 10}   # the setup screens take turns: the code to scan stays longest
 Conn = web.Conn
 
@@ -118,7 +119,7 @@ def run(screen, old, why='', heading="Couldn't join Wi-Fi", lines=None, retry_af
     server.listen(2)
     server.settimeout(0)
     udp = start_names()
-    pages = [('code', ['Scan with', 'phone camera', 'to join', 'skypuppy3d', '-setup']),
+    pages = [('code', ['Scan to join', 'skypuppy3d', '-setup', 'then open', address]),
              ('text', ['On your phone, join', 'the Wi-Fi network', NETWORK, 'then open ' + address])]
     if why:
         pages.insert(0, ('warn', lines or [old.get('ssid', ''), 'Check the name and', 'password on your phone']))
