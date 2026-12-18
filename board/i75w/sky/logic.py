@@ -798,6 +798,7 @@ class Rotation:
     def __init__(self, card_seconds=12, screen_seconds=8, credit_seconds=4):
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
         self.queue, self.until, self.current, self.rounds = [], 0, None, 0
+        self.planned = 0            # how many flights the round now going was planned with
         self.city_count = 0         # how many weather cities have answered: more than three scroll (city_seconds)
         self.score_count = 0        # how many games the scores screen lists: more than three scroll too
         self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
@@ -806,6 +807,7 @@ class Rotation:
     def _plan(self, flights, followed=0, now=0, holiday=False, santa=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
+        self.planned = followed + len(flights)
         if holiday and now - self.holiday_at >= HOLIDAY_EVERY:
             q.append(('holiday', 0, HOLIDAY_SECONDS))
             if santa:
@@ -828,6 +830,10 @@ class Rotation:
             have = ('weather',)
         elif not have:
             have = ()
+        if not self.planned and (flights or followed) and (self.current is None or self.current[0] in IDLE):
+            # flights come first (Chris, December 18): a flight that turns up mid-round doesn't wait behind the
+            # weather and the clock, the round starts again with it now
+            self.queue, self.current, self.until = [], None, 0
         if self.current is not None and now < self.until:
             kind, i = self.current
             if ((kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed)

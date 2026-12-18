@@ -151,6 +151,14 @@ check([f for f, t in seen[:4]] == [('weather', 0), ('cities', 0), ('clock', 0), 
       seen[2][1] - seen[1][1] == logic.city_seconds(10, 5) == 48,
       'local weather first, then the cities, which stay up while ten of them scroll by, then the clock')
 check(logic.city_seconds(3, 8) == 8 and logic.city_seconds(0, 8) == 8, 'three cities or fewer show for the usual time')
+r = logic.Rotation(card_seconds=5, screen_seconds=5)
+r.city_count = 10
+early = [r.frame(t, [], ('weather', 'cities')) for t in range(0, 8)]
+mid = r.frame(8, two[:1], ('weather', 'cities'))
+after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(9, 30)]
+check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('flight', 0) and
+      ('cities', 0) in after and after.count(('flight', 0)) < 6,
+      'a flight that turns up mid-round takes the screen at once, then the round goes on')
 check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 5 and
       logic.city_scroll(10, 7200) == 21 and logic.city_scroll(10, 999999) == 210 and
       logic.city_scroll(4, (logic.CITY_PAUSE + 1) * 1000) < logic.city_scroll(4, (logic.CITY_PAUSE + 2) * 1000),
