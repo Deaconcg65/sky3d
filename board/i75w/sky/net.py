@@ -1,12 +1,14 @@
 # Everything the board asks the internet besides its own updates (sky/updater.py): flights, routes and weather. Every
 # request goes out from the board; nothing ever connects in, so the home router needs no change.
 import json
+import socket
 import time
 
 import network
 
 from sky import http, logic
 
+NTP_SERVER = 'pool.ntp.org'   # where the board asks the time when no web server has answered yet
 AGENT = 'skypuppy3d-board/2 (+https://github.com/Deaconcg65/sky3d)'
 WEATHER = 'https://api.weather.gov/'
 
@@ -51,6 +53,9 @@ def seconds():
 
 class Net:
     def __init__(self):
+        self.why = ''           # why the last ask of the internet got no answer, in a few words ('' when it did)
+        self.ntp_at = -999     # when the board last asked a time server (clock_from_ntp)
+        self.between = None      # called before each ask of the internet (sky/app.py answers phones there)
         network.country('US')
         try:
             network.hostname('skypuppy3d')     # so a phone on the home Wi-Fi finds it at http://skypuppy3d.local
@@ -127,6 +132,33 @@ class Net:
             return None
         return self.utc_at + seconds() - self.mono_at
 
+    def clock_from_ntp(self, server=NTP_SERVER):
+        """Set the time from an internet time server when no web server has given it yet: one small question that
+        needs almost no memory, asked at most every half minute. True when it gave the time."""
+        now = seconds()
+        if self.utc_at is not None or now - self.ntp_at < 30:
+            return self.utc_at is not None
+        self.ntp_at = now
+        sock = None
+        try:
+            addr = socket.getaddrinfo(server, 123)[0][-1]
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(3)
+            sock.sendto(b'\x1b' + bytes(47), addr)
+            t = logic.ntp_seconds(sock.recv(48))
+        except Exception:      # no answer, no internet, or a socket this firmware lacks: the web's Date still comes
+            t = None
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        if t is None:
+            return False
+        self.utc_at, self.mono_at = t, seconds()
+        return True
+
     def _note_date(self, r):
         date = ''
         for k, v in (r.headers or {}).items():
@@ -137,6 +169,8 @@ class Net:
             self.utc_at, self.mono_at = t, seconds()
 
     def _ask(self, method, url, body, timeout):
+        if self.between is not None:
+            self.between()        # a phone waiting for the settings page is answered before the board asks again
         headers = {'User-Agent': AGENT, 'Accept': 'application/json'}
         if body is not None:
             headers['Content-Type'] = 'application/json'
@@ -163,10 +197,12 @@ class Net:
         try:
             r = self._ask(method, url, body, timeout)
             self._note_date(r)
+            self.why = ''
             if self._refused(r):
                 return None
             return r.json()
-        except (OSError, ValueError, MemoryError, IndexError):
+        except (OSError, ValueError, MemoryError, IndexError) as e:
+            self.why = logic.fail_words(e)
             return None
         finally:
             if r is not None:
@@ -183,6 +219,7 @@ class Net:
         try:
             r = self._ask('GET', url, None, timeout)
             self._note_date(r)
+            self.why = ''
             if self._refused(r):
                 return None
             reader = logic.NearestReader(lat, lon, miles, most)
@@ -192,7 +229,8 @@ class Net:
                     break
                 reader.feed(data)
             return reader.planes()
-        except (OSError, ValueError, MemoryError, IndexError):
+        except (OSError, ValueError, MemoryError, IndexError) as e:
+            self.why = logic.fail_words(e)
             return None
         finally:
             if r is not None:

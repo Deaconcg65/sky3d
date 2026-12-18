@@ -23,6 +23,7 @@ ADDRESS_SECONDS = 45        # how long button A shows the settings address: the 
 ADDRESS_CODE = 30           # how much of that is the code
 STARTUP_ADDRESS = 60        # how long it shows once the board has joined the Wi-Fi
 STARTUP_CODE = 45           # and how much of that is the code
+STARTUP_LATEST = 90         # shown by then even if the time or the first look for flights and weather has not come
 
 
 def ms():
@@ -159,7 +160,7 @@ def open_server():
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(socket.getaddrinfo('0.0.0.0', 80)[0][-1])
-        sock.listen(2)
+        sock.listen(4)       # Safari opens a spare connection or two beside the one it asks on
         sock.settimeout(0)
         return sock
     except OSError:
@@ -171,7 +172,7 @@ def show_address(page):
     ip = net.address()
     if page == 0 and ip:
         # in capitals the address makes the smallest code (the alphanumeric kind), so its squares can be bigger
-        screen.code_page('HTTP://%s' % ip, ['Settings:', 'scan, or', 'type', ip, 'in Safari'], 'Settings')
+        screen.code_page('HTTP://%s' % ip, ['Settings:', 'scan, or', 'type', ip, 'in a browser'], 'Settings')
     else:
         screen.page('Settings', ['On your phone, on the', 'same Wi-Fi, open', web.NAME + '.local',
                                  ('or ' + ip) if ip else ''], WHITE, GREY)
@@ -185,17 +186,26 @@ was_overhead = False
 last_view = None     # which screen is up, so a new one comes in with a transition (screen.change)
 started = seconds()
 trial_open = updater.update_on_trial()
-address_until = started + STARTUP_ADDRESS
-code_until = started + STARTUP_CODE
+# The settings code shows once the board is ready to answer a phone (it has the time and has looked for flights and
+# weather once): Chris, December 18, scanned it while the board was still starting up and the page did not load.
+address_until = code_until = 0
+code_ready = False      # the startup code has been shown
+pages_seen = web.pages_shown   # phones that had opened the settings page, last time the board looked (web.pages_shown)
 
 
 def serve_settings():
-    """Answer a phone asking for the settings page, if one is. A save is kept and the board restarts with it."""
+    """Answer the phones asking for the settings page, if any are (a few connections at most each time). A save is
+    kept and the board restarts with it. Called each time round and before each ask of the internet, so a phone is
+    answered within a few seconds even while the board is busy."""
     if server is None:
         return
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
-    choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()))
+    choice = None
+    for _ in range(4):
+        choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()), 2)
+        if choice is not None or not web.last_accepted:
+            break
     if choice is None:
         return
     try:
@@ -239,10 +249,19 @@ def celebrate():
         time.sleep(0.04)
 
 
+net.between = serve_settings
+
 while True:
     try:
         now = seconds()
         serve_settings()
+        if web.pages_shown != pages_seen:
+            pages_seen = web.pages_shown
+            address_until = code_until = 0       # a phone has the page: the code has done its job
+        if (not code_ready and net.utc() is not None and planes_at > 0 and weather_at > 0) or \
+                (not code_ready and now - started > STARTUP_LATEST):
+            code_ready = True                    # ready to answer a phone: the code to scan, then the words
+            address_until, code_until = now + STARTUP_ADDRESS, now + STARTUP_CODE
         nye = logic.new_year_takeover(net.utc(), net.zone) if logic.holidays_on(config) else None
         if nye is not None and nye[0] != 'quiet':
             celebrate()
@@ -290,6 +309,8 @@ while True:
                 screen.waiting('Updated', 'Restarting')
                 screen.spin_for(2)
                 machine.reset()
+        if net.utc() is None:
+            net.clock_from_ntp()     # no web server has answered yet: ask a time server
         utc = net.utc()
         if utc is not None:
             hour = logic.local_hour(utc, net.zone)
@@ -368,7 +389,7 @@ while True:
                 screen.flight(('', 0, '@sleigh'), lines, under, climb, 0xe23b3b)
             else:
                 if utc is None:
-                    screen.waiting('Waiting for', 'the time')
+                    screen.waiting('Waiting for', net.why or 'the time')   # why the internet hasn't answered
                     screen.spin()
                 else:
                     a, b = logic.clock_lines(utc, net.zone)

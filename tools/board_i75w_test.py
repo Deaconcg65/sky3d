@@ -173,6 +173,13 @@ check('credit' not in kinds, 'the board shows no credit screen (the credits are 
 
 # ---------- time ----------
 check(logic.http_date('Sun, 22 Nov 2026 15:04:05 GMT') == 1795359845, 'reads the Date a web server sends')
+check(logic.ntp_seconds(bytes(40) + (1795359845 + 2208988800).to_bytes(4, 'big') + bytes(4)) == 1795359845 and
+      logic.ntp_seconds(b'') is None and logic.ntp_seconds(bytes(48)) is None, 'reads a time server\'s answer')
+check(logic.fail_words(OSError(-2)) == "Can't find server" and logic.fail_words(OSError(110)) == 'Timed out' and
+      logic.fail_words(OSError(-30592)) == 'Secure link failed' and logic.fail_words(MemoryError()) == 'Out of memory'
+      and logic.fail_words(ValueError('x')) == 'Answer unreadable' and logic.fail_words(OSError(5)) == 'Network error 5'
+      and len(logic.fail_words(OSError('a very long reason for no answer at all'))) <= 20,
+      'says in a few words why the internet did not answer')
 check(logic.http_date('garbage') is None and logic.http_date('') is None, 'a bad Date is ignored')
 check(logic.civil_from_days(logic.days_from_civil(2024, 2, 29)) == (2024, 2, 29), 'dates convert both ways')
 check(logic.nth_sunday(2026, 3, 2) == 8 and logic.nth_sunday(2026, 11, 1) == 1, 'daylight time 2026: Mar 8, Nov 1')
@@ -2015,6 +2022,11 @@ check(got and got[0]['flight'] == 'DAL1234' and nt.source == 'adsb.fi' and 'adsb
       'ADSB.lol is asked first, and when it does not answer the next network is')
 check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1] == 'Sunday, November 22',
       'the time of day comes from the answer\'s Date')
+_between = []
+nt.between = lambda: _between.append(1)
+nt.planes(28.5384, -81.3789)
+check(_between, 'before each ask of the internet the board first answers any phone waiting for the settings page')
+nt.between = None
 answers.clear()
 nt.planes(28.5384, -81.3789)
 check('adsb.fi' in answers[0], 'the network that answered is asked first next time')
@@ -3004,7 +3016,7 @@ lit = s.g.calls[s.g.calls.index(rects[0]) - 1]
 check(lit[0] == 'pen' and 0 < (lit[1] >> 16) <= 0x80, 'the code is lit a steady mid grey, not full white, so it does not bleed')
 check(frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
       'the code\'s lit square stays inside the power budget (%.2f amps)' % frame_amps(FakeI75.pushed[-1]))
-s.code_page('HTTP://192.168.1.23', ['Settings:', 'scan, or', 'type', '192.168.1.23', 'in Safari'], 'Settings')
+s.code_page('HTTP://192.168.1.23', ['Settings:', 'scan, or', 'type', '192.168.1.23', 'in a browser'], 'Settings')
 check([c for c in s.g.calls if c[0] == 'rect'][0][1:5] == (0, 0, 58, 58) and
       '192.168.1.23' in [c[1] for c in s.g.calls if c[0] == 'text'],
       'the settings address in capitals is the smallest code: two-light squares with the full four-square border, '
@@ -3191,6 +3203,42 @@ def run_app(steps, config, presses=(), phones=()):
     return texts, saved, how
 
 
+class NtpSock:
+    """A pretend time server: answers when NtpSock.answer holds bytes, else times out."""
+    answer = b''
+    asked = 0
+
+    def __init__(self, *a):
+        pass
+
+    def settimeout(self, t):
+        pass
+
+    def sendto(self, data, addr):
+        NtpSock.asked += 1
+
+    def recv(self, n):
+        if not NtpSock.answer:
+            raise OSError(110)
+        return NtpSock.answer
+
+    def close(self):
+        pass
+
+
+netmod.socket = types.SimpleNamespace(getaddrinfo=lambda h, p: [(0, 0, 0, '', (h, p))], socket=NtpSock, AF_INET=2,
+                                      SOCK_DGRAM=2)
+
+
+def dated(answer):
+    """The same answers, each with the Date a web server sends, so the board knows the time."""
+    def ask(method, url, data=None, headers=None, timeout=None):
+        r = answer(method, url, data, headers, timeout)
+        r.headers = dict(r.headers, Date='Sun, 22 Nov 2026 15:04:05 GMT')
+        return r
+    return ask
+
+
 netmod.http.request = wx_answer
 from sky import store   # noqa: E402
 cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, 'lon': -81.38, 'antenna': '',
@@ -3198,10 +3246,10 @@ cfg = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '32801', 'lat': 28.54, '
 texts, saved, how = run_app(400, cfg, presses=(200,))
 flat = [t for frame in texts for t in frame]
 check(how == 'steps done' and not any('Oops' in t for t in flat), 'the board program runs on a pretend board, no errors')
-steady = [t for t in texts if t[:1] != ['Finding']]      # a new board first looks up its starting teams
-check(texts[0][0] == 'Starting' and texts[1] == ['Joining Wi-Fi', 'Home'] and
-      'Settings:' in steady[2] and '192.168.1.23' in steady[2],
-      'after joining the Wi-Fi it shows how to reach settings')
+_first_code = [i for i, frame in enumerate(texts) if 'Settings:' in frame]
+check(texts[0][0] == 'Starting' and texts[1] == ['Joining Wi-Fi', 'Home'] and _first_code and
+      '192.168.1.23' in texts[_first_code[0]] and any('72F' in f for f in texts[:_first_code[0]]),
+      'after joining the Wi-Fi it shows how to reach settings, once the board has looked at the weather')
 check('72F' in flat and 'High 81  Low 62' in flat and 'Sat' in flat and 'New York' in flat and
       any(t.endswith(', November 22') or ',' in t for t in flat), 'with no flights it shows weather, days, cities, clock')
 at_press = [i for i, frame in enumerate(texts) if 'Settings:' in frame]
@@ -3245,7 +3293,8 @@ texts, saved, how = run_app(60, cfg, phones={20: phone_get, 25: phone_save})
 check(how == 'reset' and saved and saved[0]['range_miles'] == 12 and saved[0]['password'] == 'savedpass1' and
       b'Saved' in phone_save.out, 'a save from the phone is kept and the board restarts with it')
 
-texts, saved, how = run_app(70, cfg)
+netmod.http.request = dated(wx_answer)
+texts, saved, how = run_app(100, cfg)
 _app = open(os.path.join(ROOT, 'sky', 'app.py')).read()
 _code = int(re.search(r'^STARTUP_CODE = (\d+)', _app, re.M).group(1))
 _words = [i for i, frame in enumerate(texts) if 'same Wi-Fi, open' in frame]
@@ -3254,6 +3303,27 @@ check(_code >= 30 and _words and 'Settings:' in texts[_words[0] - 1] and
       "'code': 30" in _setup and 'Settings:' not in ' '.join(texts[-1]),
       'after joining the Wi-Fi the settings code stays up %d seconds, then the words, then the board; setup mode '
       'shows its code 30 seconds at a time' % _code)
+_known = [i for i, frame in enumerate(texts) if 'Settings:' in frame]
+check(_known and _known[0] < 8 and not any(f == ['Waiting for', 'the time'] for f in texts),
+      'once the time and the first weather are in, the settings code comes up straight away')
+phone_open = PhoneSock(b'GET / HTTP/1.1\r\nHost: 192.168.1.23\r\n\r\n')
+texts, saved, how = run_app(100, cfg, phones={8: phone_open})
+_after = [i for i, frame in enumerate(texts) if 'Settings:' in frame or 'same Wi-Fi, open' in frame]
+check(b'SkyPuppy3D settings' in phone_open.out and _after and
+      not any('same Wi-Fi, open' in f for f in texts), 'when a phone opens the settings page, the code leaves the board')
+netmod.http.request = wx_answer
+NtpSock.answer = bytes(40) + (1795359845 + 2208988800).to_bytes(4, 'big') + bytes(4)
+texts, saved, how = run_app(100, cfg)
+check(NtpSock.asked and not any(f == ['Waiting for', 'the time'] for f in texts) and
+      [f for f in texts if 'Settings:' in f], 'with no Date from the web, the time comes from a time server')
+NtpSock.answer, NtpSock.asked = b'', 0
+check("'in a browser'" in _app and 'Safari' not in web.form_page([], cfg) and 'Android' in web.HOME_TIP and
+      'iPhone' in web.HOME_TIP, 'the board and the settings page speak to any phone, not only an iPhone')
+netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(OSError(-2))
+texts, saved, how = run_app(40, cfg)
+check(['Waiting for', "Can't find server"] in texts and 1 <= NtpSock.asked <= 2,
+      'with no internet the waiting screen says why, and the time server is asked at most each half minute')
+netmod.http.request = wx_answer
 real_wx = netmod.http.request
 census_asked = []
 

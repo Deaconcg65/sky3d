@@ -1806,6 +1806,34 @@ SETTINGS = (
 )
 
 
+def fail_words(e):
+    """Why an ask of the internet failed, in a few plain words for the board's waiting screen."""
+    if isinstance(e, MemoryError):
+        return 'Out of memory'
+    if isinstance(e, (ValueError, IndexError)):
+        return 'Answer unreadable'
+    code = e.args[0] if getattr(e, 'args', None) and isinstance(e.args[0], int) else None
+    if code in (-2, -3, -6, 202):
+        return "Can't find server"         # the name lookup failed: no internet, or no DNS
+    if code in (110, 116, -110):
+        return 'Timed out'
+    if code in (103, 104, 113, -104):
+        return 'Connection dropped'
+    if code is not None and code < -200:
+        return 'Secure link failed'        # the TLS library's own codes
+    if code is not None:
+        return 'Network error %d' % code
+    return (str(e) or 'No answer')[:20]
+
+
+def ntp_seconds(answer):
+    """The time in seconds since 1970 from a time server's 48-byte answer, or None for a short or empty one."""
+    if len(answer) < 48:
+        return None
+    t = int.from_bytes(answer[40:44], 'big') - 2208988800      # the server counts from 1900
+    return t if t > 1767225600 else None                         # nothing before 2026 is right
+
+
 def routes_on(c):
     """Whether flight cards show where each flight is from and going (the route services): on unless turned off."""
     return not (isinstance(c, dict) and c.get('routes') is False)

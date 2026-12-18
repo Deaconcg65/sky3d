@@ -11,6 +11,8 @@ SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
 route_status = ''                    # how the board's last look for flights' routes went (set by sky/app.py)
 flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
+pages_shown = 0                      # how many times a phone has opened the settings page since the board started
+last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
 # December 18, when Chris found that screen too hard to read)
 CREDITS = ('Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Where flights are from and going: '
@@ -75,7 +77,7 @@ SPINNER = _puppy_svg(96, True, " class='wait' role='img' aria-label='Working'")
 
 
 def page(title, inner):
-    """A whole page. Its head lets a phone keep it on the home screen as the SkyPuppy3D app: Safari's Share, then Add
+    """A whole page. Its head lets a phone keep it on the home screen as the SkyPuppy3D app: the browser's Add
     to Home Screen, gives Chris's SkyPuppy3D icon, and the page then opens full screen like an app."""
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>' + logic.escape(title) + '</title>'
@@ -233,7 +235,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '<button type="submit">Save and restart</button></form>')
     # ---- Help ----
     inner += ('<div class="pane p3"><p><b>Getting back to this page.</b> With your phone on the same Wi-Fi as the '
-              'board, open <b>http://' + NAME + '.local</b> in Safari. Easier still: press and hold button A on the '
+              'board, open <b>http://' + NAME + '.local</b> in your phone\'s browser (some Android phones need the '
+              'board\'s number address instead, which button A shows). Easier still: press and hold button A on the '
               'back of the board for a second. It shows its address and a code; point the phone\'s camera at the '
               'code and tap the link.</p>' + HOME_TIP + '<p><b>Moving the board to a new Wi-Fi</b> (a new router, a new house): unplug '
               'it, hold button A while you plug it back in, and keep holding until it says Set me up. Then on your '
@@ -302,8 +305,9 @@ def _teams(values, mlb, old):
 
 
 HOME_TIP = ('<p><b>Keep this page on your phone like an app.</b> With your phone on the same Wi-Fi as the board, open '
-            '<b>http://' + NAME + '.local</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. '
-            'The SkyPuppy3D icon then opens this page.</p>')
+            'this page in your phone\'s browser. On an iPhone, tap the Share button, then <b>Add to Home Screen</b>. '
+            'On an Android phone, tap the menu (three dots), then <b>Add to Home screen</b>. The SkyPuppy3D icon then '
+            'opens this page.</p>')
 
 # Which step of the simple setup holds the box each error is about, so the page opens on it.
 WIZARD_STEP_OF = (('Wi-Fi', 1), ('ZIP', 2), ('latitude', 2), ('address', 2), ('spot', 2), ('team', 3))
@@ -611,6 +615,8 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
         send(conn, '200 OK', done_page(choice['ssid'], home, changed))
         return choice
     # every other address shows the form, so a phone that asks for anything lands on it
+    global pages_shown
+    pages_shown += 1
     if wizard:
         send(conn, '200 OK', wizard_page(networks, old, old.get('error', ''), token))
     else:
@@ -634,15 +640,19 @@ class Conn:
         return self.sock.send(bytes(view))
 
 
-def serve_one(server, networks, old, zip_lookup, token, home=False, hosts=()):
+def serve_one(server, networks, old, zip_lookup, token, home=False, hosts=(), wait=5):
     """Answer one phone if one is waiting on the listening socket server (which never waits), else return at once.
-    Returns the settings to save, or None."""
+    Returns the settings to save, or None. A phone that connects and sends nothing (Safari opens a spare connection
+    or two ahead of time) is given wait seconds."""
+    global last_accepted
     try:
         sock, _ = server.accept()
     except OSError:
+        last_accepted = False
         return None
+    last_accepted = True
     try:
-        sock.settimeout(5)
+        sock.settimeout(wait)
         return handle(Conn(sock), networks, old, zip_lookup, token, home, hosts)
     except (OSError, RuntimeError, ValueError, MemoryError):
         return None
