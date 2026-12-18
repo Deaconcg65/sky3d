@@ -1654,6 +1654,10 @@ with tempfile.TemporaryDirectory() as d:
           'the board drives the panels the way the panel test saved')
     scr.PANEL_FILE = real_file
     scr.panel_settings.__defaults__ = (real_file,)
+_app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check(_app_src.index('panels = early_panels()') < _app_src.index('from sky import logic') and
+      'screen = Screen(panels)' in _app_src and 'from sky' not in _app_src[:_app_src.index('panels = early_panels()')],
+      'the board makes the panels first, before reading its program, so their 32 KB buffers are found in one piece')
 check(not updater.safe_path('panel.txt') or 'panel.txt' not in json.load(open(os.path.join(ROOT, 'manifest.json')))['files'],
       'panel.txt is never in the update list')
 s = scr.Screen()

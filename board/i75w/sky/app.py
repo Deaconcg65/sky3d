@@ -9,8 +9,34 @@ import time
 
 import machine
 
-from sky import logic, store, updater, web
-from sky.screen import Screen, WHITE, GREY, AMBER
+from interstate75 import Interstate75
+
+
+def early_panels(path='/panel.txt'):
+    """The panels' driver, made before anything else: it needs two blocks of 32 KB in one piece each, and once the
+    board has read its program the memory is broken up too much to find them (Chris, December 18: version 1.3.1 would
+    not start, MemoryError allocating 32768 bytes). Reads /panel.txt the way sky/screen.py's panel_settings does."""
+    try:
+        with open(path) as f:
+            words = f.read().lower().split()
+    except (OSError, ValueError):
+        words = []
+    chip = words[0] if words and words[0] in ('generic', 'fm6126a') else 'generic'
+    order = words[1] if len(words) > 1 and words[1] in ('rgb', 'rbg', 'grb', 'gbr', 'brg', 'bgr') else 'rgb'
+    return Interstate75(display=Interstate75.DISPLAY_INTERSTATE75_128X64,
+                        panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
+                        color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
+
+
+gc.collect()
+panels = early_panels()
+gc.collect()
+from sky import logic   # noqa: E402  (after the panels: see early_panels)
+gc.collect()
+from sky import store, updater, web   # noqa: E402
+gc.collect()
+from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
+gc.collect()
 
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
@@ -62,7 +88,7 @@ def wrap(text, width=20, most=3):
     return lines[:most]
 
 
-screen = Screen()
+screen = Screen(panels)
 screen.led(0, 0, 0)
 setup_asked = screen.button('A')
 screen.waiting('Starting', 'v' + logic.RELEASE)

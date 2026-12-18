@@ -229,12 +229,16 @@ def budget(draw):
 
 
 class Screen:
-    def __init__(self):
-        chip, order = panel_settings()
-        self.i75 = Interstate75(
-            display=Interstate75.DISPLAY_INTERSTATE75_128X64,
-            panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
-            color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
+    def __init__(self, i75=None):
+        """i75 is the panels' driver when sky/app.py has already made it (app.early_panels); otherwise it is made
+        here, from /panel.txt."""
+        if i75 is None:
+            chip, order = panel_settings()
+            i75 = Interstate75(
+                display=Interstate75.DISPLAY_INTERSTATE75_128X64,
+                panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
+                color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
+        self.i75 = i75
         self.real = self.i75.display
         self.g = Lights(self.real)
         self.level = BRIGHT       # day or night
