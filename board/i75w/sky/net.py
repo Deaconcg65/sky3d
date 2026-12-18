@@ -46,8 +46,11 @@ ROUTES_EVERY = 30           # seconds between asks about routes
 SCORES = 'https://statsapi.mlb.com/api/v1/'   # MLB's free stats service: no key, individual non-commercial use
 SCORES_LIVE = 60            # seconds between asks for scores while one of the owner's games is being played
 SCORES_IDLE = 5 * 60        # and otherwise (start times, finals, or no game today)
+SPORT_IDLE = 10 * 60        # the other sports, when none of their games is being played (their answers are bigger)
+BASEBALL_AHEAD = 10         # days ahead to look for a baseball team's next game
+SPORT_AHEAD = 3 * 60 * 60   # and a look a few days ahead for the owner's teams' next games
 GAME_FIELDS = ('dates,games,gamePk,gameDate,status,abstractGameState,detailedState,teams,away,home,team,id,name,'
-               'teamName,abbreviation,score,linescore,currentInning,inningState')
+               'teamName,abbreviation,score,linescore,currentInning,inningState,outs')
 TEAM_FIELDS = 'teams,id,name,teamName,locationName,shortName,abbreviation'   # seconds: the route answer is slower than a flight list, and a TLS start takes the board a while
 FAILED = (network.STAT_WRONG_PASSWORD, network.STAT_NO_AP_FOUND, network.STAT_CONNECT_FAIL)
 
@@ -96,6 +99,10 @@ class Net:
         self.city_notes = {}        # city key: why it has no reading yet, for the settings page
         self.city_turn, self.city_asked = 0, -999
         self.score_rows, self.scores_at = [], -99999   # today's games for the owner's baseball teams (scores)
+        self.sport_games = {}       # sport key: its rows for the scores screen (other sports, from ESPN)
+        self.sport_at = {}          # sport key: when it was last asked
+        self.sport_turn = 0
+        self.sport_note = ''        # how the last ask for the other sports went, for the settings page
 
     # ---------- plumbing ----------
 
@@ -417,12 +424,13 @@ class Net:
             missed.append('%s (%s)' % (name, reasons.get(name, 'not found')))
         return found, missed
 
-    def scores(self, teams, zone):
-        """Today's games for the owner's teams, asked of the stats service one team at a time, every SCORES_LIVE
+    def scores(self, teams, zone, league=False):
+        """Today's games for the owner's teams (and with league, every major league game), asked of the stats
+        service one team at a time, every SCORES_LIVE
         seconds while one is being played and every SCORES_IDLE otherwise. Returns the rows for the scores screen
         (logic.score_rows); the last ones known when the service does not answer."""
         now = seconds()
-        if not teams:
+        if not teams and not league:
             self.score_rows = []
             return self.score_rows
         every = SCORES_LIVE if any(r[5] for r in self.score_rows) else SCORES_IDLE
@@ -435,15 +443,111 @@ class Net:
         day = logic.local_date(utc, zone)
         short = dict((t['id'], t['short']) for t in teams)
         answers = []
-        for t in teams:
-            got = self.get_json(SCORES + 'schedule?sportId=%d&teamId=%d&date=%s&hydrate=linescore,team&fields=%s' %
-                                (t['sport'], t['id'], day, GAME_FIELDS), timeout=ROUTE_TIMEOUT)
+        asks = ['sportId=1'] if league else []
+        asks += ['sportId=%d&teamId=%d' % (t['sport'], t['id']) for t in teams]   # each also for its next game
+        today = logic.local_day(utc, zone)
+        later = logic.day_text(today + BASEBALL_AHEAD)
+        for ask in asks:
+            when = ('date=' + day) if ask == 'sportId=1' else ('startDate=%s&endDate=%s' % (day, later))
+            got = self.get_json(SCORES + 'schedule?%s&%s&hydrate=linescore,team&fields=%s' %
+                                (ask, when, GAME_FIELDS), timeout=ROUTE_TIMEOUT)
             if got is None:
                 self.scores_at = now - every + min(every, 120)   # no answer: try again in a couple of minutes
                 return self.score_rows
             answers.append(got)
-        self.score_rows = logic.score_rows(answers, short, zone)
+        self.score_rows = logic.score_rows(answers, short, zone, today)
+        if league:
+            # in the whole league's games, only the owner's own teams count for the scoreboard
+            self.score_rows = [r if (r[0] in short.values() or r[2] in short.values()) else
+                               r[:6] + ('', False, r[8] if len(r) > 8 else '') for r in self.score_rows]
         return self.score_rows
+
+    def sports(self, picks, names, zone):
+        """Today's games in the other sports the owner turned on (logic.SPORTS), one ask each time: each sport's
+        games today every SCORES_LIVE seconds while one is being played and every SPORT_IDLE otherwise, and, for the
+        teams the owner typed, a look a few days ahead every SPORT_AHEAD seconds for the next game of a team with
+        none today. Returns every sport's rows in the settings page's order; the last ones known when ESPN does not
+        answer."""
+        now = seconds()
+        on = [s[0] for s in logic.SPORTS if s[0] in picks]
+        for key in list(self.sport_games):
+            if key not in on:
+                del self.sport_games[key]
+        utc = self.utc()
+        if on and utc is not None:
+            today = logic.local_day(utc, zone)
+            day = logic.local_date(utc, zone)
+            for step in range(len(on)):
+                key = on[(self.sport_turn + step) % len(on)]
+                rows, ahead = self.sport_games.get(key, ([], []))
+                every = logic.LIVE_EVERY.get(key, SCORES_LIVE) if any(r[5] for r in rows) else SPORT_IDLE
+                look = names and now - self.sport_at.get(key + '+', -99999) >= SPORT_AHEAD
+                if not look and now - self.sport_at.get(key, -99999) < every:
+                    continue
+                self.sport_turn = (self.sport_turn + step + 1) % len(on)
+                self.sport_at[key] = now
+                if look:
+                    self.sport_at[key + '+'] = now
+                until = logic.day_text(today + logic.AHEAD[key]) if look else ''
+                got = self._games(key, day, picks[key] == 'mine', names, until)
+                if got is not None:
+                    now_rows, next_rows = logic.sport_rows(got, key, zone, names, picks[key], today)
+                    self.sport_games[key] = (now_rows, next_rows if look else
+                                             [r for r in ahead if not logic.plays_today(now_rows, r)])
+                else:
+                    self.sport_at[key] = now - every + min(every, 120)   # no answer: again in a couple of minutes
+                    if look:
+                        self.sport_at[key + '+'] = now - SPORT_AHEAD + 600
+                break
+        out = []
+        for key in on:
+            rows, ahead = self.sport_games.get(key, ([], []))
+            out += rows + ahead
+        return out
+
+    def _games(self, key, day, mine, names, until=''):
+        """One sport's games today (or from today to until) from its ESPN scoreboard, read a piece at a time
+        (logic.GameReader), or None."""
+        r = None
+        self.status, self.wait = 0, 0
+        sport = logic.sport_of(key)
+        keep = (lambda g: any(logic.team_wanted(names, t) for t in g['teams'])) if (mine or until) else None
+        try:
+            r = self._ask('GET', logic.espn_url(key, day, mine, until), None, ROUTE_TIMEOUT)
+            self._note_date(r)
+            self.why, self.ok_at = '', seconds()
+            if self._refused(r):
+                self.sport_note = '%s: ESPN said no (%d).' % (sport[1], self.status)
+                return None
+            if until and not mine:
+                # looking ahead with all the games on: keep today's games all, and later ones of the owner's teams
+                today = logic.iso_time(day + 'T00:00:00Z') // 86400
+                keep = (lambda g, k=keep: (logic.iso_time(g.get('date', '')) or 0) // 86400 <= today + 1 or k(g))
+            reader = logic.GameReader(keep)
+            size, began = 0, seconds()
+            while True:
+                data = r.read(1024)
+                if not data:
+                    break
+                size += len(data)
+                reader.feed(data)
+            # what it took, so a slow answer shows on the settings page
+            self.sport_note = '%s: %d games%s (%d KB in %d s).' % (
+                sport[1], reader.seen, (', %d with your teams' % len(reader.games)) if mine else '',
+                size // 1024, seconds() - began)
+            return reader.games
+        except (OSError, ValueError, MemoryError, IndexError) as e:
+            self.why = logic.fail_words(e)
+            self.sport_note = '%s: no answer (%s).' % (sport[1], self.why)
+            if self.why == 'Out of memory' and self.on_memory is not None:
+                self.on_memory()
+            return None
+        finally:
+            if r is not None:
+                try:
+                    r.close()
+                except Exception:   # the connection is already gone
+                    pass
 
     def find_address(self, text):
         """(latitude, longitude) for a street address from the US Census Bureau, False when it found no match, or None

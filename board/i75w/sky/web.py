@@ -13,13 +13,14 @@ route_status = ''                    # how the board's last look for flights' ro
 flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
 internet_status = ''                 # how the board's asks of the internet are going (set by sky/app.py)
 city_status = ''                     # which weather cities have no reading yet, and why (set by sky/app.py)
+sport_status = ''                    # how the board's last ask for the other sports' scores went (set by sky/app.py)
 pages_shown = 0                      # how many times a phone has opened the settings page since the board started
 last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
 # December 18, when Chris found that screen too hard to read)
 CREDITS = ('Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Where flights are from and going: '
            'adsb.im and adsb.lol. Weather from the National Weather Service. Baseball scores from MLB\'s free stats '
-           'service, for personal use.')
+           'service, for personal use. Other sports\' scores from ESPN\'s public scoreboards.')
 APP_NAME = 'SkyPuppy3D'                # the name under the icon when the page is added to a phone's home screen
 ICON_FILE = '/brand/icon.bin'        # that icon, 180 by 180, from Chris's SkyPuppy3D logo (a PNG, named .bin because the updater only takes .py, .mpy, .json, .bin and .txt; served at /icon.png)
 MANIFEST = ('{"name":"SkyPuppy3D","short_name":"SkyPuppy3D","start_url":"/","display":"standalone",'
@@ -205,6 +206,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               _cities(typed_list(typed, 'cities', logic.city_list(old))) +
               _teams(typed_list(typed, 'teams', logic.team_names(old)),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
+              _sports(typed, old) +
               '<label for="bday">Birthday to celebrate on the board (cake, confetti and the age, all that day)</label>'
               '<div class="row"><div><input id="bday" name="bday" maxlength="10" placeholder="9/20/2001" '
               'inputmode="numeric" autocomplete="off" value="' + val('bday', logic.birthday_text(old)) + '"></div>'
@@ -309,6 +311,35 @@ def _teams(values, mlb, old):
             '>Major league teams too</label><p class="small">Live scores for these teams on game days. One team in '
             "each box: its name, like Hartford Yard Goats, Yard Goats or HFD. Minor league teams always count; tick "
             'the box for major league teams too. The board looks them up when it restarts.' + note + '</p>')
+
+
+def _sports(typed, old):
+    """The other sports part of the Apps tab: every major league game, each other sport off, all its games or only
+    the owner's teams, the teams for those sports, and scoreboard mode."""
+    sent = bool(typed.get('apps_form'))
+    league = (typed.get('mlb_league') == 'on') if sent else logic.mlb_league(old)
+    board = (typed.get('scoreboard') == 'on') if sent else logic.scoreboard_on(old)
+    picks = logic.sport_picks(old)
+    out = ('<label class="check"><input type="checkbox" name="mlb_league" value="on"' + (' checked' if league else '') +
+           '>Every major league baseball game today, too</label>'
+           '<label>More sports (scores from ESPN)</label><div class="row">')
+    for key, name, _, _, college, _, _ in logic.SPORTS:
+        v = typed.get('sport_' + key) if sent else picks.get(key, 'off')
+        opts = (('off', 'Off'), ('all', 'Top games' if college else 'All games'), ('mine', 'My teams only'))
+        out += ('<div><label for="sport_%s">%s</label><select id="sport_%s" name="sport_%s">' % (key, name, key, key) +
+                ''.join('<option value="%s"%s>%s</option>' % (o, ' selected' if o == v else '', w) for o, w in opts) +
+                '</select></div>')
+    out += ('</div><label>My teams in these sports (up to ' + str(logic.MOST_SPORT_TEAMS) + ')</label>' +
+            line_boxes('steam', typed_list(typed, 'sport_teams', logic.sport_teams(old)), logic.MOST_SPORT_TEAMS,
+                       'Miami Dolphins') +
+            '<p class="small">One team in each box, by the name you would say: Dolphins, Miami Dolphins, Florida '
+            'State or FSU. Panthers alone means both Carolina and Florida; type the city to pick one. On a day a team '
+            'has no game, its next game shows with the day and time.' +
+            (' ' + logic.escape(sport_status) if sport_status else '') + '</p>'
+            '<label class="check"><input type="checkbox" name="scoreboard" value="on"' + (' checked' if board else '') +
+            '>Scoreboard mode: while one of my teams is playing, keep its game on the board, big</label>'
+            '<p class="small">A flight overhead still takes the screen. Works for baseball and these sports.</p>')
+    return out
 
 
 HOME_TIP = ('<p><b>Keep this page on your phone like an app.</b> With your phone on the same Wi-Fi as the board, open '
@@ -471,6 +502,9 @@ def read_choice(fields, zip_lookup, old=None):
     teams, teams_error = logic.read_teams(fields.get('teams'))
     if teams_error:
         return None, teams_error
+    sports = logic.read_sports(fields)
+    if sports is not None and sports[2]:
+        return None, sports[2]
     born, born_error = logic.read_birthday(fields.get('bday'))
     if born_error and 'bday' in fields:
         return None, born_error
@@ -498,6 +532,14 @@ def read_choice(fields, zip_lookup, old=None):
                      else logic.mlb_on(old))
     if logic.saved_teams(old) is not None and old.get('teams_for') == [choice['teams'], choice['mlb']]:
         for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
+            if key in old:
+                choice[key] = old[key]
+    if sports is not None:
+        choice['sports'], choice['sport_teams'] = sports[0], sports[1]
+        choice['mlb_league'] = fields.get('mlb_league') == 'on'
+        choice['scoreboard'] = fields.get('scoreboard') == 'on'
+    else:
+        for key in ('sports', 'sport_teams', 'mlb_league', 'scoreboard'):
             if key in old:
                 choice[key] = old[key]
     if 'bday' in fields:
@@ -617,7 +659,8 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     wizard = not home and path != '/all'      # the board's own setup network: the four simple steps first
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
-        join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES, 'cities')
+        join_lines(join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES,
+                              'cities'), 'steam', logic.MOST_SPORT_TEAMS, 'sport_teams')
         if fields.get('t') != token:
             send(conn, '200 OK', form_page(networks, old, 'That page was from before the board restarted. Check '
                                            'the settings and save again.', home, token))

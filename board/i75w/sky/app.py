@@ -12,7 +12,6 @@ import machine
 from sky import logic, store, updater, web
 from sky.screen import Screen, WHITE, GREY, AMBER
 
-VERSION = '4'
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer
@@ -66,7 +65,7 @@ def wrap(text, width=20, most=3):
 screen = Screen()
 screen.led(0, 0, 0)
 setup_asked = screen.button('A')
-screen.waiting('Starting', 'v' + VERSION)
+screen.waiting('Starting', 'v' + logic.RELEASE)
 config = store.load_config()
 screen.wipes = logic.wipes_on(config)
 flip = logic.flip_on(config)           # the flip clock in place of the plain one
@@ -151,7 +150,12 @@ cities = {}
 places = logic.city_places(logic.city_list(config), store.zip_place)
 turns.city_count = 0
 my_teams = logic.saved_teams(config) or []
+league = logic.mlb_league(config)       # every major league game today, not only the owner's teams
+picks = logic.sport_picks(config)       # the other sports turned on (logic.SPORTS)
+sport_names = logic.sport_teams(config)
+board_mode = logic.scoreboard_on(config)   # a live game of the owner's teams holds the board as a scoreboard
 scores = []
+baseball, others = [], []
 scores_from = None   # when the scores screen came up, in thousandths of a second, for its scroll
 holiday_from = None  # when the holiday scene started, in thousandths of a second
 city_from = None     # when the cities screen came up, in thousandths of a second, for its scroll
@@ -205,8 +209,10 @@ def serve_settings():
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
     web.city_status = logic.city_words(places, cities, net.city_notes)
+    web.sport_status = net.sport_note
     web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
-        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '')
+        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '') + \
+        ' Board version: v' + logic.RELEASE + '.'
     choice = None
     for _ in range(4):
         choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()), 2)
@@ -308,9 +314,12 @@ while True:
             cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
         turns.city_count = len(city_list)
-        if my_teams and 'scores' in turns.allowed and not quiet:
-            scores = net.scores(my_teams, net.zone)
-            turns.score_count = len(scores)
+        if (my_teams or league) and 'scores' in turns.allowed and not quiet:
+            baseball = net.scores(my_teams, net.zone, league)
+        if picks and 'scores' in turns.allowed and not quiet:
+            others = net.sports(picks, sport_names, net.zone)
+        scores = baseball + others
+        turns.score_count = len(scores)
         if now >= update_at and not quiet:
             update_at = now + UPDATE_EVERY
             gc.collect()
@@ -368,10 +377,22 @@ while True:
                 have.append('holiday')
                 if scene == 'christmas' and logic.santa_time(utc, net.zone):
                     have.append('santa')
-            kind, i = turns.frame(now, shown, have, len(far))
+            live = logic.live_mine(scores) if board_mode and 'scores' in turns.allowed else []
+            if live:
+                # scoreboard mode: a live game of the owner's teams holds the board (a flight overhead still cuts
+                # in, above); more than one live game take turns
+                game = live[(now // chosen['screen_seconds']) % len(live)]
+                view_is(('board', game[0], game[2]))
+                screen.scoreboard(game)
+                kind, i = 'board', 0
+            else:
+                kind, i = turns.frame(now, shown, have, len(far))
             p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
-            view_is((kind, p['hex']) if p else (kind, i))
-            if p:
+            if kind != 'board':
+                view_is((kind, p['hex']) if p else (kind, i))
+            if kind == 'board':
+                pass
+            elif p:
                 lines, under, climb = logic.card(p, net.leg(p) if routes_on else None, phase)
                 # a followed flight's number shows in amber, a nearby one's in its airline's colour
                 screen.flight(logic.badge_of(p), lines, under, climb, AMBER if kind == 'follow' else logic.colour_of(p))

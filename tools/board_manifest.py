@@ -39,6 +39,18 @@ def version_of(name):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def release_of(root):
+    """The board's version as people read it, from the one line RELEASE = '1.2.0' in sky/logic.py, or ''."""
+    try:
+        with open(os.path.join(root, 'sky', 'logic.py')) as f:
+            for line in f:
+                if line.startswith('RELEASE = '):
+                    return line.split("'")[1]
+    except (OSError, IndexError):
+        pass
+    return ''
+
+
 def text_of(listing_):
     return json.dumps(listing_, indent=1, sort_keys=True) + '\n'
 
@@ -65,7 +77,10 @@ def listing(name, version=None):
         out['board'] = 'skypuppy3d LED flight board, Interstate 75 W'
         v = version_of(name) if version is None else version
         if v:
-            out['version'] = v
+            out['version'] = v          # the signing number: only ever goes up, so an old list is never taken back
+        release = release_of(root)
+        if release:
+            out['release'] = release    # the version people read, such as 1.2.0 (RELEASE in sky/logic.py)
     return out
 
 

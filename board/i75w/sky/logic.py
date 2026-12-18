@@ -4,6 +4,13 @@
 import json
 import math
 
+# The board's version as people read it, shown at start and on the settings page (Chris, December 18: "let's go to a
+# better versioning system"): major.minor.patch. 1.0.0 is what first went to Florida (shown then as "v4"), 1.1.0
+# the December 18 fixes, 1.2.0 the other sports' scores. A new app raises the middle number, a fix the last.
+# tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
+# ever-rising signing number that people never see.)
+RELEASE = '1.2.0'
+
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
 OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long (a setting: 5 to 120)
@@ -1260,7 +1267,7 @@ APPS = (
     ('weather', 'Weather here', ('weather',)),
     ('forecast', '5-day forecast here', ('forecast',)),    # Chris, December 18: "cycle through local 5 day weather"
     ('cities', 'Weather cities', ('cities',)),
-    ('scores', 'Baseball scores', ('scores',)),
+    ('scores', 'Game scores', ('scores',)),    # baseball and the other sports (Chris, December 18)
     ('clock', 'Clock', ('clock',)),
     ('holidays', 'Holiday scenes', ('holiday', 'santa')),
 )
@@ -1779,11 +1786,39 @@ def local_date(utc, zone):
     return '%04d-%02d-%02d' % civil_from_days((utc + utc_offset(utc, zone)) // 86400)
 
 
+def start_words(start, zone, today=None):
+    """A game's start where the board is: "7:05PM" today, "Sat 7:10PM" on another day (today is the board's local
+    day number, days since 1970, or None for no day)."""
+    local = start + utc_offset(start, zone)
+    t = local % 86400
+    h, mi = t // 3600, (t % 3600) // 60
+    words = '%d:%02d%s' % (h % 12 or 12, mi, 'AM' if h < 12 else 'PM')
+    day = local // 86400
+    return words if today is None or day == today else DAYS[(day + 3) % 7] + ' ' + words
+
+
+def local_day(utc, zone):
+    return (utc + utc_offset(utc, zone)) // 86400
+
+
+def day_text(day):
+    """ "2026-12-18" for a day number (days since 1970)."""
+    return '%04d-%02d-%02d' % civil_from_days(day)
+
+
+def plays_today(rows, row):
+    """Whether either team of a next-game row has a game in today's rows."""
+    names = set()
+    for r in rows:
+        names.update((r[0], r[2]))
+    return row[0] in names or row[2] in names
+
+
 SHORT_STATES = (('postponed', 'Ppd'), ('cancel', 'Canc'), ('suspend', 'Susp'), ('delay', 'Delay'))
 HALVES = {'top': 'Top', 'bottom': 'Bot', 'middle': 'Mid', 'end': 'End'}
 
 
-def game_row(game, short, zone):
+def game_row(game, short, zone, today=None):
     """One game for the scores screen: (away, away runs, home, home runs, state, live), or None. short is team id:
     short name for the owner's teams; the other team goes by its own name. state is the start time ("7:05PM"),
     the inning ("Top 7"), Final, or a word for a game that is not being played (Ppd, Delay)."""
@@ -1818,21 +1853,21 @@ def game_row(game, short, zone):
         inning = ls.get('currentInning')
         half = HALVES.get(str(ls.get('inningState') or '').lower())
         state = ('%s %d' % (half, inning)) if half and isinstance(inning, int) and 0 < inning < 40 else 'Live'
+        outs = ls.get('outs')
+        if isinstance(outs, int) and not isinstance(outs, bool) and 0 <= outs <= 3 and half in ('Top', 'Bot'):
+            return sides[0][0], sides[0][1], sides[1][0], sides[1][1], state, True, '', True, '%d out' % outs
     else:
         start = iso_time(game.get('gameDate')) if isinstance(game.get('gameDate'), str) else None
-        if start is None:
-            state = 'Today'
-        else:
-            t = (start + utc_offset(start, zone)) % 86400
-            h, mi = t // 3600, (t % 3600) // 60
-            state = '%d:%02d%s' % (h % 12 or 12, mi, 'AM' if h < 12 else 'PM')
+        state = 'Today' if start is None else start_words(start, zone, today)
         sides = [(n, None) for n, _ in sides]
     return sides[0][0], sides[0][1], sides[1][0], sides[1][1], state, live
 
 
-def score_rows(answers, short, zone):
-    """Every game in the stats service's schedule answers (one per team), each once, in the order they start."""
-    games, seen = [], set()
+def score_rows(answers, short, zone, today=None):
+    """Every game in the stats service's schedule answers (one per team), each once, in the order they start. With
+    today (the board's local day number) the answers may run several days ahead: today's games all show, and an
+    owner's team with no game today shows its next one instead ("Sat 7:10PM")."""
+    games, seen, later = [], set(), {}
     for got in answers:
         dates = got.get('dates') if isinstance(got, dict) else None
         for d in dates if isinstance(dates, list) else ():
@@ -1841,11 +1876,363 @@ def score_rows(answers, short, zone):
                 if key is None or key in seen:
                     continue
                 seen.add(key)
-                row = game_row(g, short, zone)
-                if row is not None:
-                    games.append((iso_time(g.get('gameDate')) or 0, key, row))
+                row = game_row(g, short, zone, today)
+                if row is None:
+                    continue
+                start = iso_time(g.get('gameDate')) or 0
+                if today is not None and start and local_day(start, zone) != today:
+                    if local_day(start, zone) > today:
+                        for side in ('away', 'home'):
+                            t = g['teams'][side].get('team') or {}
+                            tid = t.get('id')
+                            if tid in short and (tid not in later or start < later[tid][0]):
+                                later[tid] = (start, key, row)
+                    continue
+                games.append((start, key, row))
+    playing = set()
+    for _, _, row in games:
+        playing.update((row[0], row[2]))
+    for tid, item in later.items():
+        if short[tid] not in playing and item[1] not in [g[1] for g in games]:
+            games.append(item)
     games.sort()
     return [row for _, _, row in games]
+
+
+# ---------- other sports ----------
+
+# Score apps for more sports (Chris, December 18: "College Football (DIv I) NFL NHL Etc ... Either from the league
+# overall or specific teams"). From ESPN's public scoreboard feeds (site.api.espn.com), which need no key. They are
+# not an official, documented service: ESPN can change or close them without notice, and then these games simply
+# stop showing while baseball (MLB's own service) carries on. Each sport is off, its games ("all", for college the
+# top games ESPN features), or only the owner's teams ("mine"), typed by name in one list for all these sports.
+# (key, name on the settings page, short tag on the screen, ESPN path, the groups for "mine" in college, regular
+# periods, what a period is called)
+SPORTS = (
+    ('nfl', 'NFL', 'NFL', 'football/nfl', '', 4, 'Q'),
+    ('cfb', 'College football', 'NCAAF', 'football/college-football', '80', 4, 'Q'),
+    ('nba', 'NBA', 'NBA', 'basketball/nba', '', 4, 'Q'),
+    ('cbb', 'College basketball', 'NCAAB', 'basketball/mens-college-basketball', '50', 2, 'H'),
+    ('nhl', 'NHL', 'NHL', 'hockey/nhl', '', 3, 'P'),
+)
+ESPN = 'https://site.api.espn.com/apis/site/v2/sports/%s/scoreboard?dates=%s'
+MOST_SPORT_TEAMS = 6
+MOST_GAMES = 12             # games listed for one sport at most, live ones first
+
+
+def sport_of(key):
+    for s in SPORTS:
+        if s[0] == key:
+            return s
+    return None
+
+
+def sport_picks(c):
+    """{sport key: 'all' or 'mine'} for the sports the owner turned on, from saved settings (all off at first)."""
+    v = c.get('sports') if isinstance(c, dict) else None
+    if not isinstance(v, dict):
+        return {}
+    return dict((k, m) for k, m in v.items() if sport_of(k) and m in ('all', 'mine'))
+
+
+def sport_teams(c):
+    """The teams the owner follows in these sports, as typed."""
+    v = c.get('sport_teams') if isinstance(c, dict) else None
+    return [t for t in v if isinstance(t, str) and t][:MOST_SPORT_TEAMS] if isinstance(v, list) else []
+
+
+def read_sports(fields):
+    """The sports part of the settings page: ({sport: mode}, teams, error), or None when the page had no such part."""
+    if not fields.get('apps_form'):
+        return None
+    picks = {}
+    for s in SPORTS:
+        m = fields.get('sport_' + s[0])
+        if m in ('all', 'mine'):
+            picks[s[0]] = m
+    out = []
+    for part in (fields.get('sport_teams') or '').replace('\n', ',').replace(';', ',').split(','):
+        part = ' '.join(escape_plain(part.replace("'", '')).split())[:40]
+        if part and part.lower() not in [t.lower() for t in out]:
+            out.append(part)
+    if len(out) > MOST_SPORT_TEAMS:
+        return picks, out, 'Pick up to %d teams for the other sports.' % MOST_SPORT_TEAMS
+    return picks, out, ''
+
+
+# How many days ahead to look for the owner's teams' next games: a week where games are weekly, less where there
+# are many games a day (a college basketball week is thousands of games)
+AHEAD = {'nfl': 8, 'cfb': 3, 'nba': 4, 'nhl': 4, 'cbb': 1}
+# College answers are far bigger (sixty games on a Saturday), so a college game being played is asked after less
+# often than a pro one: every LIVE_EVERY seconds by sport, the rest at the board's usual minute
+LIVE_EVERY = {'cfb': 180, 'cbb': 180}
+
+
+def espn_url(key, day, mine, until=''):
+    """The scoreboard address for one sport on one day ("2026-12-18"), or from day to until. Only the owner's teams in
+    college means asking for every top-division game (the default is only the games ESPN features)."""
+    s = sport_of(key)
+    url = ESPN % (s[3], day.replace('-', '') + ('-' + until.replace('-', '') if until else ''))
+    if mine and s[4]:
+        url += '&groups=' + s[4] + '&limit=300'
+    return url
+
+
+class GameReader:
+    """Reads an ESPN scoreboard as it arrives, a piece at a time (feed), and keeps only the few things each game needs:
+    its start, its state, and each team's names and score. A college Saturday runs to a megabyte or more, so neither
+    the answer nor even one game is ever turned into objects whole: the reader follows where it is in the answer
+    (the names of the objects it is inside) and copies out only the values at the places it wants. keep, when given,
+    says whether a finished game is kept (the owner's teams), so only those stay in memory."""
+
+    GAME = ('events',)
+    TEAM = ('events', 'competitions', 'competitors')
+
+    def __init__(self, keep=None, most=300):
+        self.keep, self.most = keep, most
+        self.games = []
+        self.seen = 0               # games read
+        self._keys = []             # the name of the value being read in each object we are inside
+        self._kinds = []            # 1 for each object, 0 for each list, outermost first
+        self._carry = b''
+        self._game = None
+        self._team = None
+
+    def _place(self):
+        """The names of the values being read in each object we are inside, outermost first (lists add none)."""
+        return tuple(k.decode() if k else '' for k, o in zip(self._keys, self._kinds) if o)
+
+    def feed(self, chunk):
+        buf = self._carry + chunk if self._carry else chunk
+        n, i = len(buf), 0
+        keys, kinds = self._keys, self._kinds
+        while i < n:
+            c = buf[i]
+            if c == 34:                                     # a string: find its end
+                j = i + 1
+                while True:
+                    j = buf.find(b'"', j)
+                    if j < 0:
+                        break
+                    k, slashes = j - 1, 0
+                    while buf[k] == 92:
+                        slashes += 1
+                        k -= 1
+                    if not slashes % 2:
+                        break
+                    j += 1
+                if j < 0:
+                    break                                   # it runs on into the next piece
+                k = j + 1
+                while k < n and buf[k] in (32, 9, 10, 13):
+                    k += 1
+                if k >= n:
+                    break                                   # can't tell yet whether it is a name or a value
+                if buf[k] == 58 and kinds and kinds[-1]:    # a name, then ":"
+                    keys[-1] = buf[i + 1:j]
+                    i = k + 1
+                    continue
+                if len(kinds) <= 9 and self._game is not None:
+                    self._value(buf[i + 1:j], True)
+                i = j + 1
+                continue
+            if c == 123 or c == 91:                         # { or [
+                if c == 123 and kinds and not kinds[-1]:
+                    at = self._place()
+                    if at == self.GAME and len(kinds) == 2:
+                        self._game = {'teams': []}
+                    elif at == self.TEAM and self._game is not None:
+                        self._team = {}
+                kinds.append(1 if c == 123 else 0)
+                keys.append(None)
+                i += 1
+                continue
+            if c == 125 or c == 93:                         # } or ]
+                kinds.pop()
+                keys.pop()
+                if c == 125 and kinds and not kinds[-1]:
+                    at = self._place()
+                    if at == self.TEAM and self._team is not None and self._game is not None:
+                        self._game['teams'].append(self._team)
+                        self._team = None
+                    elif at == self.GAME and len(kinds) == 2 and self._game is not None:
+                        self._done(self._game)
+                        self._game = None
+                i += 1
+                continue
+            if c in (44, 58, 32, 9, 10, 13):
+                i += 1
+                continue
+            j = i                                           # a number, true, false or null
+            while j < n and buf[j] not in (44, 125, 93, 32, 9, 10, 13):
+                j += 1
+            if j >= n:
+                break
+            if len(kinds) <= 9 and self._game is not None:
+                self._value(buf[i:j], False)
+            i = j
+        self._carry = buf[i:]
+
+    def _value(self, raw, text):
+        at = self._place()
+        g, t = self._game, self._team
+        n = len(at)
+        if n == 2 and at[1] == 'date':
+            g['date'] = raw.decode()
+        elif n >= 3 and at[1] == 'status':
+            if n == 3 and at[2] in ('period', 'displayClock'):
+                g[at[2]] = raw.decode()
+            elif n == 4 and at[2] == 'type' and at[3] in ('state', 'name', 'completed'):
+                g[at[3]] = raw.decode()
+        elif n == 4 and at[1] == 'competitions' and at[2] == 'situation' and at[3] == 'shortDownDistanceText':
+            g['down'] = raw.decode()
+        elif t is not None and n >= 4 and at[1] == 'competitions' and at[2] == 'competitors':
+            if n == 4 and at[3] in ('homeAway', 'score'):
+                t[at[3]] = raw.decode()
+            elif n == 5 and at[3] == 'team' and at[4] in ('abbreviation', 'shortDisplayName', 'displayName', 'name',
+                                                            'location'):
+                try:
+                    t[at[4]] = _text_words(raw.decode())
+                except (UnicodeError, ValueError):
+                    pass
+
+    def _done(self, g):
+        self.seen += 1
+        if len(g['teams']) == 2 and len(self.games) < self.most and (self.keep is None or self.keep(g)):
+            self.games.append(g)
+
+
+def sport_team_name(t):
+    """A team's name for the screen: its short name (Bills, Florida St) when it fits, or its abbreviation."""
+    for key in ('shortDisplayName', 'name', 'abbreviation'):
+        v = t.get(key) or ''
+        if v and len(v) <= 10:
+            return v
+    return (t.get('abbreviation') or t.get('shortDisplayName') or '?')[:10]
+
+
+def team_wanted(names, t):
+    """Whether a team in a scoreboard is one the owner typed: the whole of a name it goes by (Dolphins, Miami
+    Dolphins, MIA, Miami), or, for two words or more, every word typed in its full name (Florida Panthers, not
+    Carolina Panthers)."""
+    full = _plain_lower(t.get('displayName'))
+    own = [_plain_lower(t.get(k)) for k in ('displayName', 'shortDisplayName', 'name', 'abbreviation', 'location')]
+    words = full.split()
+    for want in names:
+        w = _plain_lower(want)
+        if not w:
+            continue
+        if w in own or (' ' in w and all(x in words for x in w.split())):
+            return True                     # one word typed must be a whole name: Miami is not Miami (OH)
+    return False
+
+
+def sport_row(g, key, zone, names=(), today=None):
+    """One game for the scores screen, like a baseball one: (away, away score, home, home score, state, live, the
+    sport's tag, whether it is one of the owner's teams, a line for the scoreboard such as "3rd & 7"), or None."""
+    s = sport_of(key)
+    sides = dict((t.get('homeAway'), t) for t in g.get('teams', ()))
+    away, home = sides.get('away'), sides.get('home')
+    if not away or not home:
+        return None
+    mine = bool(names) and (team_wanted(names, away) or team_wanted(names, home))
+
+    def score(t):
+        v = t.get('score')
+        return int(v) if isinstance(v, str) and v.isdigit() and len(v) < 4 else None
+
+    phase = g.get('state', '')
+    name = g.get('name', '')
+    try:
+        period = int(g.get('period') or 0)
+    except ValueError:
+        period = 0
+    clock = g.get('displayClock', '')
+    regular, letter = s[5], s[6]
+    live, extra = False, ''
+    if 'POSTPONED' in name:
+        state = 'Ppd'
+    elif 'CANCELED' in name or 'CANCELLED' in name:
+        state = 'Canc'
+    elif 'DELAYED' in name:
+        state = 'Delay'
+    elif phase == 'post' or g.get('completed') == 'true':
+        state = 'Final' if period <= regular else ('F/SO' if 'SHOOTOUT' in name else 'F/OT')
+    elif phase == 'in':
+        live = True
+        if 'HALFTIME' in name:
+            state = 'Half'
+        elif 'SHOOTOUT' in name:
+            state = 'SO'
+        else:
+            part = (letter + str(period)) if 0 < period <= regular else ('OT' if period == regular + 1 else
+                                                                          ('%dOT' % (period - regular) if period else ''))
+            if 'END_PERIOD' in name or 'END_OF' in name:
+                state = 'End ' + part
+            else:
+                state = (part + ' ' + clock).strip() if clock and clock not in ('0:00', '0.0') else part or 'Live'
+        extra = ' '.join(g.get('down', '').split())[:16]
+    else:
+        start = iso_time(g.get('date', ''))
+        state = 'Today' if start is None else start_words(start, zone, today)
+    a, b = (score(away), score(home)) if phase in ('in', 'post') else (None, None)
+    return (sport_team_name(away), a, sport_team_name(home), b, state, live, s[2], mine, extra)
+
+
+def sport_rows(games, key, zone, names=(), mode='all', today=None):
+    """The games of one sport for the scores screen, as (today's, next): today's are the owner's teams' games only
+    (mode "mine") or all of them, live ones first when there are more than MOST_GAMES, then in the order they start.
+    next, from answers that run days ahead, is the next game of each team the owner typed that has none today."""
+    rows, later = [], []
+    for g in games:
+        start = iso_time(g.get('date', '')) or 0
+        row = sport_row(g, key, zone, names, today)
+        if row is None or (mode == 'mine' and not row[7]):
+            continue
+        if today is not None and start and local_day(start, zone) != today:
+            if local_day(start, zone) > today and row[7]:
+                later.append((start, g, row))
+            continue
+        rank = 0 if row[5] else (1 if row[4] not in ('Final', 'F/OT', 'F/SO') else 2)
+        rows.append((rank, start, row))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    rows = rows[:MOST_GAMES]
+    rows.sort(key=lambda r: r[1])
+    now = [r[2] for r in rows]
+    ahead = []
+    if names:
+        later.sort(key=lambda r: r[0])
+        today_teams = [g for g in games if not (today is not None and local_day(iso_time(g.get('date', '')) or 0,
+                                                                                    zone) != today)]
+        for want in names:
+            if any(team_wanted((want,), t) for g in today_teams for t in g['teams']):
+                continue
+            for start, g, row in later:
+                if any(team_wanted((want,), t) for t in g['teams']):
+                    if row not in ahead:
+                        ahead.append(row)
+                    break
+    return now, ahead
+
+
+def row_parts(row):
+    """A scores row's (tag, the owner's team, scoreboard line): baseball rows are always the owner's teams."""
+    return (row[6], row[7], row[8]) if len(row) >= 9 else ('', True, '')
+
+
+def mlb_league(c):
+    """Whether every major league game today shows, not only the owner's teams (off at first)."""
+    return isinstance(c, dict) and c.get('mlb_league') is True
+
+
+def scoreboard_on(c):
+    """Whether a live game of the owner's teams takes the board as a full scoreboard (off at first)."""
+    return isinstance(c, dict) and c.get('scoreboard') is True
+
+
+def live_mine(rows):
+    """The live games of the owner's teams, for scoreboard mode."""
+    return [r for r in rows if r[5] and row_parts(r)[1]]
 
 
 # ---------- the owner's settings ----------

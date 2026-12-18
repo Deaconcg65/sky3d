@@ -3029,8 +3029,9 @@ check(found == [{'id': 538, 'short': 'HFD', 'sport': 12}] and missed == ['Portla
 score_asks.clear()
 ns.utc_at, ns.mono_at = first_pitch, netmod.seconds()
 got = ns.scores(found, ny)
-check(got == [('HFD', 2, 'POR', 1, 'Top 4', True)] and len(score_asks) == 1 and 'sportId=12&teamId=538&date=2027-04-10'
-      in score_asks[0] and 'hydrate=linescore,team' in score_asks[0], 'scores are asked for each team, today, at its level')
+check(got == [('HFD', 2, 'POR', 1, 'Top 4', True)] and len(score_asks) == 1 and
+      'sportId=12&teamId=538&startDate=2027-04-10&endDate=2027-04-20' in score_asks[0] and
+      'hydrate=linescore,team' in score_asks[0], 'scores are asked for each team, today and ten days on, at its level')
 score_asks.clear()
 check(ns.scores(found, ny) == got and not score_asks, 'scores are not asked again straight away')
 ns.scores_at -= netmod.SCORES_LIVE
@@ -3496,6 +3497,232 @@ netmod.http.request = real_wx
 
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)
+
+# ---------- the other sports (ESPN scoreboards) and scoreboard mode ----------
+
+
+def espn_team(abbr, short, full, loc, name, home, score, extra=True):
+    t = {'id': '1', 'homeAway': home, 'winner': False, 'score': score,
+         'team': {'id': '15', 'abbreviation': abbr, 'displayName': full, 'shortDisplayName': short, 'name': name,
+                  'location': loc, 'color': '008e97', 'logo': 'https://a.espncdn.com/x.png',
+                  'links': [{'rel': ['clubhouse'], 'href': 'https://www.espn.com/x', 'text': 'Clubhouse'}]}}
+    if extra:
+        t['statistics'] = [{'name': 'passingYards', 'abbreviation': 'PYDS', 'displayValue': '201'}]
+        t['records'] = [{'name': 'overall', 'abbreviation': 'Any', 'summary': '9-5'}]
+        t['leaders'] = [{'name': 'passingYards', 'leaders': [{'displayValue': '12/20, 201 YDS',
+                                                               'athlete': {'displayName': 'A "Q" B\\back'}}]}]
+    return t
+
+
+def espn_game(gid, date, state, name, away, home, period=0, clock='0:00', down=None):
+    comp = {'id': gid, 'date': date, 'attendance': 0,
+            'venue': {'fullName': 'Hard Rock Stadium', 'address': {'city': 'Miami Gardens', 'state': 'FL'}},
+            'competitors': [home, away], 'notes': [],
+            'status': {'clock': 0.0, 'displayClock': clock, 'period': period,
+                       'type': {'id': '2', 'name': name, 'state': state, 'completed': state == 'post',
+                                'shortDetail': 'whatever'}},
+            'broadcasts': [{'market': 'national', 'names': ['CBS']}],
+            'odds': [{'details': 'MIA -3.5', 'overUnder': 44.5}]}
+    if down:
+        comp['situation'] = {'downDistanceText': down + ' at NYJ 30', 'shortDownDistanceText': down,
+                             'possession': '15'}
+    return {'id': gid, 'uid': 's:20~l:28~e:' + gid, 'date': date, 'name': 'x at y', 'shortName': 'X @ Y',
+            'season': {'year': 2026, 'type': 2}, 'week': {'number': 16},
+            'competitions': [comp], 'links': [{'href': 'https://www.espn.com/nfl/game'}],
+            'status': {'clock': 0.0, 'displayClock': clock, 'period': period,
+                       'type': {'id': '2', 'name': name, 'state': state, 'completed': state == 'post',
+                                'description': 'In Progress', 'detail': 'long words', 'shortDetail': 'x'}}}
+
+
+nfl_day = {'leagues': [{'id': '28', 'name': 'National Football League', 'abbreviation': 'NFL',
+                        'calendar': [{'label': 'Regular Season', 'entries': [{'label': 'Week 1'}]}]}],
+           'season': {'type': 2, 'year': 2026}, 'week': {'number': 16},
+           'events': [
+               espn_game('1', '2027-04-10T17:00Z', 'in', 'STATUS_IN_PROGRESS',
+                         espn_team('NYJ', 'Jets', 'New York Jets', 'New York', 'Jets', 'away', '10'),
+                         espn_team('MIA', 'Dolphins', 'Miami Dolphins', 'Miami', 'Dolphins', 'home', '17'),
+                         3, '5:12', '3rd & 7'),
+               espn_game('2', '2027-04-10T17:00Z', 'post', 'STATUS_FINAL',
+                         espn_team('BUF', 'Bills', 'Buffalo Bills', 'Buffalo', 'Bills', 'away', '27'),
+                         espn_team('NE', 'Patriots', 'New England Patriots', 'New England', 'Patriots', 'home', '24'),
+                         5),
+               espn_game('3', '2027-04-11T00:20Z', 'pre', 'STATUS_SCHEDULED',
+                         espn_team('CAR', 'Panthers', 'Carolina Panthers', 'Carolina', 'Panthers', 'away', '0'),
+                         espn_team('TB', 'Buccaneers', 'Tampa Bay Buccaneers', 'Tampa Bay', 'Buccaneers', 'home', '0')),
+               espn_game('4', '2027-04-10T20:25Z', 'in', 'STATUS_HALFTIME',
+                         espn_team('KC', 'Chiefs', 'Kansas City Chiefs', 'Kansas City', 'Chiefs', 'away', '14'),
+                         espn_team('LV', 'Raiders', 'Las Vegas Raiders', 'Las Vegas', 'Raiders', 'home', '3'), 2),
+               espn_game('5', '2027-04-13T00:15Z', 'pre', 'STATUS_SCHEDULED',
+                         espn_team('MIA', 'Dolphins', 'Miami Dolphins', 'Miami', 'Dolphins', 'away', '0'),
+                         espn_team('GB', 'Packers', 'Green Bay Packers', 'Green Bay', 'Packers', 'home', '0')),
+               espn_game('6', '2027-04-12T17:00Z', 'pre', 'STATUS_SCHEDULED',
+                         espn_team('JAX', 'Jaguars', 'Jacksonville Jaguars', 'Jacksonville', 'Jaguars', 'away', '0'),
+                         espn_team('HOU', 'Texans', 'Houston Texans', 'Houston', 'Texans', 'home', '0'))]}
+nfl_raw = json.dumps(nfl_day, indent=1).encode()
+for size in (1, 5, 64, 1024, len(nfl_raw)):
+    rd = logic.GameReader()
+    for k in range(0, len(nfl_raw), size):
+        rd.feed(nfl_raw[k:k + size])
+    first = rd.games[0] if rd.games else {}
+    check(rd.seen == 6 and len(rd.games) == 6 and first.get('state') == 'in' and first.get('period') == '3' and
+          first.get('displayClock') == '5:12' and first.get('down') == '3rd & 7' and
+          first.get('date') == '2027-04-10T17:00Z' and
+          sorted(t.get('abbreviation') for t in first['teams']) == ['MIA', 'NYJ'] and
+          [t.get('score') for t in first['teams']] == ['17', '10'] and
+          all(set(t) >= {'homeAway', 'score', 'abbreviation', 'shortDisplayName', 'displayName'} for t in first['teams'])
+          and rd.games[1].get('name') == 'STATUS_FINAL',
+          'the ESPN reader picks out each game\'s state, clock, teams and scores, in pieces of %d' % size)
+rd = logic.GameReader(lambda g: any(logic.team_wanted(['Dolphins'], t) for t in g['teams']))
+rd.feed(nfl_raw)
+check(rd.seen == 6 and len(rd.games) == 2, 'reading only the owner\'s teams keeps just their games in memory')
+check(logic.team_wanted(['Dolphins'], {'displayName': 'Miami Dolphins', 'name': 'Dolphins'}) and
+      logic.team_wanted(['MIA'], {'displayName': 'Miami Dolphins', 'abbreviation': 'MIA'}) and
+      logic.team_wanted(['Florida Panthers'], {'displayName': 'Florida Panthers'}) and
+      not logic.team_wanted(['Florida Panthers'], {'displayName': 'Carolina Panthers', 'name': 'Panthers'}) and
+      logic.team_wanted(['panthers'], {'displayName': 'Carolina Panthers', 'name': 'Panthers'}) and
+      not logic.team_wanted(['Miami'], {'displayName': 'Miami (OH) RedHawks', 'location': 'Miami (OH)'}) and
+      logic.team_wanted(['Florida State'], {'displayName': 'Florida State Seminoles', 'location': 'Florida State'}),
+      'a typed team matches by any name it goes by, or by every word typed')
+ny = 'America/New_York'
+today = logic.local_day(first_pitch, ny)
+games = rd.games
+rd = logic.GameReader()
+rd.feed(nfl_raw)
+now_rows, ahead = logic.sport_rows(rd.games, 'nfl', ny, ['Dolphins', 'Jaguars'], 'all', today)
+check([r[:6] for r in now_rows] == [('Jets', 10, 'Dolphins', 17, 'Q3 5:12', True),
+                                     ('Bills', 27, 'Patriots', 24, 'F/OT', False),
+                                     ('Chiefs', 14, 'Raiders', 3, 'Half', True),
+                                     ('Panthers', None, 'Buccaneers', None, '8:20PM', False)] and
+      now_rows[0][6:] == ('NFL', True, '3rd & 7') and now_rows[1][7] is False,
+      'a sport\'s games today: the quarter and clock, halftime, final in overtime, and the start time')
+check([r[:5] for r in ahead] == [('Jaguars', None, 'Texans', None, 'Mon 1:00PM')],
+      'a typed team with no game today shows its next one, with the day; one playing today does not')
+mine_rows, _ = logic.sport_rows(rd.games, 'nfl', ny, ['Dolphins'], 'mine', today)
+check([r[0] for r in mine_rows] == ['Jets'], 'my teams only lists just their games')
+hockey = dict(nfl_day['events'][0])
+check(logic.sport_row(dict(state='in', name='STATUS_IN_PROGRESS', period='2', displayClock='11:04',
+                           teams=rd.games[0]['teams']), 'nhl', ny)[4] == 'P2 11:04' and
+      logic.sport_row(dict(state='in', name='STATUS_IN_PROGRESS', period='4', displayClock='2:00',
+                           teams=rd.games[0]['teams']), 'nhl', ny)[4] == 'OT 2:00' and
+      logic.sport_row(dict(state='post', name='STATUS_FINAL', period='5', teams=rd.games[0]['teams']),
+                      'nhl', ny)[4] == 'F/OT' and
+      logic.sport_row(dict(state='in', name='STATUS_END_PERIOD', period='1', teams=rd.games[0]['teams']),
+                      'nhl', ny)[4] == 'End P1' and
+      logic.sport_row(dict(state='in', name='STATUS_IN_PROGRESS', period='2', displayClock='8:41',
+                           teams=rd.games[0]['teams']), 'cbb', ny)[4] == 'H2 8:41' and
+      logic.sport_row(dict(state='pre', name='STATUS_POSTPONED', teams=rd.games[0]['teams']), 'nfl', ny)[4] == 'Ppd'
+      and logic.sport_row(dict(teams=[]), 'nfl', ny) is None,
+      'hockey periods, overtime, the end of a period, college halves, and a postponed game read right')
+check(logic.espn_url('nfl', '2027-04-10', False) ==
+      'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20270410' and
+      logic.espn_url('cfb', '2027-04-10', True, '2027-04-13').endswith('dates=20270410-20270413&groups=80&limit=300'),
+      'each sport\'s scoreboard address, a few days ahead when looking for next games')
+# the internet side: one sport asked each time, every ten minutes, faster while a game is on
+espn_asks = []
+
+
+def espn_answer(method, url, data=None, headers=None, timeout=None):
+    espn_asks.append(url)
+    if 'football/nfl' in url:
+        return FakeResponse(200, nfl_raw)
+    if 'hockey/nhl' in url:
+        return FakeResponse(200, json.dumps({'events': []}).encode())
+    return FakeResponse(500, b'')
+
+
+netmod.http.request = espn_answer
+ne = netmod.Net()
+ne.utc_at, ne.mono_at = first_pitch - 6 * 3600, netmod.seconds()
+picks = {'nfl': 'all', 'nhl': 'mine'}
+got = ne.sports(picks, ['Dolphins'], ny)
+check(len(espn_asks) == 1 and 'football/nfl' in espn_asks[0] and 'dates=20270410-20270418' in espn_asks[0] and
+      got[0][:2] == ('Jets', 10) and 'NFL: 6 games (21 KB in ' in ne.sport_note,
+      'the first ask is the first sport turned on, looking ahead for the owner\'s teams\' next games')
+got = ne.sports(picks, ['Dolphins'], ny)
+check(len(espn_asks) == 2 and 'hockey/nhl' in espn_asks[1], 'the next ask is the next sport')
+espn_asks.clear()
+ne.sports(picks, ['Dolphins'], ny)
+check(not espn_asks, 'and not again straight away')
+ne.sport_at['nfl'] -= netmod.SCORES_LIVE
+ne.sports(picks, ['Dolphins'], ny)
+check(len(espn_asks) == 1 and espn_asks[0].endswith('dates=20270410'),
+      'with a game on, its sport is asked every minute, for today only')
+check(logic.live_mine(got) == [got[0]] and logic.live_mine([('HFD', 1, 'POR', 0, 'Top 3', True)]) and
+      not logic.live_mine([('A', 1, 'B', 0, 'Final', False)]),
+      'scoreboard mode holds only a live game of the owner\'s teams (any baseball team counts)')
+netmod.http.request = lambda *a, **k: FakeResponse(500, b'')
+ne.sport_at['nfl'] -= netmod.SCORES_LIVE
+check(ne.sports(picks, ['Dolphins'], ny)[:1] == got[:1] and 'no answer' in ne.sport_note or 'said no' in ne.sport_note,
+      'when ESPN does not answer the last scores stay, and the settings page says so')
+check(ne.sports({}, [], ny) == [] and not ne.sport_games, 'a sport turned off is dropped')
+# baseball: the next game for a team with none today, and the whole league
+nxt = {'dates': [{'games': [game(21, 'Preview', 'Scheduled', when='2027-04-12T17:10:00Z')]}]}
+rows = logic.score_rows([nxt], {538: 'HFD'}, ny, today)
+check(rows == [('HFD', None, 'POR', None, 'Mon 1:10PM', False)],
+      'a baseball team with no game today shows its next one, with the day')
+rows = logic.score_rows([twice, nxt], {538: 'HFD'}, ny, today)
+check([r[4] for r in rows] == ['Final', 'Top 2'], 'and not when it plays today')
+check(logic.game_row(dict(game(1, 'Live', 'In Progress', ar=3, hr=5, inning=7, half='Bottom'),
+                          linescore={'currentInning': 7, 'inningState': 'Bottom', 'outs': 2}), {538: 'HFD'}, ny)
+      == ('HFD', 3, 'POR', 5, 'Bot 7', True, '', True, '2 out'), 'a live baseball game carries its outs for the scoreboard')
+# settings page and saving
+pg = web.form_page([], {'zip': '32801', 'ssid': 'Home', 'sports': {'nfl': 'mine', 'cfb': 'all'},
+                        'sport_teams': ['Dolphins', '<b>'], 'mlb_league': True, 'scoreboard': True})
+check('name="mlb_league" value="on" checked' in pg and '<option value="mine" selected>My teams only' in pg and
+      '<option value="all" selected>Top games' in pg and 'name="sport_nhl"' in pg and 'name="steam6"' in pg and
+      'value="Dolphins"' in pg and 'value="&lt;b&gt;"' in pg and 'name="scoreboard" value="on" checked' in pg and
+      'ESPN' in pg, 'the Apps tab has each sport\'s choice, the teams, the whole major league and scoreboard mode')
+fields = web.join_lines({'apps_form': '1', 'sport_nfl': 'all', 'sport_nhl': 'mine', 'sport_nba': 'bogus',
+                         'steam1': 'Panthers', 'steam2': '', 'steam3': 'Florida State', 'mlb_league': 'on',
+                         'scoreboard': 'on'}, 'steam', logic.MOST_SPORT_TEAMS, 'sport_teams')
+got_sports = logic.read_sports(fields)
+check(got_sports == ({'nfl': 'all', 'nhl': 'mine'}, ['Panthers', 'Florida State'], ''),
+      'the sports part of the page reads back, and a made-up choice is ignored')
+choice, err = web.read_choice(dict(fields, ssid='Home', password='password1', zip='32801'), lambda z: (28.5, -81.4), {})
+check(not err and choice['sports'] == {'nfl': 'all', 'nhl': 'mine'} and choice['sport_teams'] ==
+      ['Panthers', 'Florida State'] and choice['mlb_league'] is True and choice['scoreboard'] is True and
+      logic.sport_picks(choice) == {'nfl': 'all', 'nhl': 'mine'} and logic.scoreboard_on(choice) and
+      logic.mlb_league(choice), 'a save keeps the sports, the teams, the whole league and scoreboard mode')
+choice, err = web.read_choice({'ssid': 'Home', 'password': 'password1', 'zip': '32801'}, lambda z: (28.5, -81.4),
+                              {'sports': {'nfl': 'all'}, 'scoreboard': True})
+check(choice['sports'] == {'nfl': 'all'} and choice['scoreboard'] is True, 'a page with no sports part keeps them')
+check(logic.sport_picks({}) == {} and not logic.scoreboard_on({}) and not logic.mlb_league({}),
+      'all of it is off until the owner turns it on')
+# the screens
+FakeI75.pushed.clear()
+s.scores(now_rows + ahead)
+s.scoreboard(now_rows[0])
+s.scoreboard(('HFD', 3, 'Jupiter Hammerheads', 12, 'Bot 7', True, '', True, '2 out'))
+check(len(FakeI75.pushed) == 3 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+      not s.g.off, 'the scores screen with other sports and the scoreboard draw inside the budget and the panels')
+sb = [c for c in FakeI75.every[-2] if c[0] == 'text']
+check(any(c[1] == 'Q3 5:12' for c in sb) and any(c[1] == '17' for c in sb) and any(c[1] == '3rd & 7' for c in sb)
+      and any(c[1] == 'NFL' for c in sb), 'the scoreboard shows the score, the quarter and clock, the down and the sport')
+check(logic.APPS[[a[0] for a in logic.APPS].index('scores')][1] == 'Game scores', 'the app is called Game scores')
+app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check('logic.live_mine(scores) if board_mode' in app_src and 'net.sports(picks, sport_names, net.zone)' in app_src
+      and 'screen.scoreboard(game)' in app_src, 'the board asks for the other sports and holds a live game in scoreboard mode')
+# speed: a college Saturday, a megabyte of answer, read in 1 KB pieces
+import time as _t
+big_day = {'events': [espn_game(str(n), '2027-04-10T17:00Z', 'pre', 'STATUS_SCHEDULED',
+                                espn_team('AAA', 'Alpha', 'Alpha Aardvarks', 'Alpha', 'Aardvarks', 'away', '0'),
+                                espn_team('BBB', 'Beta', 'Beta Bears', 'Beta', 'Bears', 'home', '0'))
+                      for n in range(800)]}
+big_raw = json.dumps(big_day).encode()
+t0 = _t.time()
+rd = logic.GameReader(lambda g: False)
+for k in range(0, len(big_raw), 1024):
+    rd.feed(big_raw[k:k + 1024])
+spent = _t.time() - t0
+check(rd.seen == 800 and not rd.games and len(rd._carry) < 2048,
+      'a %d KB answer is read with at most a piece held at once (%.2f s here)' % (len(big_raw) // 1024, spent))
+netmod.http.request = real_answer
+# the version people read
+parts = logic.RELEASE.split('.')
+man = json.load(open(os.path.join(ROOT, 'manifest.json')))
+check(len(parts) == 3 and all(p.isdigit() for p in parts) and man.get('release') == logic.RELEASE and
+      "screen.waiting('Starting', 'v' + logic.RELEASE)" in app_src and "' Board version: v' + logic.RELEASE" in app_src,
+      'the board\'s version reads like 1.2.0, at start, on the settings page and in the update list')
 
 over = [i for i, f in enumerate(FakeI75.every) if frame_amps(f) > scr.BUDGET_AMPS]
 check(len(FakeI75.every) > 50 and not over,

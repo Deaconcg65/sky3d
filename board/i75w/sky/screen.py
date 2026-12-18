@@ -866,7 +866,8 @@ class Screen:
         for i, y in spots:
             if y <= -logic.CITY_ROW or y >= HEIGHT:
                 continue
-            away, away_runs, home, home_runs, state, live = rows[i]
+            away, away_runs, home, home_runs, state, live = rows[i][:6]
+            tag = logic.row_parts(rows[i])[0]
             for name, runs, line_y in ((away, away_runs, y + 1), (home, home_runs, y + 10)):
                 self.line(name, 2, line_y, 64, WHITE)
                 if runs is not None:
@@ -874,9 +875,49 @@ class Screen:
                     self.g.set_font('bitmap8')
                     self.pen(WHITE)
                     self.g.text(t, 80 - self.g.measure_text(t, 1), line_y, -1, 1)
+            # a game not yet started has no scores, so its start ("Sat 7:10PM") may use their room too
+            room = 42 if away_runs is not None or home_runs is not None else WIDTH - 2 - 68
             self.g.set_font('bitmap8')
-            sw = min(self.g.measure_text(state, 1), 42)
-            self.line(state, WIDTH - 2 - sw, y + 6, 42, AMBER if live else GREY)
+            sw = min(self.g.measure_text(state, 1), room)
+            if tag:
+                self.g.set_font('bitmap8')
+                tw = min(self.g.measure_text(tag, 1), room)
+                self.line(tag, WIDTH - 2 - tw, y, room, GREY)
+                self.g.set_font('bitmap8')
+                sw = min(self.g.measure_text(state, 1), room)
+                self.line(state, WIDTH - 2 - sw, y + 10, room, AMBER if live else GREY)
+            else:
+                self.line(state, WIDTH - 2 - sw, y + 6, room, AMBER if live else GREY)
+        self._finish()
+
+    @budget
+    def scoreboard(self, row):
+        """One live game of the owner's teams, big, for scoreboard mode: each team with its score in large figures,
+        then the inning, quarter or period and its clock in amber, the sport, and a line such as "2 out" or
+        "3rd & 7"."""
+        away, a, home, b, state, live = row[:6]
+        tag, mine, extra = logic.row_parts(row)
+        key = ('sb', tuple(row))
+        if not self._start(key):
+            return
+        self.g.set_font('bitmap8')
+        for name, score, y in ((away, a, 3), (home, b, 23)):
+            t = '' if score is None else str(score)
+            sw = self.g.measure_text(t, 2) if t else 0
+            if t:
+                self.pen(WHITE)
+                self.g.text(t, WIDTH - 2 - sw, y, -1, 2)
+            self.line(name, 2, y, WIDTH - 8 - sw, WHITE, 2)
+            self.g.set_font('bitmap8')
+        self.pen(GREY)
+        self.g.rectangle(2, 42, WIDTH - 4, 1)
+        self.line(state, 2, 46, 80, AMBER if live else WHITE)
+        if tag:
+            self.g.set_font('bitmap8')
+            tw = min(self.g.measure_text(tag, 1), 40)
+            self.line(tag, WIDTH - 2 - tw, 46, 40, GREY)
+        if extra:
+            self.line(extra, 2, 55, WIDTH - 4, GREY)
         self._finish()
 
     # ---------- holiday scenes ----------
