@@ -1081,11 +1081,12 @@ leg = logic.leg_for(logic.route_airports(ans), dal)
 check(leg == {'codes': 'MCO-ATL', 'from': 'Orlando Intl', 'to': 'Hartsfield-Jackson', 'a': None, 'b': None},
       'a route gives the leg: its codes and the airports by short name')
 lines, under, climb = logic.card(dal, leg, 0)
-check(lines == ['DL1234', 'MCO-ATL', 'Boeing 737-800'] and under == ('Orlando Intl', 'Hartsfield-Jackson') and
-      climb == 0, 'the card: flight number, route codes and aircraft type beside the logo, the airports under it')
+check(lines == ['DL1234', 'MCO-ATL', 'Boeing 737-800'] and under == (('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson'))
+      and climb == 0, 'the card: flight number, route codes and aircraft type beside the logo, the airports under it')
 check([logic.card(dal, leg, ph)[1:] for ph in range(4)] ==
-      [(('Orlando Intl', 'Hartsfield-Jackson'), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
-       (('Delta Air Lines', '2.3 mi SW of you'), 0), (('Orlando Intl', 'Hartsfield-Jackson'), 0)],
+      [((('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
+       (('Delta Air Lines', '2.3 mi SW of you'), 0),
+       ((('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), 0)],
       'the two lines under the logo take turns: the airports, the height and speed (with the climb mark), the '
       'airline and how far away; no departed line without airport positions')
 check(logic.card(dal, leg, 1)[0] == lines, 'the three lines beside the logo stay put while the lines under it turn')
@@ -1103,7 +1104,7 @@ check(logic.card(dict(gen, type=''), None, 0)[0] == ['N172SP', 'Private', '5,000
 check(logic.card(dict(dal, alt=None), None, 0)[1][0] == 'Height not known', 'no height is said plainly')
 bare = dict(dal, track=None, speed=None, dir='')
 check([logic.card(bare, leg, ph)[1] for ph in range(3)] ==
-      [('Orlando Intl', 'Hartsfield-Jackson'), ('12,500 ft', ''), ('Delta Air Lines', '2.3 mi away')],
+      [(('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), ('12,500 ft', ''), ('Delta Air Lines', '2.3 mi away')],
       'a line with nothing to say is left blank')
 # airports with positions: the leg it is on, and departed and arriving estimates
 placed = {'_airports': [{'iata': 'MCO', 'name': 'Orlando International Airport', 'lat': 28.43, 'lon': -81.31},
@@ -1635,6 +1636,11 @@ check('DL' in texts and 'DL1234' in texts and 'MCO-ATL' in texts and 'Orlando In
       'Hartsfield-Jackson' in texts, 'a flight card draws the badge, the lines beside it and the two under it')
 check(all(c[3] >= scr.UNDER_Y[0] and c[2] < scr.LEFT for c in s.g.calls if c[0] == 'text' and
           c[1] in ('Orlando Intl', 'Hartsfield-Jackson')), 'the two lines under the logo run the full width')
+names = [c for c in s.g.calls if c[0] == 'text' and c[1] in ('Orlando Intl', 'Hartsfield-Jackson')]
+labels = [c for c in s.g.calls if c[0] == 'text' and c[1] in ('From', 'To')]
+check(len(labels) == 2 and len(names) == 2 and names[0][2] == names[1][2] > max(c[2] for c in labels) and
+      abs(labels[0][3] - names[0][3]) <= 1 and abs(labels[1][3] - names[1][3]) <= 1,
+      'the airports read From and To, the labels before the names and the two names lined up')
 check(not s.g.off, 'nothing on the flight card runs off the panels')
 check(any(c[0] == 'text' and c[1] == 'DL1234' and c[2] >= scr.LEFT for c in s.g.calls) and
       all(c[2] < scr.LEFT for c in s.g.calls if c[0] == 'text' and c[1] == 'DL'),

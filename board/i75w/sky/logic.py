@@ -730,7 +730,8 @@ def card(p, leg, phase):
     the airline when the route is not known), and the aircraft type. The two lines under them take turns, one pair
     each phase: the airports' names; departed and arriving estimates; the height (with the climb mark) and which way
     it flies how fast; the airline's full name and how far and which way it is from the board. A turn with nothing
-    to show is skipped. leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
+    to show is skipped. The airports' names come as (label, name) pairs, ("From", "Boston") and ("To", "Washington"),
+    so the card says which way the flight goes (Chris, December 18). leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
     for the height, given only on the turn that shows it."""
     a = airline_of(p)
     second = leg['codes'] if leg else (brand_name(p) if a else kind_name(p))
@@ -738,7 +739,7 @@ def card(p, leg, phase):
     lines = [flight_name(p), second, third]
     turns = []
     if leg:
-        turns.append(((leg['from'], leg['to']), 0))
+        turns.append(((('From', leg['from']), ('To', leg['to'])), 0))
         t = times_lines(p, leg)
         if t:
             turns.append((t, 0))

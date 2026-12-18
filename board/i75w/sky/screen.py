@@ -453,6 +453,16 @@ class Screen:
         width = WIDTH - x - 1
         for i, text in enumerate(lines[:3]):
             self.line(text, x, LINE_Y[i], width, colour if i == 0 else (WHITE if i == 1 else GREY))
+        labels = [t[0] for t in under[:2] if isinstance(t, tuple)]
+        if labels:
+            # a labelled pair, like From Boston / To Washington: small grey labels, the names in white, lined up
+            self.g.set_font('bitmap8')
+            at = 2 + max(self.g.measure_text(t, 1) for t in labels) + 4
+            for i, pair in enumerate(under[:2]):
+                if isinstance(pair, tuple) and pair[1]:
+                    self.line(pair[0], 2, UNDER_Y[i], at - 4, GREY)
+                    self.line(pair[1], at, UNDER_Y[i], WIDTH - at - 1, WHITE)
+            under = ('', '')
         for i, text in enumerate(under[:2]):
             w = WIDTH - 4 - (9 if (i == 0 and climb) else 0)
             self.line(text, 2, UNDER_Y[i], w, WHITE if i == 0 else GREY)
