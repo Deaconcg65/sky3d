@@ -4,6 +4,16 @@
 import json
 import math
 
+# The board's version as people read it, shown at start and on the settings page (Chris, December 18: "let's go to a
+# better versioning system"): major.minor.patch. A new app raises the middle number, a fix the last. 1.0.0 is what
+# first went to Florida (shown then as "v4"), 1.1.0 the December 18 fixes. 1.2.0 to 1.3.1 (more sports' scores, new
+# lettering for scores, scoreboard mode) needed more memory than the board has and were set aside; 1.4.0 is the lean
+# build: 1.1.0 with the weather city drop-downs, a typed spot that moves the ZIP code, the airline's name beside its
+# logo, town names for From and To, flight cards that hold their full time and clearer save errors.
+# tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
+# ever-rising signing number that people never see.)
+RELEASE = '1.4.0'
+
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
 OVERHEAD_SECONDS = 20     # an overhead flight stays on the screen at least this long (a setting: 5 to 120)
@@ -470,18 +480,28 @@ def route_text(answer):
     return '>'.join(codes)
 
 
+AIRPORT_WORDS = ('International', 'Intl', 'Airport', 'Regional', 'Rgnl', 'Municipal', 'Muni', 'County', 'Field',
+                 'Fld', 'Airfield', 'Airpark', 'Jetport')
+
+
+
+
 def airport_short(name, town=''):
-    """An airport's name short enough for a line: "San Francisco International Airport" becomes "San Francisco
-    Intl". A name still too long gives way to the town it serves."""
-    n = ' ' + _text_words(name) + ' '
-    for long_, short in ((' International ', ' Intl '), (' Airport ', ' '), (' Regional ', ' Rgnl '),
-                         (' Municipal ', ' Muni '), (' Field ', ' Fld '), (' Airfield ', ' ')):
-        n = n.replace(long_, short)
-    n = ' '.join(n.split())
+    """An airport's name for the From and To lines: the town it serves when the route service gives one ("White
+    Plains", "Vero Beach"), else its own name without words like International, Airport, Municipal or County
+    ("Westchester County Airport" becomes "Westchester"). Chris, December 18: "Westchester County" and "Vero Beach
+    Muni" ran to the edge of the panel and read awkwardly."""
     town = _text_words(town)
+    if ',' in town:
+        town = town.split(',')[0].strip()     # "Vero Beach, Florida" keeps the town
+    if 2 <= len(town) <= BOTTOM_WIDTH:
+        return town
+    words = _text_words(name).split()
+    kept = [w for w in words if w.strip('.') not in AIRPORT_WORDS]
+    n = ' '.join(kept or words)
     if len(n) > BOTTOM_WIDTH and town:
-        return town[:BOTTOM_WIDTH + 4]
-    return n[:BOTTOM_WIDTH + 4]
+        return town[:BOTTOM_WIDTH]
+    return n[:BOTTOM_WIDTH]
 
 
 def route_list(got):
@@ -734,8 +754,14 @@ def card(p, leg, phase):
     so the card says which way the flight goes (Chris, December 18). leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
     for the height, given only on the turn that shows it."""
     a = airline_of(p)
-    second = leg['codes'] if leg else (brand_name(p) if a else kind_name(p))
-    third = type_name(p['type']) if p['type'] else (height_text(p) or '')
+    type_ = type_name(p['type']) if p['type'] else ''
+    if a and leg:
+        # an airline's name always shows beside its logo (Chris, December 18: a Breeze flight showed the logo and
+        # the route but not the name); the aircraft type moves to the turns under the logo
+        second, third = leg['codes'], brand_name(p)
+    else:
+        second = leg['codes'] if leg else (brand_name(p) if a else kind_name(p))
+        third, type_ = type_ or (height_text(p) or ''), ''
     lines = [flight_name(p), second, third]
     turns = []
     if leg:
@@ -744,7 +770,7 @@ def card(p, leg, phase):
         if t:
             turns.append((t, 0))
     turns.append(((height_text(p) or 'Height not known', live_text(p)), climb_of(p)))
-    who = full_name(p) or kind_name(p)
+    who = type_ or full_name(p) or kind_name(p)   # the name is on the third line already when the type is here
     turns.append(((who, miles_text(p)), 0))
     under, climb = turns[phase % len(turns)]
     return lines, under, climb
@@ -790,6 +816,9 @@ def face_spans(data, size, face=(246, 241, 231)):
     return spans
 
 
+MIN_SCREEN = 4   # seconds any screen stays up before a flight that turns up takes the board
+
+
 class Rotation:
     """The apps take turns on the screen: the flights the owner follows that are in the air, nearby flights (one card
     each, closest first), then the weather now, the next few days, weather around the country, and the clock. An app
@@ -804,6 +833,8 @@ class Rotation:
         self.score_count = 0        # how many games the scores screen lists: more than three scroll too
         self.holiday_at = -HOLIDAY_EVERY   # when the holiday scene last played
         self.allowed = None         # the screens the owner's apps allow (allowed_kinds); None for all
+        self.plane = None           # the flight the card now showing is for, held by itself (see frame)
+        self.started = 0            # when the screen now showing went up
 
     def _plan(self, flights, followed=0, now=0, holiday=False, santa=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
@@ -825,27 +856,36 @@ class Rotation:
     def frame(self, now, flights, have=(), followed=0):
         """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
         ('forecast', 0), ('cities', 0) or ('clock', 0). have is which of weather, forecast and
-        cities have something to show (True means the weather alone); the clock always does. Each round starts with
-        the followed flights that are in the air."""
+        cities have something to show (True means the weather alone); the clock always does. followed is the list of
+        followed flights in the air (or just how many). Each round starts with the followed flights that are in the air.
+        A flight card keeps its own flight (self.plane) for its whole time, even when the nearby list changes order or
+        that flight drops out of range on the next refresh: before v1.3.1 the card went by its place in the list, so a
+        plane leaving the list cut the card short or swapped it for another one in a blink (Chris, December 18, a
+        NetJets card). No screen gives way to a flight that turns up in under MIN_SCREEN seconds."""
+        follows = followed if isinstance(followed, (list, tuple)) else None
+        if follows is not None:
+            followed = len(follows)
         if have is True:
             have = ('weather',)
         elif not have:
             have = ()
-        if not self.planned and (flights or followed) and (self.current is None or self.current[0] in IDLE):
+        if (not self.planned and (flights or followed) and
+                (self.current is None or (self.current[0] in IDLE and now - self.started >= MIN_SCREEN))):
             # flights come first (Chris, December 18): a flight that turns up mid-round doesn't wait behind the
             # weather and the clock, the round starts again with it now
             self.queue, self.current, self.until = [], None, 0
         if self.current is not None and now < self.until:
             kind, i = self.current
-            if ((kind != 'flight' or i < len(flights)) and (kind != 'follow' or i < followed)
-                    and (self.allowed is None or kind in self.allowed or kind == 'clock')):
+            if (self.allowed is None or kind in self.allowed or kind == 'clock') and \
+                    (kind not in ('flight', 'follow') or self.plane is not None):
                 return self.current
         plans = 0
         while True:
             if not self.queue:
                 plans += 1
                 if plans > 2:            # nothing the owner's apps allow has anything to show: the clock
-                    self.current, self.until = ('clock', 0), now + self.screen_seconds
+                    self.current, self.until, self.started = ('clock', 0), now + self.screen_seconds, now
+                    self.plane = None
                     return self.current
                 self.queue = self._plan(flights, followed, now, 'holiday' in have, 'santa' in have)
             kind, i, secs = self.queue.pop(0)
@@ -859,12 +899,24 @@ class Rotation:
                 continue
             if kind == 'holiday':
                 self.holiday_at = now
-            self.current, self.until = (kind, i), now + secs
+            self.plane = flights[i] if kind == 'flight' else (follows[i] if kind == 'follow' and follows else None)
+            self.current, self.until, self.started = (kind, i), now + secs, now
             return self.current
+
+    def plane_now(self, planes):
+        """The flight the card now showing is for, with the latest that the feed says of it; the last seen when the
+        feed has dropped it, so its card still runs its full time."""
+        if self.plane is None:
+            return None
+        for p in planes:
+            if p['hex'] == self.plane['hex']:
+                self.plane = p
+                break
+        return self.plane
 
     def restart(self):
         """After a flight overhead has gone, the turns start again from the top."""
-        self.queue, self.current, self.until = [], None, 0
+        self.queue, self.current, self.until, self.plane = [], None, 0, None
 
 
 # ---------- time ----------
@@ -1518,8 +1570,14 @@ def read_cities(text, zip_lookup):
     """The weather cities typed on the settings page, in order: names the board knows or five-digit ZIP codes, split
     by commas or new lines. Returns (list, error). Nothing typed means no cities screen."""
     out = []
-    for part in (text or '').replace('\n', ',').replace(';', ',').split(','):
-        part = ' '.join(part.split())
+    parts = []
+    for line in (text or '').replace(';', '\n').split('\n'):
+        bits = [' '.join(b.split()) for b in line.split(',')]
+        if len(bits) == 2 and len(bits[1]) == 2 and bits[1].isalpha():
+            parts.append(bits[0])       # one box holding a town and its state, such as Oldsmar, FL or Miami, FL
+        else:
+            parts += bits
+    for part in parts:
         if not part:
             continue
         if len(part) == 5 and part.isdigit():
@@ -1529,8 +1587,9 @@ def read_cities(text, zip_lookup):
         else:
             c = city_named(part)
             if c is None:
-                return None, ("The board doesn't know the city %s. Type a ZIP code for it instead, or pick a name "
-                              'from the list.' % escape_plain(part[:30]))
+                return None, ("Weather cities: the board doesn't know %s by name. Type its ZIP code in that box "
+                              'instead (any town works by ZIP code), or a big-city name from the list.'
+                              % escape_plain(part[:30]))
             key = c[0]
         if key not in out:
             out.append(key)
@@ -2038,6 +2097,72 @@ def address_place(data):
     return None
 
 
+def address_found(data):
+    """(latitude, longitude, ZIP code, the address as the Census Bureau matched it) for an address, or None when it
+    found no match. The ZIP code is '' when the answer gives none; the address is kept short for the settings page."""
+    spot = address_place(data)
+    if spot is None:
+        return None
+    m = data['result']['addressMatches'][0]
+    words = m.get('matchedAddress') if isinstance(m.get('matchedAddress'), str) else ''
+    comps = m.get('addressComponents') if isinstance(m.get('addressComponents'), dict) else {}
+    z = comps.get('zip') if isinstance(comps.get('zip'), str) else ''
+    if not z and words:
+        z = words.rsplit(',', 1)[-1].strip()
+    z = z if len(z) == 5 and z.isdigit() else ''
+    return spot[0], spot[1], z, ' '.join(''.join(c if 31 < ord(c) < 127 else ' ' for c in words).split())[:80]
+
+
+def place_words(config):
+    """Where the board says it is, for the settings page: "26.1224, -80.1373 (1 E Las Olas Blvd, Fort Lauderdale,
+    FL, 33301)" for a spot found from an address, the spot alone for typed numbers, or the middle of the ZIP code."""
+    lat, lon = config.get('lat'), config.get('lon')
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return ''
+    at = '%.4f, %.4f' % (lat, lon)
+    if config.get('exact'):
+        found = config.get('spot_found')
+        return at + (' (' + found + ')' if isinstance(found, str) and found else '')
+    return at + ' (the middle of ZIP code %s)' % config.get('zip', '')
+
+
+def town_of(matched):
+    """ "Palm Harbor, FL" from the Census Bureau's matched address "123 MAIN ST, PALM HARBOR, FL, 34683", or ''."""
+    parts = [p.strip() for p in (matched or '').split(',')]
+    if len(parts) >= 4 and len(parts[-2]) == 2:
+        return _capitals(parts[-3].lower()) + ', ' + parts[-2].upper()
+    return ''
+
+
+def take_address(config, found, zip_lookup):
+    """Put an address the Census Bureau found (address_found) into the settings. The address wins: one far from the
+    saved ZIP code moves the board to the address's own ZIP code (Dec 18, a Florida address typed with the
+    Connecticut ZIP code still in its box). Returns '' when it was taken, else why not, for the settings page."""
+    config.pop('look_up', None)
+    if not found:
+        config['spot_missed'] = True
+        return 'not found'
+    spot = (found[0], found[1])
+    centre = zip_lookup(config.get('zip', ''))
+    own = zip_lookup(found[2]) if found[2] and found[2] != config.get('zip') else None
+    if centre is not None and near_zip(spot, centre):
+        pass
+    elif own is not None and near_zip(spot, own):
+        config['zip_was'], config['zip'] = config.get('zip', ''), found[2]
+        config['moved_to'] = (town_of(found[3]) + ' ' + found[2]).strip()
+    elif centre is None and own is None and found[2] == config.get('zip'):
+        pass
+    else:
+        config['spot_missed'] = True     # far from the ZIP code, with no ZIP code of its own: keep the ZIP's middle
+        return 'no zip'
+    config['lat'], config['lon'], config['exact'] = found[0], found[1], True
+    config['spot_found'] = found[3]
+    config.pop('spot_missed', None)
+    return ''
+
+
+
+
 def near_zip(spot, centre, most=SPOT_MILES):
     """Whether an exact spot is close enough to the ZIP code's centre to be the same place."""
     return miles_between(spot[0], spot[1], centre[0], centre[1]) <= most
@@ -2058,6 +2183,28 @@ def zip_record(rec):
 def _signed24(b):
     v = int.from_bytes(b, 'big')
     return v - 0x1000000 if v & 0x800000 else v
+
+
+def nearest_zip(f, size, lat, lon):
+    """The five-digit ZIP code whose middle is nearest a spot, from the open table file, read a piece at a time; ''
+    when the table is empty. Used when latitude and longitude are typed far from the saved ZIP code."""
+    k = math.cos(math.radians(lat))
+    best, best_d = '', None
+    f.seek(0)
+    left = size - size % ZIP_RECORD
+    while left > 0:
+        chunk = f.read(min(left, ZIP_RECORD * 256))
+        if not chunk:
+            break
+        left -= len(chunk)
+        for i in range(0, len(chunk) - ZIP_RECORD + 1, ZIP_RECORD):
+            z, la, lo = zip_record(chunk[i:i + ZIP_RECORD])
+            d = (la - lat) ** 2 + ((lo - lon) * k) ** 2
+            if best_d is None or d < best_d:
+                best, best_d = '%05d' % z, d
+    return best
+
+
 
 
 def find_zip(f, size, zipcode):

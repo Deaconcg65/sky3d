@@ -9,10 +9,35 @@ import time
 
 import machine
 
-from sky import logic, store, updater, web
-from sky.screen import Screen, WHITE, GREY, AMBER
+from interstate75 import Interstate75
 
-VERSION = '4'
+
+def early_panels(path='/panel.txt'):
+    """The panels' driver, made before anything else: it needs two blocks of 32 KB in one piece each, and once the
+    board has read its program the memory is broken up too much to find them (Chris, December 18: version 1.3.1 would
+    not start, MemoryError allocating 32768 bytes). Reads /panel.txt the way sky/screen.py's panel_settings does."""
+    try:
+        with open(path) as f:
+            words = f.read().lower().split()
+    except (OSError, ValueError):
+        words = []
+    chip = words[0] if words and words[0] in ('generic', 'fm6126a') else 'generic'
+    order = words[1] if len(words) > 1 and words[1] in ('rgb', 'rbg', 'grb', 'gbr', 'brg', 'bgr') else 'rgb'
+    return Interstate75(display=Interstate75.DISPLAY_INTERSTATE75_128X64,
+                        panel_type=Interstate75.PANEL_FM6126A if chip == 'fm6126a' else Interstate75.PANEL_GENERIC,
+                        color_order=getattr(Interstate75, 'COLOR_ORDER_' + order.upper()))
+
+
+gc.collect()
+panels = early_panels()
+gc.collect()
+from sky import logic   # noqa: E402  (after the panels: see early_panels)
+gc.collect()
+from sky import store, updater, web   # noqa: E402
+gc.collect()
+from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
+gc.collect()
+
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer
@@ -63,10 +88,10 @@ def wrap(text, width=20, most=3):
     return lines[:most]
 
 
-screen = Screen()
+screen = Screen(panels)
 screen.led(0, 0, 0)
 setup_asked = screen.button('A')
-screen.waiting('Starting', 'v' + VERSION)
+screen.waiting('Starting', 'v' + logic.RELEASE)
 config = store.load_config()
 screen.wipes = logic.wipes_on(config)
 flip = logic.flip_on(config)           # the flip clock in place of the plain one
@@ -109,14 +134,8 @@ if isinstance(config.get('look_up'), str):
     # an address typed on the settings page: look it up once, now the board is on the internet
     screen.waiting('Finding', 'your address')
     found = net.find_address(config['look_up'])
-    centre = store.zip_place(config.get('zip', ''))
     if found is not None:
-        if found and (centre is None or logic.near_zip(found, centre)):
-            config['lat'], config['lon'], config['exact'] = found[0], found[1], True
-            config.pop('spot_missed', None)
-        else:
-            config['spot_missed'] = True     # no match, or not near the ZIP: keep the ZIP's middle
-        config.pop('look_up', None)
+        logic.take_address(config, found, store.zip_place)    # an address in another ZIP code moves the board there
         try:
             store.save_config(config)
         except OSError:
@@ -196,6 +215,9 @@ code_ready = False      # the startup code has been shown
 pages_seen = web.pages_shown   # phones that had opened the settings page, last time the board looked (web.pages_shown)
 
 
+web.find_address, web.zip_nearest = net.find_address, store.zip_nearest   # a typed spot is checked as it is saved
+
+
 def serve_settings():
     """Answer the phones asking for the settings page, if any are (a few connections at most each time). A save is
     kept and the board restarts with it. Called each time round and before each ask of the internet, so a phone is
@@ -205,8 +227,10 @@ def serve_settings():
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''
     web.city_status = logic.city_words(places, cities, net.city_notes)
+    web.city_names = {p['key']: p['name'] for p in places if p.get('name') and p['name'] != p['key']}
     web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
-        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '')
+        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '') + \
+        ' Board version: v' + logic.RELEASE + '.'
     choice = None
     for _ in range(4):
         choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()), 2)
@@ -368,8 +392,8 @@ while True:
                 have.append('holiday')
                 if scene == 'christmas' and logic.santa_time(utc, net.zone):
                     have.append('santa')
-            kind, i = turns.frame(now, shown, have, len(far))
-            p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
+            kind, i = turns.frame(now, shown, have, far)
+            p = turns.plane_now(planes + far) if kind in ('flight', 'follow') else None
             view_is((kind, p['hex']) if p else (kind, i))
             if p:
                 lines, under, climb = logic.card(p, net.leg(p) if routes_on else None, phase)

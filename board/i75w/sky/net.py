@@ -446,12 +446,12 @@ class Net:
         return self.score_rows
 
     def find_address(self, text):
-        """(latitude, longitude) for a street address from the US Census Bureau, False when it found no match, or None
-        when it did not answer."""
+        """(latitude, longitude, ZIP code, matched address) for a street address from the US Census Bureau
+        (logic.address_found), False when it found no match, or None when it did not answer."""
         data = self.get_json(logic.address_url(text), timeout=12)
         if data is None:
             return None
-        return logic.address_place(data) or False
+        return logic.address_found(data) or False
 
     # ---------- weather ----------
 

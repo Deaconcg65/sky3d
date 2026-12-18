@@ -153,9 +153,9 @@ check([f for f, t in seen[:4]] == [('weather', 0), ('cities', 0), ('clock', 0), 
 check(logic.city_seconds(3, 8) == 8 and logic.city_seconds(0, 8) == 8, 'three cities or fewer show for the usual time')
 r = logic.Rotation(card_seconds=5, screen_seconds=5)
 r.city_count = 10
-early = [r.frame(t, [], ('weather', 'cities')) for t in range(0, 8)]
-mid = r.frame(8, two[:1], ('weather', 'cities'))
-after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(9, 30)]
+early = [r.frame(t, [], ('weather', 'cities')) for t in range(0, 9)]
+mid = r.frame(9, two[:1], ('weather', 'cities'))
+after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(10, 30)]
 check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('flight', 0) and
       ('cities', 0) in after and after.count(('flight', 0)) < 6,
       'a flight that turns up mid-round takes the screen at once, then the round goes on')
@@ -174,7 +174,16 @@ check(r2.frame(0, [], False) == ('clock', 0), 'with no flights and no weather th
 r3 = logic.Rotation(card_seconds=6)
 r3.frame(0, two, True)
 r3.frame(6, two, True)
-check(r3.frame(7, two[:1], True) != ('flight', 1), 'a flight that has gone is skipped at once')
+check(r3.frame(7, two[:1], True) == ('flight', 1) and r3.plane_now(two[:1])['hex'] == two[1]['hex'] and
+      r3.frame(11, [two[1]], True) == ('flight', 1),
+      'a flight card keeps its own flight for its whole time, even when the list changes under it (NetJets blink)')
+r3 = logic.Rotation(card_seconds=6)
+r3.frame(0, two, True)
+check(r3.frame(6, two[:1], True) == ('weather', 0), 'a planned flight that has gone is skipped at once')
+r4 = logic.Rotation(card_seconds=5, screen_seconds=8)
+r4.frame(0, [], True)
+check(r4.frame(2, two[:1], True) == ('weather', 0) and r4.frame(4, two[:1], True) == ('flight', 0),
+      'a flight that turns up waits until the screen showing has been up a few seconds')
 r4 = logic.Rotation(card_seconds=1, screen_seconds=1, credit_seconds=1)
 kinds = [r4.frame(t, [], True)[0] for t in range(200)]
 check('credit' not in kinds, 'the board shows no credit screen (the credits are on the settings page)')
@@ -874,13 +883,23 @@ check(web.read_choice(dict(form_ok, spot='Main St'), lookup)[0] is None, 'an add
 pg = web.form_page([], old_found)
 check('name="spot"' in pg and '28.5501, -81.3702' in pg and '12 Main St, Orlando FL' in pg,
       'the settings page shows the exact spot box and the spot in use')
-check('name="city1" maxlength="40" autocomplete="off" placeholder="Atlanta, or a ZIP code" value="New York"' in pg and
-      'name="city2"' in pg and 'value="Chicago"' in pg and 'name="city10"' in pg and 'name="city11"' not in pg and
-      'Washington DC' in pg and pg.index('name="city1"') > pg.index('class="pane p4"'),
-      'the Apps tab has a box for each weather city, the ten by default filled in, and the names it knows')
-check('Type a ZIP for any town (Key West, FL = 33040), or a big-city name like Miami.' in pg and
-      pg.index('Type a ZIP for any town') > pg.index('name="city10"'),
-      'a one-line ZIP hint sits right under the weather city boxes')
+check('<select class="cs" name="city1" aria-label="City 1"><option value="">None</option><option selected>New York'
+      '</option><option value="zip">Other: type a ZIP code</option></select>' in pg and
+      'name="city2"' in pg and '<option selected>Chicago</option>' in pg and 'name="city10"' in pg and
+      'name="city11"' not in pg and 'Washington DC' in pg and pg.index('name="city1"') > pg.index('class="pane p4"'),
+      'the Apps tab has a drop-down for each weather city, the ten by default picked, and the names it knows')
+check('Pick a big city, or pick Other and type the ZIP code of any town' in pg and
+      pg.index('Pick a big city') > pg.index('name="city10"') and pg.count('<script>') >= 1 and
+      len(pg) < 20000, 'a one-line hint sits right under them, and the city list goes in once, for the page\'s script')
+web.city_names = {'34677': 'Oldsmar'}
+pg2 = web.form_page([], dict(old_found, cities=['Miami', '34677']), '', True)
+check('<option value="zip" selected>Other: type a ZIP code</option></select><input name="cityzip2" inputmode="numeric"'
+      in pg2 and 'value="34677"' in pg2 and '<span class="zn">Oldsmar</span>' in pg2,
+      'a saved ZIP code shows as Other, with its box and the town the Weather Service names for it')
+web.city_names = {}
+_zf = web.zip_slots({'city1': 'Miami', 'city2': 'zip', 'cityzip2': '34677', 'city3': '', 'cityzip3': '99999'})
+check(_zf['city1'] == 'Miami' and _zf['city2'] == '34677' and _zf['city3'] == '',
+      'a city picked as Other takes the ZIP code typed beside it; a ZIP left in a box set to None is ignored')
 fields = web.join_lines({'city1': 'Atlanta', 'city2': '', 'city3': '06896', 't': 'x'}, 'city', 10, 'cities')
 check(fields['cities'].split('\n')[:3] == ['Atlanta', '', '06896'] and
       logic.read_cities(fields['cities'], lambda z: (1, 2))[0] == ['Atlanta', '06896'] and
@@ -1078,15 +1097,20 @@ dal = dict(plane(flight='DAL1234', t='B738'), alt=12500, speed=251, miles=2.34, 
 ans = {'_airports': [{'iata': 'MCO', 'location': 'Orlando', 'name': 'Orlando International Airport'},
                      {'iata': 'ATL', 'location': 'Atlanta', 'name': 'Hartsfield-Jackson'}]}
 leg = logic.leg_for(logic.route_airports(ans), dal)
-check(leg == {'codes': 'MCO-ATL', 'from': 'Orlando Intl', 'to': 'Hartsfield-Jackson', 'a': None, 'b': None},
-      'a route gives the leg: its codes and the airports by short name')
+check(leg == {'codes': 'MCO-ATL', 'from': 'Orlando', 'to': 'Atlanta', 'a': None, 'b': None},
+      'a route gives the leg: its codes and the towns the airports serve')
 lines, under, climb = logic.card(dal, leg, 0)
-check(lines == ['DL1234', 'MCO-ATL', 'Boeing 737-800'] and under == (('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson'))
-      and climb == 0, 'the card: flight number, route codes and aircraft type beside the logo, the airports under it')
+check(lines == ['DL1234', 'MCO-ATL', 'Delta'] and under == (('From', 'Orlando'), ('To', 'Atlanta'))
+      and climb == 0, 'the card: flight number, route codes and the airline beside the logo, the airports under it')
+mxy = dict(plane(flight='MXY284', t=''), alt=6000, miles=3.1, dir='N')
+check(logic.card(mxy, leg, 0)[0] == ['MX284', 'MCO-ATL', 'Breeze'] and
+      ('Breeze Airways', '3.1 mi N of you') in [logic.card(mxy, leg, ph)[1] for ph in range(3)],
+      'a Breeze flight with a route names Breeze beside its logo, and Breeze Airways under it')
+check(all(a[1] for a in logic.AIRLINES.values()), 'every airline with a logo has a name to show')
 check([logic.card(dal, leg, ph)[1:] for ph in range(4)] ==
-      [((('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
-       (('Delta Air Lines', '2.3 mi SW of you'), 0),
-       ((('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), 0)],
+      [((('From', 'Orlando'), ('To', 'Atlanta')), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
+       (('Boeing 737-800', '2.3 mi SW of you'), 0),
+       ((('From', 'Orlando'), ('To', 'Atlanta')), 0)],
       'the two lines under the logo take turns: the airports, the height and speed (with the climb mark), the '
       'airline and how far away; no departed line without airport positions')
 check(logic.card(dal, leg, 1)[0] == lines, 'the three lines beside the logo stay put while the lines under it turn')
@@ -1104,7 +1128,7 @@ check(logic.card(dict(gen, type=''), None, 0)[0] == ['N172SP', 'Private', '5,000
 check(logic.card(dict(dal, alt=None), None, 0)[1][0] == 'Height not known', 'no height is said plainly')
 bare = dict(dal, track=None, speed=None, dir='')
 check([logic.card(bare, leg, ph)[1] for ph in range(3)] ==
-      [(('From', 'Orlando Intl'), ('To', 'Hartsfield-Jackson')), ('12,500 ft', ''), ('Delta Air Lines', '2.3 mi away')],
+      [(('From', 'Orlando'), ('To', 'Atlanta')), ('12,500 ft', ''), ('Boeing 737-800', '2.3 mi away')],
       'a line with nothing to say is left blank')
 # airports with positions: the leg it is on, and departed and arriving estimates
 placed = {'_airports': [{'iata': 'MCO', 'name': 'Orlando International Airport', 'lat': 28.43, 'lon': -81.31},
@@ -1135,7 +1159,10 @@ check(logic.route_airports({'_airports': [{'iata': 'MCO', 'lat': 'x', 'lon': 200
       and logic.route_airports(None) == [] and logic.route_airports({'_airports': [{'iata': 'MCO'}, {'iata': 'MCO'}]})
       == [] and logic.route_airports({'plausible': False, '_airports': ans['_airports']}) == [],
       'bad positions are dropped; no route for nothing, a loop, or one the service doubts')
-check(logic.airport_short('San Francisco International Airport') == 'San Francisco Intl' and
+check(logic.airport_short('Westchester County Airport') == 'Westchester' and
+      logic.airport_short('Vero Beach Municipal Airport', 'Vero Beach') == 'Vero Beach' and
+      logic.airport_short('Westchester County', 'White Plains, New York') == 'White Plains' and
+      logic.airport_short('San Francisco International Airport') == 'San Francisco' and
       logic.airport_short('Dallas/Fort Worth International Airport', 'Dallas-Fort Worth') == 'Dallas-Fort Worth' and
       logic.airport_short('<b>Bad\nName</b>') == '<b>Bad Name</b>'[:24], 'airport names made short')
 check(logic.full_name(dict(dal, flight='SWA12')) == 'Southwest Airlines' and logic.full_name(gen) == '',
@@ -1627,16 +1654,20 @@ with tempfile.TemporaryDirectory() as d:
           'the board drives the panels the way the panel test saved')
     scr.PANEL_FILE = real_file
     scr.panel_settings.__defaults__ = (real_file,)
+_app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check(_app_src.index('panels = early_panels()') < _app_src.index('from sky import logic') and
+      'screen = Screen(panels)' in _app_src and 'from sky' not in _app_src[:_app_src.index('panels = early_panels()')],
+      'the board makes the panels first, before reading its program, so their 32 KB buffers are found in one piece')
 check(not updater.safe_path('panel.txt') or 'panel.txt' not in json.load(open(os.path.join(ROOT, 'manifest.json')))['files'],
       'panel.txt is never in the update list')
 s = scr.Screen()
 s.flight(logic.badge_of(dal), *logic.card(dal, leg, 0)[:2], 0, logic.colour_of(dal))
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
-check('DL' in texts and 'DL1234' in texts and 'MCO-ATL' in texts and 'Orlando Intl' in texts and
-      'Hartsfield-Jackson' in texts, 'a flight card draws the badge, the lines beside it and the two under it')
+check('DL' in texts and 'DL1234' in texts and 'MCO-ATL' in texts and 'Orlando' in texts and
+      'Atlanta' in texts, 'a flight card draws the badge, the lines beside it and the two under it')
 check(all(c[3] >= scr.UNDER_Y[0] and c[2] < scr.LEFT for c in s.g.calls if c[0] == 'text' and
-          c[1] in ('Orlando Intl', 'Hartsfield-Jackson')), 'the two lines under the logo run the full width')
-names = [c for c in s.g.calls if c[0] == 'text' and c[1] in ('Orlando Intl', 'Hartsfield-Jackson')]
+          c[1] in ('Orlando', 'Atlanta')), 'the two lines under the logo run the full width')
+names = [c for c in s.g.calls if c[0] == 'text' and c[1] in ('Orlando', 'Atlanta')]
 labels = [c for c in s.g.calls if c[0] == 'text' and c[1] in ('From', 'To')]
 check(len(labels) == 2 and len(names) == 2 and names[0][2] == names[1][2] > max(c[2] for c in labels) and
       abs(labels[0][3] - names[0][3]) <= 1 and abs(labels[1][3] - names[1][3]) <= 1,
@@ -3280,7 +3311,7 @@ class PretendRadio(Radio):
         return ('192.168.1.23', '255.255.255.0', '192.168.1.1', '192.168.1.1')
 
 
-def run_app(steps, config, presses=(), phones=()):
+def run_app(steps, config, presses=(), phones=(), lookup=None):
     """Run sky/app.py for a number of loop steps of a second each on a pretend board; returns (texts drawn, saved
     settings, how it ended)."""
     clock = [1_000_000.0]
@@ -3311,7 +3342,7 @@ def run_app(steps, config, presses=(), phones=()):
     sys.modules['machine'] = types.SimpleNamespace(reset=reset)
     sys.modules['network'].WLAN = PretendRadio
     real_load, real_save, real_zip = store.load_config, store.save_config, store.zip_place
-    store.zip_place = lookup
+    store.zip_place = lookup or globals()["lookup"]
     real_trial, real_check, real_worked = updater.update_on_trial, updater.check, updater.update_worked
     store.load_config, store.save_config = (lambda: dict(config)), saved.append
     updater.update_on_trial, updater.check, updater.update_worked = (lambda: False), (lambda: False), (lambda: None)
@@ -3488,7 +3519,93 @@ census = {'result': {'addressMatches': []}}
 texts, saved, how = run_app(10, dict(cfg, spot='12 Nowhere Rd', look_up='12 Nowhere Rd'))
 check(saved and saved[0]['lat'] == 28.54 and saved[0]['spot_missed'] and 'look_up' not in saved[0],
       'an address the Census Bureau cannot find keeps the ZIP\'s middle, and the page says so')
-check("couldn't find that address" in web.form_page([], saved[0]), 'the settings page says the address was not found')
+check('could not find that address' in web.form_page([], saved[0]) and '28.5400, -81.3800 (the middle of ZIP code 32801)'
+      in web.form_page([], saved[0]), 'the settings page says the address was not found, and where the board is')
+# Dec 18: a Florida address typed with the Connecticut ZIP code still in its box: the board stayed in Connecticut
+census = {'result': {'addressMatches': [{'coordinates': {'x': -80.1373, 'y': 26.1224},
+                                          'matchedAddress': '1 E LAS OLAS BLVD, FORT LAUDERDALE, FL, 33301',
+                                          'addressComponents': {'zip': '33301'}}]}}
+_zips = {'06896': (41.30, -73.38), '33301': (26.12, -80.14), '32801': (28.54, -81.38)}
+texts, saved, how = run_app(10, dict(cfg, zip='06896', lat=41.30, lon=-73.38, spot='1 E Las Olas Blvd, Fort Lauderdale FL',
+                                     look_up='1 E Las Olas Blvd, Fort Lauderdale FL'), lookup=_zips.get)
+check(saved and saved[0]['zip'] == '33301' and saved[0]['lat'] == 26.1224 and saved[0]['exact'] and
+      saved[0]['zip_was'] == '06896' and not saved[0].get('spot_missed'),
+      'an address in another ZIP code moves the board there, ZIP code and all')
+_page = web.form_page([], saved[0]) if saved else ''
+check('26.1224, -80.1373 (1 E LAS OLAS BLVD, FORT LAUDERDALE, FL, 33301)' in _page and
+      'Moved to Fort Lauderdale, FL 33301 to match the address.' in _page and 'value="33301"' in _page,
+      'the settings page shows the spot that took, the address it matched and the new ZIP code')
+_keep, _ = web.read_choice({'ssid': 'Home', 'password': 'savedpass1', 'zip': '33301',
+                           'spot': '1 E Las Olas Blvd, Fort Lauderdale FL'}, _zips.get, saved[0] if saved else {})
+check(_keep and _keep['exact'] and _keep['lat'] == 26.1224 and 'look_up' not in _keep and
+      _keep.get('spot_found', '').startswith('1 E LAS OLAS'), 'saving again keeps the spot without looking it up again')
+_c = {'zip': '06896', 'lat': 41.3, 'lon': -73.38}
+logic.take_address(_c, (26.1224, -80.1373, '', 'SOMEWHERE'), _zips.get)
+check(_c.get('spot_missed') and _c['lat'] == 41.3 and _c['zip'] == '06896',
+      'a far address with no ZIP code of its own is not taken: the page asks to check it')
+_c = {'zip': '06896', 'lat': 41.3, 'lon': -73.38}
+logic.take_address(_c, (41.2900, -73.3700, '06896', '12 MAIN ST, REDDING, CT, 06896'), _zips.get)
+check(_c['exact'] and _c['zip'] == '06896' and 'zip_was' not in _c and logic.place_words(_c) ==
+      '41.2900, -73.3700 (12 MAIN ST, REDDING, CT, 06896)', 'an address near its ZIP code is taken as before')
+# Dec 18: "Changed weather list to include oldsmar, fl and it won't save and restart"
+_ok, _e = web.read_choice({'ssid': 'Home', 'password': 'password1', 'zip': '32801', 'cities': 'Miami, FL\nAtlanta'},
+                          lookup, {})
+check(_ok and _ok['cities'] == ['Miami', 'Atlanta'], 'a known city typed with its state, like Miami, FL, is taken')
+_f = {'t': 'tok', 'ssid': 'Home', 'password': 'password1', 'zip': '32801', 'apps_form': '1', 'city1': 'Oldsmar, FL'}
+web.join_lines(_f, 'city', logic.MOST_CITIES, 'cities')
+_ok, _e = web.read_choice(_f, lookup, {})
+check(_ok is None and "doesn't know Oldsmar by name" in _e and 'ZIP code' in _e and web.error_tab == 't4',
+      'a town the board does not know is refused with a reason naming it and asking for its ZIP code')
+_p = web.form_page([], {}, _e, True, 'tok', _f, web.error_tab)
+check('id="t4" checked' in _p and _p.count('Oldsmar by name') == 2 and 'value="Oldsmar, FL"' in _p,
+      'the page opens on the Apps tab, with the reason at the top and again over the weather cities')
+_real_form = web.form_page
+web.form_page = lambda *a, **k: (_ for _ in ()).throw(MemoryError())
+_body = 't=%s&ssid=Home&password=password1&zip=32801&apps_form=1&city1=zip&cityzip1=Oldsmar%%2C+FL' % TOKEN
+_sent, _ch = ask(('POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n%s'
+                  % (len(_body), _body)).encode(), home=True, hosts=web.home_hosts('192.168.1.5'))
+check(_ch is None and 'Not saved' in _sent and 'Oldsmar' in _sent,
+      'short of memory for the whole page, the phone still hears why nothing was saved')
+web.form_page = _real_form
+# the save itself: a typed spot wins over the ZIP code in the box (Dec 18: "the app doesn't care about the address")
+_form = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '06896'}
+web.zip_nearest = lambda la, lo: '34684' if abs(la - 28.07) < 0.2 else ''
+_z2 = dict(_zips, **{'34684': (28.08, -82.72)})
+_c, _e = web.read_choice(dict(_form, spot='28.069372,-82.701016'), _z2.get, {})
+check(not _e and _c['zip'] == '34684' and _c['lat'] == 28.069372 and _c['exact'] and _c['zip_was'] == '06896' and
+      'Moved to ZIP 34684 to match the latitude and longitude.' in web.spot_note(_c),
+      'latitude and longitude far from the ZIP code move the board to the nearest ZIP code, and the page says so')
+_c, _e = web.read_choice(dict(_form, spot='48.1, -122.1'), _z2.get, {})
+check(_c is None and 'no ZIP code is near it' in _e, 'numbers near no ZIP code the board knows are refused, in red')
+web.zip_nearest = None
+_c, _e = web.read_choice(dict(_form, spot='28.069372,-82.701016'), _z2.get, {})
+check(_c is None and 'more than 50 miles' in _e, 'without the ZIP table the old check stands')
+_asked = []
+web.find_address = lambda t: (_asked.append(t), (28.0701, -82.7002, '34683', '123 MAIN ST, PALM HARBOR, FL, 34683'))[1]
+_z3 = dict(_z2, **{'34683': (28.07, -82.73)})
+_c, _e = web.read_choice(dict(_form, spot='123 Main St, Palm Harbor FL'), _z3.get, {})
+check(_asked and not _e and _c['zip'] == '34683' and _c['lat'] == 28.0701 and 'look_up' not in _c and
+      web.spot_note(_c).startswith('Moved to Palm Harbor, FL 34683 to match the address. The board is at 28.0701'),
+      'on the home network an address is looked up as it is saved, and the board moves to its ZIP code')
+check('Moved to Palm Harbor, FL 34683' in web.done_page('Home', True, False, web.spot_note(_c)),
+      'the Saved page says where the board is now')
+web.find_address = lambda t: False
+_c, _e = web.read_choice(dict(_form, spot='1 Nowhere Rd, Nothing FL'), _z3.get, {})
+check(_c is None and "couldn't find that address" in _e, 'an address it cannot find is shown in red and nothing is saved')
+web.find_address = lambda t: (26.1, -80.1, '', 'SOMEWHERE')
+_c, _e = web.read_choice(dict(_form, spot='1 Somewhere Rd, FL'), _z3.get, {})
+check(_c is None and 'Type the ZIP code where the address is' in _e, 'a far address with no ZIP code asks for the ZIP')
+web.find_address = lambda t: None
+_c, _e = web.read_choice(dict(_form, spot='1 Somewhere Rd, FL'), _z3.get, {})
+check(not _e and _c['look_up'] == '1 Somewhere Rd, FL', 'with no answer the address is looked up at the next start')
+web.find_address = None
+import sky.store as _store
+check(_store.zip_nearest(28.069372, -82.701016) in ('34683', '34684') or not os.path.exists(_store.ZIPS),
+      'the ZIP table finds Palm Harbor for its numbers')
+check(logic.address_found({'result': {'addressMatches': [{'coordinates': {'x': -81.37, 'y': 28.55},
+                                                           'matchedAddress': '12 MAIN ST, ORLANDO, FL, 32801'}]}})
+      == (28.55, -81.37, '32801', '12 MAIN ST, ORLANDO, FL, 32801') and logic.address_found({}) is None,
+      'the Census answer also gives the ZIP code and the address it matched')
 netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(OSError('offline'))
 texts, saved, how = run_app(5, dict(cfg, look_up='12 Main St, Orlando FL'))
 check(not saved and how == 'steps done', 'with no answer the board carries on and tries again at the next start')
@@ -3496,6 +3613,13 @@ netmod.http.request = real_wx
 
 for m in ('requests', 'network', 'machine', 'interstate75'):
     sys.modules.pop(m, None)
+
+# the version people read
+parts = logic.RELEASE.split('.')
+man = json.load(open(os.path.join(ROOT, 'manifest.json')))
+check(len(parts) == 3 and all(p.isdigit() for p in parts) and man.get('release') == logic.RELEASE and
+      "screen.waiting('Starting', 'v' + logic.RELEASE)" in app_src and "' Board version: v' + logic.RELEASE" in app_src,
+      'the board\'s version reads like 1.2.0, at start, on the settings page and in the update list')
 
 over = [i for i, f in enumerate(FakeI75.every) if frame_amps(f) > scr.BUDGET_AMPS]
 check(len(FakeI75.every) > 50 and not over,

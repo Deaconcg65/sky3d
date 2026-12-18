@@ -147,6 +147,7 @@ def run(screen, old, why='', heading="Couldn't join Wi-Fi", lines=None, retry_af
                 time.sleep(2)
                 machine.reset()
             quiet_from = time.time()     # a phone is on it: give it another full wait
+        web.zip_nearest = store.zip_nearest
         choice = web.serve_one(server, networks, old, store.zip_place, token)
         if choice is None:
             time.sleep(0.05)
