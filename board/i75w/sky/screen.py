@@ -101,6 +101,9 @@ SHOWS_BEHIND = (0x000000, 0x16304f, 0xff7a45, 0xc4562e)   # puppy colours the ba
 # The clock's smooth lettering (tools/board_clockfont.py, from the Inter typeface): big digits for the time, small
 # letters for the date and AM or PM. Without the files the clock uses the panel's own blocky font.
 CLOCK_BIG, CLOCK_SMALL = 'clock_big.bin', 'clock_small.bin'
+# Capitals and digits in the same lettering, 12 lights tall, for scoreboard mode's team names and scores. Read only while
+# a scoreboard is drawn and not kept, so it takes no memory the rest of the time.
+CLOCK_MID = 'clock_mid.bin'
 CLOCK_TOP = 10            # where the time's digits start
 # The flip clock (an Apps tab choice): grey cards with a dark hinge across the middle, the falling half a shade lighter.
 FLIP_CARD, FLIP_FLAP, FLIP_HINGE = 0x22262c, 0x343a42, 0x000000
@@ -491,9 +494,13 @@ class Screen:
 
     # ---------- smooth lettering ----------
 
-    def _font(self, name):
+    def _font(self, name, keep=True):
         """(height, {character: (width, advance, start in the data)}, data) for one of the clock's lettering files,
-        or None when it is missing or does not read right."""
+        or None when it is missing or does not read right. keep False reads it without keeping it."""
+        if not keep and name not in self.fonts:
+            font = self._font(name)
+            del self.fonts[name]
+            return font
         if name not in self.fonts:
             font = None
             try:
@@ -519,6 +526,16 @@ class Screen:
             if g:
                 w += g[0] if i == len(text) - 1 else g[1]
         return w
+
+    def soft_has(self, font, text):
+        """True when the lettering has every letter of text (a name with a letter it lacks uses the panel's font)."""
+        return bool(font) and all(ch in font[1] for ch in text)
+
+    def soft_fit(self, font, text, width):
+        """text, cut short until it fits in width."""
+        while text and self.soft_width(font, text) > width:
+            text = text[:-1].rstrip()
+        return text
 
     def soft_text(self, font, text, x, y, colour, rows=None):
         """Words in smooth lettering: each light at its own brightness, so the edges are soft rather than stepped.
@@ -779,7 +796,10 @@ class Screen:
             return
         if info.get('kind'):
             self.icon(info['kind'], 3, 3, 28)
-        if info.get('temp') is not None:
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        if info.get('temp') is not None and big and small:
+            self._big_temp(big, small, info['temp'], 1 if town else 5)
+        elif info.get('temp') is not None:
             t = '%dF' % info['temp']
             self.g.set_font('bitmap8')
             scale = 3 if self.g.measure_text(t, 3) <= WIDTH - 40 else 2
@@ -789,10 +809,29 @@ class Screen:
         if town:                                  # the town under the temperature, such as Redding, CT
             self.g.set_font('bitmap8')
             tw = min(self.g.measure_text(town, 1), WIDTH - 38)
-            self.line(town, 36 + (WIDTH - 38 - tw) // 2, 27, WIDTH - 38, GREY)
-        self.line(info.get('words', ''), 2, 38 if town else 36, WIDTH - 4, WHITE)
+            self.line(town, 36 + (WIDTH - 38 - tw) // 2, 29, WIDTH - 38, GREY)
+        self.line(info.get('words', ''), 2, 40 if town else 36, WIDTH - 4, WHITE)
         self.line(hl, 2, 52, WIDTH - 4, GREY)
         self._finish()
+
+    def _big_temp(self, big, small, temp, y):
+        """The temperature in the clock's big digits, centred right of the picture, with an F half their height
+        raised beside them, level with their tops. Below zero, a minus bar goes in front."""
+        f = self._font(CLOCK_MID, keep=False)
+        if not self.soft_has(f, 'F'):
+            f = small
+        small = f
+        digits = str(abs(temp))
+        dw = self.soft_width(big, digits)
+        minus = 9 if temp < 0 else 0
+        fw = self.soft_width(small, 'F')
+        w = minus + dw + 3 + fw
+        x = 36 + (WIDTH - 38 - w) // 2
+        if minus:
+            self.pen(WHITE)
+            self.g.rectangle(x, y + big[0] // 2 - 1, 7, 3)
+        self.soft_text(big, digits, x + minus, y, WHITE)
+        self.soft_text(small, 'F', x + minus + dw + 3, y + 1, WHITE)
 
     @budget
     def forecast(self, days):
@@ -850,74 +889,98 @@ class Screen:
                 self.line(words, 22, y + 11, WIDTH - 24, GREY)
         self._finish()
 
+    def _say(self, font, text, x, y, width, colour, right=False):
+        """One line of words in smooth lettering, cut to width, against x or, with right, ending at x. Without the
+        lettering, or for a word with a letter it lacks, the panel's own font (placed as the old screens placed it,
+        one light lower)."""
+        if self.soft_has(font, text):
+            text = self.soft_fit(font, text, width)
+            self.soft_text(font, text, x - self.soft_width(font, text) if right else x, y, colour)
+            return
+        self.g.set_font('bitmap8')
+        w = min(self.g.measure_text(text, 1), width)
+        self.line(text, x - w if right else x, y + 1, width, colour)
+
+    def _wide(self, font, text):
+        """How wide text is in the lettering, or in the panel's font when the lettering lacks a letter of it."""
+        if self.soft_has(font, text):
+            return self.soft_width(font, text)
+        self.g.set_font('bitmap8')
+        return self.g.measure_text(text, 1)
+
     @budget
     def scores(self, rows, offset=0):
-        """The owner's baseball games today, three to the screen like the weather cities: the visiting team over the
-        home team, each with its runs, and the inning, start time or Final beside them (amber while it is being
-        played). With more than three, offset (logic.city_scroll) is how far the list has scrolled up."""
+        """The owner's games today, three to the screen like the weather cities: the visiting team over the home
+        team, each with its score, and the inning, quarter, start time or Final beside them (amber while it is being
+        played), with the sport over it. All in the clock's lettering. With more than three, offset
+        (logic.city_scroll) is how far the list has scrolled up."""
         key = ('s', tuple(rows), offset)
         if not self._start(key):
             return
+        small = self._font(CLOCK_SMALL)
         n = len(rows)
         spots = [(i, 1 + i * logic.CITY_ROW - offset) for i in range(n)]
         if n > logic.CITIES_SHOWN:
             spots += [(i, y + n * logic.CITY_ROW) for i, y in spots]
-        self.g.set_font('bitmap8')
         for i, y in spots:
             if y <= -logic.CITY_ROW or y >= HEIGHT:
                 continue
             away, away_runs, home, home_runs, state, live = rows[i][:6]
             tag = logic.row_parts(rows[i])[0]
-            for name, runs, line_y in ((away, away_runs, y + 1), (home, home_runs, y + 10)):
-                self.line(name, 2, line_y, 64, WHITE)
+            played = away_runs is not None or home_runs is not None
+            # the state ("P2 11:04") takes the right side, the scores end just left of it, and the names get the rest;
+            # a game not yet started has no scores, so its start ("Mon 1:00PM") may use their room too
+            room = 46 if played else min(68, self._wide(small, state) + 2)
+            right = WIDTH - 6 - room
+            runs_w = max(self._wide(small, str(r)) for r in (away_runs, home_runs)) if played else 0
+            for name, runs, line_y in ((away, away_runs, y - 1), (home, home_runs, y + 9)):
+                self._say(small, name, 2, line_y, right - runs_w - (4 if played else 0) - 2, WHITE)
                 if runs is not None:
-                    t = str(runs)
-                    self.g.set_font('bitmap8')
-                    self.pen(WHITE)
-                    self.g.text(t, 80 - self.g.measure_text(t, 1), line_y, -1, 1)
-            # a game not yet started has no scores, so its start ("Sat 7:10PM") may use their room too
-            room = 42 if away_runs is not None or home_runs is not None else WIDTH - 2 - 68
-            self.g.set_font('bitmap8')
-            sw = min(self.g.measure_text(state, 1), room)
+                    self._say(small, str(runs), right, line_y, 20, WHITE, right=True)
             if tag:
-                self.g.set_font('bitmap8')
-                tw = min(self.g.measure_text(tag, 1), room)
-                self.line(tag, WIDTH - 2 - tw, y, room, GREY)
-                self.g.set_font('bitmap8')
-                sw = min(self.g.measure_text(state, 1), room)
-                self.line(state, WIDTH - 2 - sw, y + 10, room, AMBER if live else GREY)
+                self._say(small, tag, WIDTH - 2, y - 1, room, GREY, right=True)
+                self._say(small, state, WIDTH - 2, y + 9, room, AMBER if live else GREY, right=True)
             else:
-                self.line(state, WIDTH - 2 - sw, y + 6, room, AMBER if live else GREY)
+                self._say(small, state, WIDTH - 2, y + 4, room, AMBER if live else GREY, right=True)
         self._finish()
 
     @budget
     def scoreboard(self, row):
-        """One live game of the owner's teams, big, for scoreboard mode: each team with its score in large figures,
-        then the inning, quarter or period and its clock in amber, the sport, and a line such as "2 out" or
-        "3rd & 7"."""
+        """One live game of the owner's teams, big, for scoreboard mode: each team's name in capitals with its score
+        in large figures, all in the clock's lettering, then the inning, quarter or period and its clock in amber,
+        the sport, and a line such as "2 out" or "3rd & 7"."""
         away, a, home, b, state, live = row[:6]
         tag, mine, extra = logic.row_parts(row)
         key = ('sb', tuple(row))
         if not self._start(key):
             return
-        self.g.set_font('bitmap8')
+        mid, small = self._font(CLOCK_MID, keep=False), self._font(CLOCK_SMALL)
         for name, score, y in ((away, a, 3), (home, b, 23)):
             t = '' if score is None else str(score)
+            if self.soft_has(mid, t) and self.soft_has(small, name):
+                sw = self.soft_width(mid, t) if t else 0
+                if t:
+                    self.soft_text(mid, t, WIDTH - 2 - sw, y, WHITE)
+                big = name.upper()
+                if self.soft_has(mid, big) and self.soft_width(mid, big) <= WIDTH - 10 - sw:
+                    self.soft_text(mid, big, 2, y, WHITE)
+                else:           # a long name such as Buccaneers: the smaller letters, in the middle of its row
+                    self._say(small, name, 2, y + 2, WIDTH - 10 - sw, WHITE)
+                continue
+            self.g.set_font('bitmap8')
             sw = self.g.measure_text(t, 2) if t else 0
             if t:
                 self.pen(WHITE)
                 self.g.text(t, WIDTH - 2 - sw, y, -1, 2)
             self.line(name, 2, y, WIDTH - 8 - sw, WHITE, 2)
-            self.g.set_font('bitmap8')
+        mid = None
         self.pen(GREY)
         self.g.rectangle(2, 42, WIDTH - 4, 1)
-        self.line(state, 2, 46, 80, AMBER if live else WHITE)
+        self._say(small, state, 2, 44, 80, AMBER if live else WHITE)
         if tag:
-            self.g.set_font('bitmap8')
-            tw = min(self.g.measure_text(tag, 1), 40)
-            self.line(tag, WIDTH - 2 - tw, 46, 40, GREY)
+            self._say(small, tag, WIDTH - 2, 44, 40, GREY, right=True)
         if extra:
-            self.line(extra, 2, 55, WIDTH - 4, GREY)
+            self._say(small, extra, 2, 53, WIDTH - 4, GREY)
         self._finish()
 
     # ---------- holiday scenes ----------

@@ -6,10 +6,11 @@ import math
 
 # The board's version as people read it, shown at start and on the settings page (Chris, December 18: "let's go to a
 # better versioning system"): major.minor.patch. 1.0.0 is what first went to Florida (shown then as "v4"), 1.1.0
-# the December 18 fixes, 1.2.0 the other sports' scores. A new app raises the middle number, a fix the last.
+# the December 18 fixes, 1.2.0 the other sports' scores, 1.3.0 the clock's lettering for temperatures and scores
+# and a typed spot that moves the ZIP code. A new app raises the middle number, a fix the last.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.2.0'
+RELEASE = '1.3.0'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -2425,6 +2426,70 @@ def address_place(data):
     return None
 
 
+def address_found(data):
+    """(latitude, longitude, ZIP code, the address as the Census Bureau matched it) for an address, or None when it
+    found no match. The ZIP code is '' when the answer gives none; the address is kept short for the settings page."""
+    spot = address_place(data)
+    if spot is None:
+        return None
+    m = data['result']['addressMatches'][0]
+    words = m.get('matchedAddress') if isinstance(m.get('matchedAddress'), str) else ''
+    comps = m.get('addressComponents') if isinstance(m.get('addressComponents'), dict) else {}
+    z = comps.get('zip') if isinstance(comps.get('zip'), str) else ''
+    if not z and words:
+        z = words.rsplit(',', 1)[-1].strip()
+    z = z if len(z) == 5 and z.isdigit() else ''
+    return spot[0], spot[1], z, ' '.join(''.join(c if 31 < ord(c) < 127 else ' ' for c in words).split())[:80]
+
+
+def place_words(config):
+    """Where the board says it is, for the settings page: "26.1224, -80.1373 (1 E Las Olas Blvd, Fort Lauderdale,
+    FL, 33301)" for a spot found from an address, the spot alone for typed numbers, or the middle of the ZIP code."""
+    lat, lon = config.get('lat'), config.get('lon')
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return ''
+    at = '%.4f, %.4f' % (lat, lon)
+    if config.get('exact'):
+        found = config.get('spot_found')
+        return at + (' (' + found + ')' if isinstance(found, str) and found else '')
+    return at + ' (the middle of ZIP code %s)' % config.get('zip', '')
+
+
+def town_of(matched):
+    """ "Palm Harbor, FL" from the Census Bureau's matched address "123 MAIN ST, PALM HARBOR, FL, 34683", or ''."""
+    parts = [p.strip() for p in (matched or '').split(',')]
+    if len(parts) >= 4 and len(parts[-2]) == 2:
+        return _capitals(parts[-3].lower()) + ', ' + parts[-2].upper()
+    return ''
+
+
+def take_address(config, found, zip_lookup):
+    """Put an address the Census Bureau found (address_found) into the settings. The address wins: one far from the
+    saved ZIP code moves the board to the address's own ZIP code (Dec 18, a Florida address typed with the
+    Connecticut ZIP code still in its box). Returns '' when it was taken, else why not, for the settings page."""
+    config.pop('look_up', None)
+    if not found:
+        config['spot_missed'] = True
+        return 'not found'
+    spot = (found[0], found[1])
+    centre = zip_lookup(config.get('zip', ''))
+    own = zip_lookup(found[2]) if found[2] and found[2] != config.get('zip') else None
+    if centre is not None and near_zip(spot, centre):
+        pass
+    elif own is not None and near_zip(spot, own):
+        config['zip_was'], config['zip'] = config.get('zip', ''), found[2]
+        config['moved_to'] = (town_of(found[3]) + ' ' + found[2]).strip()
+    elif centre is None and own is None and found[2] == config.get('zip'):
+        pass
+    else:
+        config['spot_missed'] = True     # far from the ZIP code, with no ZIP code of its own: keep the ZIP's middle
+        return 'no zip'
+    config['lat'], config['lon'], config['exact'] = found[0], found[1], True
+    config['spot_found'] = found[3]
+    config.pop('spot_missed', None)
+    return ''
+
+
 def near_zip(spot, centre, most=SPOT_MILES):
     """Whether an exact spot is close enough to the ZIP code's centre to be the same place."""
     return miles_between(spot[0], spot[1], centre[0], centre[1]) <= most
@@ -2445,6 +2510,26 @@ def zip_record(rec):
 def _signed24(b):
     v = int.from_bytes(b, 'big')
     return v - 0x1000000 if v & 0x800000 else v
+
+
+def nearest_zip(f, size, lat, lon):
+    """The five-digit ZIP code whose middle is nearest a spot, from the open table file, read a piece at a time; ''
+    when the table is empty. Used when latitude and longitude are typed far from the saved ZIP code."""
+    k = math.cos(math.radians(lat))
+    best, best_d = '', None
+    f.seek(0)
+    left = size - size % ZIP_RECORD
+    while left > 0:
+        chunk = f.read(min(left, ZIP_RECORD * 256))
+        if not chunk:
+            break
+        left -= len(chunk)
+        for i in range(0, len(chunk) - ZIP_RECORD + 1, ZIP_RECORD):
+            z, la, lo = zip_record(chunk[i:i + ZIP_RECORD])
+            d = (la - lat) ** 2 + ((lo - lon) * k) ** 2
+            if best_d is None or d < best_d:
+                best, best_d = '%05d' % z, d
+    return best
 
 
 def find_zip(f, size, zipcode):

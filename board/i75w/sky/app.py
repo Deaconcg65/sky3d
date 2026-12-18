@@ -108,14 +108,8 @@ if isinstance(config.get('look_up'), str):
     # an address typed on the settings page: look it up once, now the board is on the internet
     screen.waiting('Finding', 'your address')
     found = net.find_address(config['look_up'])
-    centre = store.zip_place(config.get('zip', ''))
     if found is not None:
-        if found and (centre is None or logic.near_zip(found, centre)):
-            config['lat'], config['lon'], config['exact'] = found[0], found[1], True
-            config.pop('spot_missed', None)
-        else:
-            config['spot_missed'] = True     # no match, or not near the ZIP: keep the ZIP's middle
-        config.pop('look_up', None)
+        logic.take_address(config, found, store.zip_place)    # an address in another ZIP code moves the board there
         try:
             store.save_config(config)
         except OSError:
@@ -198,6 +192,9 @@ trial_open = updater.update_on_trial()
 address_until = code_until = 0
 code_ready = False      # the startup code has been shown
 pages_seen = web.pages_shown   # phones that had opened the settings page, last time the board looked (web.pages_shown)
+
+
+web.find_address, web.zip_nearest = net.find_address, store.zip_nearest   # a typed spot is checked as it is saved
 
 
 def serve_settings():

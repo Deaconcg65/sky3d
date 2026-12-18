@@ -1,5 +1,6 @@
-"""Makes the clock's smooth lettering for the board: brand/clock_big.bin (the time's digits) and brand/clock_small.bin
-(the date, AM and PM, drawn crisp: each light fully on or off), from the Inter typeface (SIL Open Font License 1.1, https://rsms.me/inter/), drawn soft-edged
+"""Makes the clock's smooth lettering for the board: brand/clock_big.bin (the time's digits, also the weather's
+temperature), brand/clock_small.bin (the date, AM and PM, and the game scores list, drawn crisp: each light fully on
+or off) and brand/clock_mid.bin (capitals and digits for scoreboard mode, crisp too), from the Inter typeface (SIL Open Font License 1.1, https://rsms.me/inter/), drawn soft-edged
 at the panel's own size so the clock reads smooth rather than blocky.
 
 Run: python3 -I tools/board_clockfont.py [path to Inter fonts]  (needs Pillow)
@@ -17,7 +18,8 @@ FONTS = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/opentype/inter'
 
 BIG = ('InterDisplay-SemiBold.otf', 26, '0123456789:')     # digits 26 lights tall
 CRISP = 7      # a small letter's light is on where the letter covers about half of it or more (levels 0 to 15)
-SMALL = ('Inter-SemiBold.otf', 8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.:-!\'')   # capitals 8 tall
+MID = ('Inter-SemiBold.otf', 12, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 &.\'-')   # capitals 12 tall
+SMALL = ('Inter-SemiBold.otf', 8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,.:-!\'/&')   # capitals 8 tall
 
 
 def font_for(name, cap):
@@ -57,7 +59,7 @@ def glyphs(name, cap, chars, tabular=False, crisp=False):
             pic = Image.new('L', (cell, height), 0)
             pic.paste(img, ((cell - w) // 2, 0))
             img, w, adv = pic, cell, cell + 2
-        elif tabular:
+        elif tabular and tabular != 'digits':
             adv = w + 2
         else:
             adv = max(int(round(f.getlength(ch))) - left, w + 1)
@@ -78,8 +80,9 @@ def write(path, height, items):
 
 
 def main():
-    for (name, cap, chars), file, tab in ((BIG, 'clock_big.bin', True), (SMALL, 'clock_small.bin', False)):
-        h, items = glyphs(name, cap, chars, tab, crisp=file == 'clock_small.bin')
+    for (name, cap, chars), file, tab in ((BIG, 'clock_big.bin', True), (SMALL, 'clock_small.bin', False),
+                                          (MID, 'clock_mid.bin', 'digits')):
+        h, items = glyphs(name, cap, chars, tab, crisp=file != 'clock_big.bin')
         n = write(os.path.join(OUT, file), h, items)
         print('%s: %d letters, %d lights tall, %d bytes' % (file, len(items), h, n))
 

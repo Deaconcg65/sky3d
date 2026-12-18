@@ -59,6 +59,15 @@ def zip_place(zipcode):
         return None
 
 
+def zip_nearest(lat, lon):
+    try:
+        size = os.stat(ZIPS)[6]
+        with open(ZIPS, 'rb') as f:
+            return logic.nearest_zip(f, size, lat, lon)
+    except OSError:
+        return ''
+
+
 def remove(path):
     try:
         os.remove(path)

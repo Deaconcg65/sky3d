@@ -3281,7 +3281,7 @@ class PretendRadio(Radio):
         return ('192.168.1.23', '255.255.255.0', '192.168.1.1', '192.168.1.1')
 
 
-def run_app(steps, config, presses=(), phones=()):
+def run_app(steps, config, presses=(), phones=(), lookup=None):
     """Run sky/app.py for a number of loop steps of a second each on a pretend board; returns (texts drawn, saved
     settings, how it ended)."""
     clock = [1_000_000.0]
@@ -3312,7 +3312,7 @@ def run_app(steps, config, presses=(), phones=()):
     sys.modules['machine'] = types.SimpleNamespace(reset=reset)
     sys.modules['network'].WLAN = PretendRadio
     real_load, real_save, real_zip = store.load_config, store.save_config, store.zip_place
-    store.zip_place = lookup
+    store.zip_place = lookup or globals()["lookup"]
     real_trial, real_check, real_worked = updater.update_on_trial, updater.check, updater.update_worked
     store.load_config, store.save_config = (lambda: dict(config)), saved.append
     updater.update_on_trial, updater.check, updater.update_worked = (lambda: False), (lambda: False), (lambda: None)
@@ -3489,7 +3489,73 @@ census = {'result': {'addressMatches': []}}
 texts, saved, how = run_app(10, dict(cfg, spot='12 Nowhere Rd', look_up='12 Nowhere Rd'))
 check(saved and saved[0]['lat'] == 28.54 and saved[0]['spot_missed'] and 'look_up' not in saved[0],
       'an address the Census Bureau cannot find keeps the ZIP\'s middle, and the page says so')
-check("couldn't find that address" in web.form_page([], saved[0]), 'the settings page says the address was not found')
+check('could not find that address' in web.form_page([], saved[0]) and '28.5400, -81.3800 (the middle of ZIP code 32801)'
+      in web.form_page([], saved[0]), 'the settings page says the address was not found, and where the board is')
+# Dec 18: a Florida address typed with the Connecticut ZIP code still in its box: the board stayed in Connecticut
+census = {'result': {'addressMatches': [{'coordinates': {'x': -80.1373, 'y': 26.1224},
+                                          'matchedAddress': '1 E LAS OLAS BLVD, FORT LAUDERDALE, FL, 33301',
+                                          'addressComponents': {'zip': '33301'}}]}}
+_zips = {'06896': (41.30, -73.38), '33301': (26.12, -80.14), '32801': (28.54, -81.38)}
+texts, saved, how = run_app(10, dict(cfg, zip='06896', lat=41.30, lon=-73.38, spot='1 E Las Olas Blvd, Fort Lauderdale FL',
+                                     look_up='1 E Las Olas Blvd, Fort Lauderdale FL'), lookup=_zips.get)
+check(saved and saved[0]['zip'] == '33301' and saved[0]['lat'] == 26.1224 and saved[0]['exact'] and
+      saved[0]['zip_was'] == '06896' and not saved[0].get('spot_missed'),
+      'an address in another ZIP code moves the board there, ZIP code and all')
+_page = web.form_page([], saved[0]) if saved else ''
+check('26.1224, -80.1373 (1 E LAS OLAS BLVD, FORT LAUDERDALE, FL, 33301)' in _page and
+      'Moved to Fort Lauderdale, FL 33301 to match the address.' in _page and 'value="33301"' in _page,
+      'the settings page shows the spot that took, the address it matched and the new ZIP code')
+_keep, _ = web.read_choice({'ssid': 'Home', 'password': 'savedpass1', 'zip': '33301',
+                           'spot': '1 E Las Olas Blvd, Fort Lauderdale FL'}, _zips.get, saved[0] if saved else {})
+check(_keep and _keep['exact'] and _keep['lat'] == 26.1224 and 'look_up' not in _keep and
+      _keep.get('spot_found', '').startswith('1 E LAS OLAS'), 'saving again keeps the spot without looking it up again')
+_c = {'zip': '06896', 'lat': 41.3, 'lon': -73.38}
+logic.take_address(_c, (26.1224, -80.1373, '', 'SOMEWHERE'), _zips.get)
+check(_c.get('spot_missed') and _c['lat'] == 41.3 and _c['zip'] == '06896',
+      'a far address with no ZIP code of its own is not taken: the page asks to check it')
+_c = {'zip': '06896', 'lat': 41.3, 'lon': -73.38}
+logic.take_address(_c, (41.2900, -73.3700, '06896', '12 MAIN ST, REDDING, CT, 06896'), _zips.get)
+check(_c['exact'] and _c['zip'] == '06896' and 'zip_was' not in _c and logic.place_words(_c) ==
+      '41.2900, -73.3700 (12 MAIN ST, REDDING, CT, 06896)', 'an address near its ZIP code is taken as before')
+# the save itself: a typed spot wins over the ZIP code in the box (Dec 18: "the app doesn't care about the address")
+_form = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '06896'}
+web.zip_nearest = lambda la, lo: '34684' if abs(la - 28.07) < 0.2 else ''
+_z2 = dict(_zips, **{'34684': (28.08, -82.72)})
+_c, _e = web.read_choice(dict(_form, spot='28.069372,-82.701016'), _z2.get, {})
+check(not _e and _c['zip'] == '34684' and _c['lat'] == 28.069372 and _c['exact'] and _c['zip_was'] == '06896' and
+      'Moved to ZIP 34684 to match the latitude and longitude.' in web.spot_note(_c),
+      'latitude and longitude far from the ZIP code move the board to the nearest ZIP code, and the page says so')
+_c, _e = web.read_choice(dict(_form, spot='48.1, -122.1'), _z2.get, {})
+check(_c is None and 'no ZIP code is near it' in _e, 'numbers near no ZIP code the board knows are refused, in red')
+web.zip_nearest = None
+_c, _e = web.read_choice(dict(_form, spot='28.069372,-82.701016'), _z2.get, {})
+check(_c is None and 'more than 50 miles' in _e, 'without the ZIP table the old check stands')
+_asked = []
+web.find_address = lambda t: (_asked.append(t), (28.0701, -82.7002, '34683', '123 MAIN ST, PALM HARBOR, FL, 34683'))[1]
+_z3 = dict(_z2, **{'34683': (28.07, -82.73)})
+_c, _e = web.read_choice(dict(_form, spot='123 Main St, Palm Harbor FL'), _z3.get, {})
+check(_asked and not _e and _c['zip'] == '34683' and _c['lat'] == 28.0701 and 'look_up' not in _c and
+      web.spot_note(_c).startswith('Moved to Palm Harbor, FL 34683 to match the address. The board is at 28.0701'),
+      'on the home network an address is looked up as it is saved, and the board moves to its ZIP code')
+check('Moved to Palm Harbor, FL 34683' in web.done_page('Home', True, False, web.spot_note(_c)),
+      'the Saved page says where the board is now')
+web.find_address = lambda t: False
+_c, _e = web.read_choice(dict(_form, spot='1 Nowhere Rd, Nothing FL'), _z3.get, {})
+check(_c is None and "couldn't find that address" in _e, 'an address it cannot find is shown in red and nothing is saved')
+web.find_address = lambda t: (26.1, -80.1, '', 'SOMEWHERE')
+_c, _e = web.read_choice(dict(_form, spot='1 Somewhere Rd, FL'), _z3.get, {})
+check(_c is None and 'Type the ZIP code where the address is' in _e, 'a far address with no ZIP code asks for the ZIP')
+web.find_address = lambda t: None
+_c, _e = web.read_choice(dict(_form, spot='1 Somewhere Rd, FL'), _z3.get, {})
+check(not _e and _c['look_up'] == '1 Somewhere Rd, FL', 'with no answer the address is looked up at the next start')
+web.find_address = None
+import sky.store as _store
+check(_store.zip_nearest(28.069372, -82.701016) in ('34683', '34684') or not os.path.exists(_store.ZIPS),
+      'the ZIP table finds Palm Harbor for its numbers')
+check(logic.address_found({'result': {'addressMatches': [{'coordinates': {'x': -81.37, 'y': 28.55},
+                                                           'matchedAddress': '12 MAIN ST, ORLANDO, FL, 32801'}]}})
+      == (28.55, -81.37, '32801', '12 MAIN ST, ORLANDO, FL, 32801') and logic.address_found({}) is None,
+      'the Census answer also gives the ZIP code and the address it matched')
 netmod.http.request = lambda *a, **k: (_ for _ in ()).throw(OSError('offline'))
 texts, saved, how = run_app(5, dict(cfg, look_up='12 Main St, Orlando FL'))
 check(not saved and how == 'steps done', 'with no answer the board carries on and tries again at the next start')
@@ -3702,6 +3768,58 @@ check(logic.APPS[[a[0] for a in logic.APPS].index('scores')][1] == 'Game scores'
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
 check('logic.live_mine(scores) if board_mode' in app_src and 'net.sports(picks, sport_names, net.zone)' in app_src
       and 'screen.scoreboard(game)' in app_src, 'the board asks for the other sports and holds a live game in scoreboard mode')
+# the clock's lettering for the temperature and the scores (Dec 18: "the number font looks too jagged, let's use the
+# clock font and the F is way too big"; "Same number fonts for sports names and scores")
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+s.fonts, s.shown = {}, None
+_mid = s._font(scr.CLOCK_MID, keep=False)
+check(_mid and scr.CLOCK_MID not in s.fonts and all(ch in _mid[1] for ch in 'ABCXYZ0123456789&') and
+      all(_mid[2][st + k] in (0, 15) for ch, (w, adv, st) in _mid[1].items() for k in range(w * _mid[0])),
+      'the scoreboard lettering has capitals and digits, crisp, and is read without being kept in memory')
+check(s.soft_width(_mid, '10') == s.soft_width(_mid, '88'), 'its digits are all one width, so a score does not jiggle')
+s.g.off = []
+FakeI75.pushed.clear()
+s.weather_now({'kind': 'sun', 'temp': 41, 'words': 'Clear', 'high': 44, 'low': 25, 'town': 'Redding Center, CT'})
+_calls = FakeI75.every[-1]
+_texts = [c[1] for c in _calls if c[0] == 'text']
+_big = s._font(scr.CLOCK_BIG)
+check('41F' not in _texts and '41' not in _texts and len([c for c in _calls if c[0] == 'rect']) > 100 and
+      'Redding Center, CT' in _texts and not s.g.off and frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'the temperature is drawn in the clock\'s big digits, on the panels and inside the budget')
+_rects = [c for c in _calls if c[0] == 'rect']
+_digits_top = min(c[2] for c in _rects if c[1] >= 36)
+_mf = s._font(scr.CLOCK_MID, keep=False)
+_x0 = 36 + (scr.WIDTH - 38 - (s.soft_width(_big, '41') + 3 + s.soft_width(_mf, 'F'))) // 2
+_f = [c for c in _rects if c[1] >= _x0 + s.soft_width(_big, '41') + 3]
+check(_f and max(c[2] + c[4] for c in _f) - min(c[2] for c in _f) <= _big[0] // 2 + 1 and
+      min(c[2] for c in _f) <= _digits_top + 2, 'the F is about half as tall as the digits and sits up by their tops')
+s.shown = None
+s.weather_now({'kind': 'snow', 'temp': -7, 'words': 'Light Snow', 'high': 2, 'low': -11, 'town': 'Redding Center, CT'})
+check(any(c[0] == 'rect' and c[3:5] == (7, 3) for c in FakeI75.every[-1]) and not s.g.off,
+      'below zero a minus bar goes in front of the digits')
+s.shown = None
+s.scores(now_rows + ahead)
+_texts = [c for c in FakeI75.every[-1] if c[0] == 'text']
+check(not _texts and not s.g.off and frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'the game scores list is all in the clock\'s lettering, on the panels, inside the budget')
+s.shown = None
+s.scoreboard(now_rows[0])
+check(not [c for c in FakeI75.every[-1] if c[0] == 'text'] and scr.CLOCK_MID not in s.fonts and not s.g.off and
+      frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'scoreboard mode draws names and scores in the clock\'s lettering and lets the big letters go afterwards')
+s.shown = None
+s.scoreboard(('Buccaneers', 21, 'Falcons', 14, 'Final', False, 'NFL', True, ''))
+check(not [c for c in FakeI75.every[-1] if c[0] == 'text'] and not s.g.off,
+      'a name too long for the big capitals uses the smaller letters, still on the panels')
+s.shown = None
+s.scoreboard(('Montréal', 2, 'Senators', 1, 'P3 4:00', True, 'NHL', True, ''))
+check(any(c[0] == 'text' and c[1] == 'Montréal' for c in FakeI75.every[-1]) and not s.g.off,
+      'a name with a letter the lettering lacks falls back to the panel\'s own font')
+scr.BRAND_DIR = real_brand
+s.fonts, s.shown = {}, None
+check('brand/clock_mid.bin' in json.load(open(os.path.join(ROOT, 'manifest.json')))['files'] or
+      'brand/clock_mid.bin' in open(os.path.join(ROOT, 'manifest.json')).read(),
+      'the Wi-Fi update list carries the scoreboard lettering')
 # speed: a college Saturday, a megabyte of answer, read in 1 KB pieces
 import time as _t
 big_day = {'events': [espn_game(str(n), '2027-04-10T17:00Z', 'pre', 'STATUS_SCHEDULED',

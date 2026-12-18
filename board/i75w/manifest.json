@@ -5,9 +5,13 @@
    "sha": "6e73a1151f5f313a49b208fe264494541722db18bc19a0e5e2fed6d45341ae95",
    "size": 5911
   },
+  "brand/clock_mid.bin": {
+   "sha": "31c701e65775ca37ee3f4df1a27880e5942115f1775f566de4d5817286a58d13",
+   "size": 5571
+  },
   "brand/clock_small.bin": {
-   "sha": "47028d4897aa82d2b506d6ea935f7e73870881e81351b31ed486e46cf2db70b6",
-   "size": 5057
+   "sha": "648479b3979d3a7f0390555f0aadddf0b13623764b2eb2d88d03dbb7dbef5189",
+   "size": 5195
   },
   "brand/icon.bin": {
    "sha": "46b1fcbd03d3ac07137714de24c35ea775b3c13284de0d712f9824eaae750455",
@@ -22,36 +26,36 @@
    "size": 0
   },
   "sky/app.py": {
-   "sha": "eb8dd24b5173527f64d7308b4fcca6d7da0d007cd35b7f8b536c471e6bb4851a",
-   "size": 21135
+   "sha": "37585c7e099d0db1ad8f6a96ab535ea930e02d51d8415231b368cf767d228dab",
+   "size": 20966
   },
   "sky/http.py": {
    "sha": "51df53b70f6cde31b45cec8596db96f93f791500e9cb53cc990aab923b9a6119",
    "size": 7977
   },
   "sky/logic.py": {
-   "sha": "d6da1b7189f38fc2922eeeea3c979b4a9443f728d5eb172179d468baa5206bd2",
-   "size": 114917
+   "sha": "4088601494dda6f7dcdfe5458d7cf2553edccc135586f3b9dc055d114b974d73",
+   "size": 119011
   },
   "sky/net.py": {
-   "sha": "944bcd89674c2ac7171e987f978b3209f37ea9b241b25026a1ed6093f56b1b58",
-   "size": 34158
+   "sha": "c1a170bc294143a002bc373d885ceaee5cebdb10f8a93e5f36f4428d8807079c",
+   "size": 34207
   },
   "sky/screen.py": {
-   "sha": "aa2b5b9e7f6cdf779b3b3d6637fea08865239672e83de586874a6a10163b112d",
-   "size": 72255
+   "sha": "9f42169e4766bc7933b88d7b1d6314c16d3d5a75baf2673d4fb97d6181d8c900",
+   "size": 75860
   },
   "sky/setup.py": {
-   "sha": "2612eb215b62ebb91d94ad76f0cd3329f2c7aa9bd9aadef96ed2e4ca7a23fdd7",
-   "size": 6315
+   "sha": "8fd8891aa666a47467ea86322ce5a4628553afba3cc13bb65359cf0e8a1e6a67",
+   "size": 6359
   },
   "sky/store.py": {
-   "sha": "c18083cdde8a7a971de2677178664608d74e39ce9fd33d8858aff0787c2b3572",
-   "size": 1845
+   "sha": "33aad313a19196d7d2d8b32735e6c8f172396350f00824a516ed2392192eb024",
+   "size": 2045
   },
   "sky/web.py": {
-   "sha": "51a2f98cb1e07f7412ff29f59aeaf457fbfc1384350f6c25cdfb71700576032f",
-   "size": 46328
+   "sha": "0fb805cb1eb9e1e3bdffbde2a73000c50a383e7f75ca2719de9f57d00d21bd87",
+   "size": 48605
   },
   "sky/wipe.py": {
    "sha": "d21c18f779b10440d1a20040708404c051c7e4ea1a223e22acc3dd4fd0a33077",
@@ -62,6 +66,6 @@
    "size": 304119
   }
  },
- "release": "1.2.0",
+ "release": "1.3.0",
  "version": 1797248742
 }

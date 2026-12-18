@@ -111,18 +111,31 @@ def _wipes(value):
     return _onoff('wipes', 'Changing screens', value, 'Slides and wipes', 'Plain swap')
 
 
+# Set by the board: find_address looks a street address up with the Census Bureau while the phone waits (on the home
+# network, where the board has the internet), and zip_nearest finds the ZIP code nearest a latitude and longitude.
+# Without them (tests, or the setup network for an address) an address is looked up at the next start instead.
+find_address = None
+zip_nearest = None
+
+
 def spot_note(old):
-    """A line under the exact spot box saying which spot the board uses now."""
-    if old.get('exact') and isinstance(old.get('lat'), (int, float)) and isinstance(old.get('lon'), (int, float)):
-        return 'The board uses this exact spot: %.4f, %.4f.' % (old['lat'], old['lon'])
+    """A line under the exact spot box saying where the board is now, so a save shows what took."""
+    where = logic.place_words(old)
+    at = (' The board is at ' + where + '.') if where else ''
     if old.get('look_up'):
         return ('The board looks this address up the next time it starts on your Wi-Fi. Until then it uses the '
-                'middle of the ZIP code.')
+                'middle of the ZIP code.' + at)
     if old.get('spot_missed'):
-        return ("The board couldn't find that address near the ZIP code, so it uses the middle of the ZIP code. "
-                'Check the address, or type latitude and longitude instead.')
+        return ('The board could not find that address, so it uses the middle of the ZIP code. Check the address '
+                '(street, town, state), or type latitude and longitude instead.' + at)
+    if old.get('exact'):
+        moved = ''
+        if old.get('moved_to'):
+            moved = 'Moved to %s to match the %s. ' % (old['moved_to'], 'address' if old.get('spot_found') else
+                                                      'latitude and longitude')
+        return moved + 'The board is at ' + where + '.'
     return ('Without it the board uses the middle of the ZIP code. An address is looked up once with the US Census '
-            'Bureau, then only the spot is kept.')
+            'Bureau, then only the spot is kept.' + at)
 
 
 def form_page(networks, old=None, error='', home=False, token='', typed=None):
@@ -162,7 +175,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '<label for="spot">Exact spot (optional): street address, or latitude, longitude</label>'
               '<input id="spot" name="spot" maxlength="100" placeholder="12 Main St, Redding CT  or  41.3012, -73.3834" '
               'value="' + val('spot', old.get('spot', '')) + '" autocomplete="off">'
-              '<p class="small">' + spot_note(old) + '</p><div class="row">' +
+              '<p class="small">Moving the board? A street address changes the ZIP code by itself; with latitude and '
+              'longitude, change the ZIP code too. ' + logic.escape(spot_note(old)) + '</p><div class="row">' +
               _number('range', 'Show flights within', val('range', str(nums['range_miles'])), logic.RANGE_MILES,
                       'miles') +
               _number('planes', 'Flights to show', val('planes', str(nums['max_planes'])), logic.PLANES_LIMITS,
@@ -452,10 +466,11 @@ BACK_SCRIPT = ("<script>setTimeout(function t(){fetch('/manifest.webmanifest',{c
                ".catch(function(){setTimeout(t,3000)})},10000)</script>")
 
 
-def done_page(ssid, home=False, wifi_changed=True):
+def done_page(ssid, home=False, wifi_changed=True, where=''):
+    where = ('<p>' + logic.escape(where) + '</p>') if where else ''
     if home and not wifi_changed:
         return page('Saved', SPINNER + '<h1>Saved</h1><p class="big">Restarting with your settings, back in about '
-                    'a minute.</p><p>This page goes back to the settings by itself once the board answers.</p>'
+                    'a minute.</p>' + where + '<p>This page goes back to the settings by itself once the board answers.</p>'
                     '<form action="/" method="get"><button type="submit">Back to settings</button></form>' +
                     BACK_SCRIPT)
     return page('Saved', SPINNER + '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
@@ -488,9 +503,16 @@ def read_choice(fields, zip_lookup, old=None):
     spot_kind, spot = logic.read_spot(fields.get('spot'))
     if spot_kind == 'bad':
         return None, spot
+    moved = {}
     if spot_kind == 'latlon' and not logic.near_zip(spot, place):
-        return None, ('That latitude and longitude is more than %d miles from ZIP %s. Check it: in the US, longitude '
-                      'starts with a minus sign.' % (logic.SPOT_MILES, zipcode))
+        # the spot wins: the board moves to the ZIP code nearest it (Dec 18, Florida numbers with a Connecticut ZIP)
+        near = zip_nearest(spot[0], spot[1]) if zip_nearest else ''
+        near_place = zip_lookup(near) if near else None
+        if near_place is None or not logic.near_zip(spot, near_place):
+            return None, ('That latitude and longitude is more than %d miles from ZIP %s, and no ZIP code is near it. '
+                          'Check it: in the US, longitude starts with a minus sign.' % (logic.SPOT_MILES, zipcode))
+        moved = {'zip_was': zipcode, 'moved_to': 'ZIP ' + near}
+        zipcode, place = near, near_place
     if antenna is None:
         return None, 'The antenna address should look like 192.168.1.20, on your home network.'
     if follow_error:
@@ -562,8 +584,21 @@ def read_choice(fields, zip_lookup, old=None):
         if (typed == old.get('spot') and zipcode == old.get('zip') and old.get('exact')
                 and isinstance(old.get('lat'), (int, float)) and isinstance(old.get('lon'), (int, float))):
             choice['lat'], choice['lon'], choice['exact'] = old['lat'], old['lon'], True   # found before: keep it
+            if isinstance(old.get('spot_found'), str):
+                choice['spot_found'] = old['spot_found']
         else:
-            choice['look_up'] = spot     # looked up once the board is on the internet (app.py)
+            found = find_address(spot) if find_address else None
+            if found is None:
+                choice['look_up'] = spot     # no answer, or no internet yet: looked up at the next start (app.py)
+            else:
+                why = logic.take_address(choice, found, zip_lookup)
+                if why == 'not found':
+                    return None, ("The board couldn't find that address. Check the street number, street, town and "
+                                  'state, or type latitude and longitude instead.')
+                if why:
+                    return None, ("That address is more than %d miles from ZIP %s, and the board couldn't tell its "
+                                  'ZIP code. Type the ZIP code where the address is.' % (logic.SPOT_MILES, zipcode))
+    choice.update(moved)
     choice.update(numbers)
     return choice, ''
 
@@ -676,7 +711,8 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
         changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')
         if home and not changed:
             choice['fresh'] = False       # the same Wi-Fi: nothing new to try
-        send(conn, '200 OK', done_page(choice['ssid'], home, changed))
+        send(conn, '200 OK', done_page(choice['ssid'], home, changed,
+                                       spot_note(choice) if choice.get('spot') else ''))
         return choice
     # every other address shows the form, so a phone that asks for anything lands on it
     global pages_shown
