@@ -700,14 +700,28 @@ def miles_text(p):
 
 
 def full_name(p):
-    """The airline's full name ("American Airlines"), or '' for a plane with no airline."""
+    """The airline's full name ("American Airlines"), or '' for a plane with no airline. A regional airline that flies
+    for one big airline only gives its own name with the brand it flies as: "Endeavor Air for Delta"."""
     a = airline_of(p)
     if not a:
         return ''
     prefix = p['flight'][:3]
+    own = FULL_NAMES.get(prefix, a[1])
     if prefix in PARENTS:
-        return BRANDS.get(PARENTS[prefix], a[1])
-    return FULL_NAMES.get(prefix, a[1])
+        return own + ' for ' + AIRLINES[PARENTS[prefix]][1]
+    return own
+
+
+def brand_name(p):
+    """The name a flight's passengers know it by: the brand a one-partner regional airline flies as ("Delta
+    Connection" for Endeavor, "American Eagle" for Envoy, PSA and Piedmont), else the airline's own short name.
+    Republic and SkyWest fly for several big airlines, and nothing the board can read says which one a flight is
+    for, so they keep their own names."""
+    a = airline_of(p)
+    if not a:
+        return ''
+    prefix = p['flight'][:3]
+    return BRANDS.get(PARENTS[prefix], a[1]) if prefix in PARENTS else a[1]
 
 
 def card(p, leg, phase):
@@ -719,7 +733,7 @@ def card(p, leg, phase):
     to show is skipped. leg is from leg_for, or None. Returns (lines, (under1, under2), climb): climb is the mark
     for the height, given only on the turn that shows it."""
     a = airline_of(p)
-    second = leg['codes'] if leg else (a[1] if a else kind_name(p))
+    second = leg['codes'] if leg else (brand_name(p) if a else kind_name(p))
     third = type_name(p['type']) if p['type'] else (height_text(p) or '')
     lines = [flight_name(p), second, third]
     turns = []

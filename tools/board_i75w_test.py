@@ -1137,8 +1137,13 @@ check(logic.airline_of(mil['DAL123']) is None and logic.badge_of(mil['RRR123'])[
       'a military flag beats a look-alike airline code, and another country\'s military gets no roundel')
 edv = dict(dal, flight='EDV5123', type='CRJ9')
 check(logic.badge_of(edv) == ('DL', 0xc8102e, 'logos/dal.bin') and logic.colour_of(edv) == 0xc8102e and
-      logic.full_name(edv) == 'Delta Connection' and logic.card(edv, None, 0)[0][0] == '9E5123',
-      'a regional airline shows its parent\'s logo, colour and brand, with its own flight number')
+      logic.full_name(edv) == 'Endeavor Air for Delta' and logic.card(edv, None, 0)[0][:2] == ['9E5123', 'Delta Connection'],
+      'a regional airline shows its parent\'s logo, colour and brand, with its own flight number and its own name')
+rpa = dict(dal, flight='RPA4512', type='E75L')
+check(logic.brand_name(rpa) == 'Republic' and logic.full_name(rpa) == 'Republic Airways' and
+      logic.brand_name(dict(dal, flight='ENY3301')) == 'American Eagle' and
+      logic.brand_name(dict(dal, flight='QXE2101')) == 'Alaska Airlines' and logic.brand_name(dal) == 'Delta',
+      'Republic flies for several airlines, so it keeps its own name; one-partner regionals show their brand')
 check(logic.badge_of(dict(dal, flight='SKW3344'))[2] == 'logos/skw.bin' and
       logic.badge_of(dict(dal, flight='RPA4521'))[2] == 'logos/rpa.bin',
       'SkyWest and Republic, which fly for several airlines, keep their own')
