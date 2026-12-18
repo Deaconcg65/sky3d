@@ -141,6 +141,7 @@ turns = logic.Rotation(chosen['card_seconds'], chosen['screen_seconds'])
 turns.allowed = logic.allowed_kinds(config)
 planes, planes_at = [], -999
 weather, weather_at = None, -999
+born = logic.birthday(config)          # the owner's birthday, celebrated that day (logic.birthday)
 cities = {}
 places = logic.city_places(logic.city_list(config), store.zip_place)
 turns.city_count = 0
@@ -203,6 +204,17 @@ def serve_settings():
     screen.spin_for(2)
     machine.reset()
 
+def birthday_moment():
+    """The birthday's first seconds after midnight: the cake's candles light and the confetti flies, on the screen
+    alone (logic.birthday_takeover)."""
+    start = ms()
+    info = logic.holiday_info('birthday', net.utc(), net.zone, born)
+    while logic.birthday_takeover(born, net.utc(), net.zone) is not None:
+        view_is(('birthday', info), cut=True)
+        screen.birthday(ms_since(start), info[0], info[1], burst=True)
+        time.sleep(0.04)
+
+
 def celebrate():
     """New Year's midnight: the countdown, then the champagne and confetti, on the screen alone for about a
     minute (logic.new_year_takeover)."""
@@ -230,6 +242,10 @@ while True:
         nye = logic.new_year_takeover(net.utc(), net.zone) if logic.holidays_on(config) else None
         if nye is not None and nye[0] != 'quiet':
             celebrate()
+            turns.restart()
+            continue
+        if logic.holidays_on(config) and logic.birthday_takeover(born, net.utc(), net.zone) is not None:
+            birthday_moment()
             turns.restart()
             continue
         quiet = nye is not None    # just before the countdown: nothing asked of the internet, so nothing holds it up
@@ -307,7 +323,7 @@ while True:
                 have.append('cities')
             if scores:
                 have.append('scores')
-            scene = logic.holiday_of(utc, net.zone) if logic.holidays_on(config) else ''
+            scene = logic.holiday_of(utc, net.zone, born) if logic.holidays_on(config) else ''
             if scene:
                 have.append('holiday')
                 if scene == 'christmas' and logic.santa_time(utc, net.zone):
@@ -341,7 +357,7 @@ while True:
                     holiday_from = ms()
                 stop = ms_since(holiday_from) + 900
                 while ms_since(holiday_from) < stop:
-                    screen.holiday(scene, ms_since(holiday_from), logic.holiday_info(scene, utc, net.zone))
+                    screen.holiday(scene, ms_since(holiday_from), logic.holiday_info(scene, utc, net.zone, born))
                     time.sleep(0.04)
             elif kind == 'santa':
                 lines, under, climb = logic.santa_card(phase)

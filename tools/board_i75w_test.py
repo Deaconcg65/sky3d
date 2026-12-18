@@ -2712,8 +2712,67 @@ check(logic.holiday_info('hanukkah', noon(2026, 12, 6), ny) == 3 and logic.holid
       == 2027 and logic.holiday_info('july4', noon(2027, 7, 4), ny) == 0 and
       logic.holiday_info('july4', noon(2027, 7, 4) + 8 * 3600, ny) == 1 and logic.holiday_info('easter', 0, ny) == 0,
       'a scene gets the night, the year, or whether it is dark yet')
+born = logic.birthday({})
+check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': ''} and logic.birthday({'birthday': []}) is None and
+      logic.birthday({'birthday': [2001, 2, 30]}) is None and
+      logic.birthday({'birthday': [0, 9, 20], 'birthday_name': 'Kevin'}) == {'year': 0, 'month': 9, 'day': 20,
+                                                                          'name': 'Kevin'},
+      'the board starts with the son\'s birthday, September 20, 2001; none can be set')
+check(logic.birthday_age(born, noon(2027, 9, 20), ny) == 26 and logic.birthday_age(born, noon(2027, 9, 21), ny) == 0
+      and logic.birthday_age(born, logic.days_from_civil(2027, 9, 20) * 86400 + 2 * 3600, ny) == 0 and
+      logic.birthday_age(None, noon(2027, 9, 20), ny) == 0 and logic.birthday_age(born, None, ny) == 0,
+      'the birthday is all day September 20 where the board is, and he turns 26 in 2027')
+leap = {'year': 2000, 'month': 2, 'day': 29, 'name': ''}
+check(logic.birthday_age(leap, noon(2027, 2, 28), ny) == 27 and logic.birthday_age(leap, noon(2028, 2, 29), ny) == 28
+      and logic.birthday_age(leap, noon(2028, 2, 28), ny) == 0, 'a February 29 birthday shows on the 28th in other years')
+check(logic.holidays_today(noon(2027, 9, 20), ny, born) == ['birthday'] and logic.holiday_of(noon(2027, 9, 20), ny) == ''
+      and logic.holiday_info('birthday', noon(2027, 9, 20), ny, dict(born, name='Kevin')) == (26, 'Kevin') and
+      logic.holidays_today(noon(2027, 12, 25), ny, dict(born, month=12, day=25))[:2] == ['birthday', 'christmas'],
+      'the birthday scene shows that day, before any holiday that shares it')
+bmid = logic.days_from_civil(2027, 9, 20) * 86400 + 4 * 3600          # midnight in New York (EDT)
+check(logic.birthday_takeover(born, bmid, ny) == 0 and logic.birthday_takeover(born, bmid + 19, ny) == 19 and
+      logic.birthday_takeover(born, bmid + 20, ny) is None and logic.birthday_takeover(born, bmid - 1, ny) is None,
+      'just after midnight the birthday takes the screen for twenty seconds')
+check(logic.birthday_words(26, '', 0) == ('Happy', 'Birthday!', '26 today!') and
+      logic.birthday_words(26, 'Kevin', 0)[2] == '26 today!' and logic.birthday_words(26, 'Kevin', 3000)[2] == 'Kevin'
+      and logic.birthday_words(True, 'Kevin', 0)[2] == 'Kevin' and logic.birthday_words(True, '', 0)[2] == '',
+      'Happy Birthday, then the age, taking turns with a name')
+check(logic.read_birthday('9/20/2001') == ([2001, 9, 20], '') and logic.read_birthday('9/20/01') == ([2001, 9, 20], '')
+      and logic.read_birthday('2001-09-20') == ([2001, 9, 20], '') and logic.read_birthday('9/20') == ([0, 9, 20], '')
+      and logic.read_birthday('') == ([], '') and logic.read_birthday('13/1/2001')[0] is None and
+      logic.read_birthday('2/29/2001')[0] is None and logic.read_birthday('soon')[0] is None and
+      logic.birthday_text({}) == '9/20/2001' and logic.birthday_text({'birthday': []}) == '',
+      'the birthday is typed like 9/20/2001; a bad date is refused')
+bd_old = {'birthday': [2001, 9, 20], 'birthday_name': 'Kevin'}
+pg = web.form_page(['Home'], bd_old)
+wz = web.wizard_page(['Home'], bd_old, '', TOKEN)
+check('name="bday"' in pg and 'value="9/20/2001"' in pg and 'value="Kevin"' in pg and
+      'name="bday" value="9/20/2001"' in wz and 'name="bday_name" value="Kevin"' in wz,
+      'the Apps tab has the birthday; the simple setup carries it over')
+base = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
+ch, err = web.read_choice(dict(base, bday='5/3/1990', bday_name='  Kris  '), lookup, bd_old)
+ch2, _ = web.read_choice(dict(base), lookup, bd_old)
+ch3, _ = web.read_choice(dict(base, bday=''), lookup, bd_old)
+ch4, err4 = web.read_choice(dict(base, bday='31/31'), lookup, bd_old)
+check(ch['birthday'] == [1990, 5, 3] and ch['birthday_name'] == 'Kris' and ch2['birthday'] == [2001, 9, 20] and
+      ch2['birthday_name'] == 'Kevin' and ch3['birthday'] == [] and ch4 is None and 'birthday' in err4,
+      'a saved birthday changes, stays, or is cleared from the page')
+app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check('birthday_moment()' in app_src and 'logic.holiday_of(utc, net.zone, born)' in app_src and
+      "holiday_info(scene, utc, net.zone, born)" in app_src, 'the board program celebrates the saved birthday')
 s.fonts = {}
 scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+for age, name, burst in ((26, '', False), (26, 'Kevin', False), (26, 'Kevin', True)):
+    FakeI75.pushed.clear()
+    for t in range(0, 6000, 400):
+        s.birthday(t, age, name, burst)
+    texts = [c[1] for c in s.g.calls if c[0] == 'text']
+    check(len(FakeI75.pushed) == 15 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
+          len(set(map(str, FakeI75.pushed))) > 3,
+          'the birthday scene (%s%s) moves and stays inside the budget' % (name or 'no name', ', midnight' if burst else ''))
+FakeI75.pushed.clear()
+s.holiday('birthday', 0, (26, ''))
+check(len(FakeI75.pushed) == 1, 'the holidays app draws the birthday scene')
 for scene, info in (('hanukkah', 8), ('hanukkah', 1), ('valentine', 0), ('stpatrick', 0), ('easter', 0), ('july4', 1),
                     ('july4', 0), ('halloween', 0), ('thanksgiving', 0)):
     FakeI75.pushed.clear()

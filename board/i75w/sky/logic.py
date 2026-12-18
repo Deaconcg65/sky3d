@@ -1006,12 +1006,14 @@ def hanukkah_night(utc, zone):
     return 0
 
 
-def holidays_today(utc, zone):
-    """Every holiday scene for today where the board is, in order: usually none or one."""
+def holidays_today(utc, zone, born=None):
+    """Every holiday scene for today where the board is, in order: usually none or one. born is the owner's
+    birthday (logic.birthday), whose scene comes first on the day."""
     if utc is None:
         return []
     y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
-    out = [scene for hm, first, last, scene in HOLIDAYS if m == hm and first <= d <= last]
+    out = ['birthday'] if birthday_age(born, utc, zone) else []
+    out += [scene for hm, first, last, scene in HOLIDAYS if m == hm and first <= d <= last]
     if (m, d) == easter(y):
         out.append('easter')
     if (m, d) == thanksgiving(y):
@@ -1021,18 +1023,20 @@ def holidays_today(utc, zone):
     return out
 
 
-def holiday_of(utc, zone):
+def holiday_of(utc, zone, born=None):
     """The scene for today where the board is ('christmas'), or '' on an ordinary day. When two holidays fall on the
     same day (Hanukkah and Christmas, some years) they take turns, a scene each quarter hour."""
-    scenes = holidays_today(utc, zone)
+    scenes = holidays_today(utc, zone, born)
     if not scenes:
         return ''
     return scenes[(utc // HOLIDAY_EVERY) % len(scenes)]
 
 
-def holiday_info(scene, utc, zone):
-    """What a scene needs besides the time: the new year for New Year's, the night for Hanukkah, and for the Fourth
-    of July whether it is dark yet (the fireworks get going after dark)."""
+def holiday_info(scene, utc, zone, born=None):
+    """What a scene needs besides the time: the new year for New Year's, the night for Hanukkah, for the Fourth
+    of July whether it is dark yet (the fireworks get going after dark), and for a birthday (age, name)."""
+    if scene == 'birthday':
+        return birthday_age(born, utc, zone), (born or {}).get('name', '')
     if scene == 'newyear':
         return local_year(utc, zone)
     if scene == 'hanukkah':
@@ -1045,6 +1049,106 @@ def holiday_info(scene, utc, zone):
 def holidays_on(c):
     """Whether the holiday scenes show: on unless the owner turned that app off."""
     return 'holidays' not in apps_off(c)
+
+
+# A birthday (Chris, December 18): "we should program in his birthday, September 20th (he was born in 2001)". All
+# that day where the board is, a cake with candles, confetti, Happy Birthday and the age; at midnight it takes the
+# screen for a short while, like New Year's but smaller. Set on the settings page (Apps tab); the board starts with
+# his son's. Saved as 'birthday': [year, month, day] ([] for none) and 'birthday_name'.
+BIRTHDAY = (2001, 9, 20)
+BIRTHDAY_CELEBRATE = 20     # seconds the birthday takes the screen just after midnight
+
+
+def birthday(c):
+    """The owner's birthday from saved settings: {'year', 'month', 'day', 'name'}, or None when there is none.
+    year is 0 when it was not given (no age then)."""
+    c = c if isinstance(c, dict) else {}
+    v = c.get('birthday', list(BIRTHDAY))
+    if not isinstance(v, list) or len(v) != 3 or not all(isinstance(n, int) and not isinstance(n, bool) for n in v):
+        return None
+    y, m, d = v
+    if not (1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)):
+        return None
+    name = c.get('birthday_name')
+    name = ' '.join(escape_plain(name).split())[:12] if isinstance(name, str) else ''
+    return {'year': y, 'month': m, 'day': d, 'name': name}
+
+
+MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _leap(y):
+    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+
+
+def birthday_age(born, utc, zone):
+    """On the birthday where the board is, the age turned that day (or True when the year is not known); otherwise
+    0. A February 29 birthday is kept on February 28 in other years."""
+    if not born or utc is None:
+        return 0
+    y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
+    bm, bd = born['month'], born['day']
+    if (bm, bd) == (2, 29) and not _leap(y):
+        bd = 28
+    if (m, d) != (bm, bd):
+        return 0
+    return (y - born['year']) if born['year'] and y > born['year'] else (True if not born['year'] else 0)
+
+
+def birthday_takeover(born, utc, zone):
+    """The birthday's midnight moment: seconds since midnight for the first BIRTHDAY_CELEBRATE seconds of the
+    birthday where the board is, otherwise None."""
+    if not birthday_age(born, utc, zone):
+        return None
+    secs = (utc + utc_offset(utc, zone)) % 86400
+    return secs if secs < BIRTHDAY_CELEBRATE else None
+
+
+def birthday_words(age, name, ms):
+    """The birthday scene's three lines: Happy, Birthday!, then the age (26 today!), taking turns every few seconds
+    with the name when there is one."""
+    third = ('%d today!' % age) if isinstance(age, int) and not isinstance(age, bool) and age > 0 else ''
+    if name and (not third or (ms // 3000) % 2):
+        third = name
+    return 'Happy', 'Birthday!', third
+
+
+def read_birthday(text):
+    """The birthday typed on the settings page: 9/20/2001, 9/20/01, 9/20 or 2001-09-20.
+    Returns ([year, month, day], '') with year 0 when it was left out, ([], '') for none, or (None, error)."""
+    text = (text or '').strip()
+    if not text:
+        return [], ''
+    bad = (None, 'Type the birthday as a date, like 9/20/2001.')
+    try:
+        if '-' in text:
+            parts = [int(p) for p in text.split('-')]
+            if len(parts) != 3:
+                return bad
+            y, m, d = parts
+        else:
+            parts = [int(p) for p in text.split('/')]
+            if len(parts) not in (2, 3):
+                return bad
+            m, d = parts[0], parts[1]
+            y = parts[2] if len(parts) == 3 else 0
+            if 0 < y < 100:
+                y += 2000 if y <= 30 else 1900
+    except ValueError:
+        return bad
+    if not (1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)):
+        return bad
+    if (m, d) == (2, 29) and y and not _leap(y):
+        return bad
+    return [y, m, d], ''
+
+
+def birthday_text(c):
+    """The saved birthday as the settings page shows it: 9/20/2001, or 9/20 without a year ('' for none)."""
+    b = birthday(c)
+    if not b:
+        return ''
+    return '%d/%d/%d' % (b['month'], b['day'], b['year']) if b['year'] else '%d/%d' % (b['month'], b['day'])
 
 
 # Santa (Chris, December 8: "Needs Santa"): his sleigh and reindeer fly over the tree in the Christmas scene, and

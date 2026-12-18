@@ -738,6 +738,9 @@ class Screen:
             self.hanukkah(ms, info)
         elif scene == 'july4':
             self.july4(ms, info)
+        elif scene == 'birthday':
+            age, name = info if isinstance(info, tuple) else (0, '')
+            self.birthday(ms, age, name)
 
     def _words(self, words, x0):
         """A scene's words, each centred between x0 and the right edge: (text, colour, top) in the smooth lettering,
@@ -1011,6 +1014,47 @@ class Screen:
             bx = neck + ((k * 3 + ms // 300) % 3) - 1
             self.pen(0xfff2a0 if k % 2 else WHITE, lift=False)
             g.pixel(bx, by)
+
+    def _cake(self, ms, lit=5):
+        """A birthday cake on the left: two layers with pink frosting and sprinkles, five candles on top, the first
+        lit of them flickering."""
+        g = self.g
+        self.pen(0x8a5a2b, lift=False)
+        g.rectangle(4, 46, 28, 12)                 # the bottom layer
+        self.pen(0xf3d9b1, lift=False)
+        g.rectangle(7, 35, 22, 11)                 # the top layer
+        self.pen(0xff8fb1, lift=False)
+        g.rectangle(4, 45, 28, 3)                  # the frosting, dripping a little
+        g.rectangle(7, 34, 22, 3)
+        for x in (6, 13, 21, 28):
+            g.rectangle(x, 48, 2, 2)
+        for x in (9, 17, 24):
+            g.rectangle(x, 37, 2, 2)
+        self.pen(0x5c3d1e, lift=False)
+        g.rectangle(2, 58, 32, 2)                  # the plate
+        for k, x in enumerate((8, 12, 17, 22, 26)):
+            self.pen(CONFETTI[k % 4], lift=False)
+            g.rectangle(x, 27, 2, 7)               # a candle
+            if k < lit:
+                up = (ms // 120 + k) % 3 == 0
+                self.pen(0xffa94d, lift=False)
+                g.rectangle(x, 23 - up, 2, 3)     # its flame
+                self.pen(0xfff3bf, lift=False)
+                g.pixel(x, 24 - up)
+
+    @budget
+    def birthday(self, ms, age=0, name='', burst=False):
+        """A birthday: confetti falling, a cake with candles, and Happy Birthday with the age (26 today!), taking
+        turns with the name when there is one. burst is the midnight moment: the candles light one by one and the
+        confetti is thicker."""
+        third = logic.birthday_words(age, name, ms)[2]
+        if not self._start(('bd', ms, third, burst)):
+            return
+        self._confetti(ms, 60 if burst else 30)
+        self._cake(ms, min(5, 1 + ms // 400) if burst else 5)
+        words = (('Happy', GOLD, 4), ('Birthday!', WHITE, 22)) + (((third, 0xff8fb1, 40),) if third else ())
+        self._words(words, 36)
+        self._finish()
 
     @budget
     def new_year(self, ms, year=0):

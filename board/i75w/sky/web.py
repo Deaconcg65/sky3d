@@ -191,6 +191,12 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '</select><p class="small">A flight that comes overhead always takes the screen.</p>' +
               _teams(val('teams', ', '.join(logic.team_names(old))),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
+              '<label for="bday">Birthday to celebrate on the board (cake, confetti and the age, all that day)</label>'
+              '<div class="row"><div><input id="bday" name="bday" maxlength="10" placeholder="9/20/2001" '
+              'inputmode="numeric" autocomplete="off" value="' + val('bday', logic.birthday_text(old)) + '"></div>'
+              '<div><input id="bday_name" name="bday_name" maxlength="12" placeholder="Name (optional)" '
+              'autocomplete="off" value="' + val('bday_name', (logic.birthday(old) or {}).get('name', '')) +
+              '"></div></div><p class="small">Leave the date empty for none.</p>'
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
@@ -297,6 +303,8 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     inner += hidden('follow', ', '.join(c for c in old.get('follow', []) if isinstance(c, str)))
     inner += hidden('antenna', old.get('antenna_typed', '') if isinstance(old.get('antenna_typed'), str) else '')
     inner += hidden('wipes', 'on' if logic.wipes_on(old) else 'off')
+    inner += hidden('bday', logic.birthday_text(old))
+    inner += hidden('bday_name', (logic.birthday(old) or {}).get('name', ''))
     # ---- 1: Wi-Fi ----
     picked = typed.get('pick') if isinstance(typed.get('pick'), str) else ''
     inner += ('<div class="pane q1"><p class="step">Step 1 of 4</p><h1>Your Wi-Fi</h1>'
@@ -396,6 +404,9 @@ def read_choice(fields, zip_lookup, old=None):
     teams, teams_error = logic.read_teams(fields.get('teams'))
     if teams_error:
         return None, teams_error
+    born, born_error = logic.read_birthday(fields.get('bday'))
+    if born_error and 'bday' in fields:
+        return None, born_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
     if 'wipes' in fields:
@@ -412,6 +423,13 @@ def read_choice(fields, zip_lookup, old=None):
                      else logic.mlb_on(old))
     if logic.saved_teams(old) is not None and old.get('teams_for') == [choice['teams'], choice['mlb']]:
         for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
+            if key in old:
+                choice[key] = old[key]
+    if 'bday' in fields:
+        choice['birthday'] = born
+        choice['birthday_name'] = ' '.join(logic.escape_plain(fields.get('bday_name') or '').split())[:12]
+    else:
+        for key in ('birthday', 'birthday_name'):
             if key in old:
                 choice[key] = old[key]
     if 'cities' in fields:
