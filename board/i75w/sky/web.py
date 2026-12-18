@@ -9,9 +9,9 @@ MOST_BODY = 4096
 NAME = 'skypuppy3d'                 # the board's name on the home network: http://skypuppy3d.local
 SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
-APP_NAME = 'SkyView'                # the name under the icon when the page is added to a phone's home screen
-ICON_FILE = '/brand/icon.bin'        # that icon, 180 by 180, from Chris's SkyView logo (a PNG, named .bin because the updater only takes .py, .mpy, .json, .bin and .txt; served at /icon.png)
-MANIFEST = ('{"name":"SkyView","short_name":"SkyView","start_url":"/","display":"standalone",'
+APP_NAME = 'SkyPuppy3D'                # the name under the icon when the page is added to a phone's home screen
+ICON_FILE = '/brand/icon.bin'        # that icon, 180 by 180, from Chris's SkyPuppy3D logo (a PNG, named .bin because the updater only takes .py, .mpy, .json, .bin and .txt; served at /icon.png)
+MANIFEST = ('{"name":"SkyPuppy3D","short_name":"SkyPuppy3D","start_url":"/","display":"standalone",'
             '"background_color":"#0b1320","theme_color":"#0b1320",'
             '"icons":[{"src":"/icon.png","sizes":"180x180","type":"image/png"}]}')
 
@@ -68,8 +68,8 @@ SPINNER = _puppy_svg(96, True, " class='wait' role='img' aria-label='Working'")
 
 
 def page(title, inner):
-    """A whole page. Its head lets a phone keep it on the home screen as the SkyView app: Safari's Share, then Add
-    to Home Screen, gives Chris's SkyView icon, and the page then opens full screen like an app."""
+    """A whole page. Its head lets a phone keep it on the home screen as the SkyPuppy3D app: Safari's Share, then Add
+    to Home Screen, gives Chris's SkyPuppy3D icon, and the page then opens full screen like an app."""
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>' + logic.escape(title) + '</title>'
             '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon.png">'
@@ -135,7 +135,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     saved = bool(old.get('ssid'))
     first = 't1' if (home or saved) else 't2'
     follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
-    inner = '<h1>Flight board settings</h1>'
+    inner = '<h1>' + APP_NAME + ' settings</h1>'
     if error:
         inner += '<p class="err">' + logic.escape(error) + '</p>'
     for t in ('t1', 't4', 't2', 't3'):
@@ -234,7 +234,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'setup network by itself after a minute, so you can fix it.</p>'
               '<p class="small">Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Weather from '
               'the National Weather Service. Routes from adsb.im and adsb.lol. Baseball scores from MLB\'s free stats service, for personal use.</p></div>')
-    return page('Flight board settings', inner)
+    return page(APP_NAME + ' settings', inner)
 
 
 def _teams(value, mlb, old):
@@ -257,7 +257,7 @@ def _teams(value, mlb, old):
 
 HOME_TIP = ('<p><b>Keep this page on your phone like an app.</b> With your phone on the same Wi-Fi as the board, open '
             '<b>http://' + NAME + '.local</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. '
-            'The SkyView icon then opens this page.</p>')
+            'The SkyPuppy3D icon then opens this page.</p>')
 
 # Which step of the simple setup holds the box each error is about, so the page opens on it.
 WIZARD_STEP_OF = (('Wi-Fi', 1), ('ZIP', 2), ('latitude', 2), ('address', 2), ('spot', 2), ('team', 3))

@@ -1301,13 +1301,56 @@ def _text_words(v):
     return ' '.join(''.join(c if 31 < ord(c) < 127 else ' ' for c in v).split())[:40]
 
 
+# The Weather Service's names for what a station sees falling or hanging in the air (presentWeather), in words
+SEEN_WORDS = {'fog_mist': 'mist', 'ice_pellets': 'sleet', 'small_hail': 'hail', 'snow_grains': 'snow grains',
+              'ice_crystals': 'ice crystals', 'funnel_cloud': 'funnel cloud', 'snow_pellets': 'snow pellets'}
+# How much of the sky a station's cloud layers cover (cloudLayers amount), most first, with the words for it
+CLOUD_WORDS = (('OVC', 'Cloudy'), ('VV', 'Cloudy'), ('BKN', 'Mostly Cloudy'), ('SCT', 'Partly Cloudy'),
+               ('FEW', 'A Few Clouds'), ('SKC', 'Clear'), ('CLR', 'Clear'), ('NCD', 'Clear'), ('NSC', 'Clear'))
+
+
+def _capitals(text):
+    return ' '.join(w[:1].upper() + w[1:] for w in text.split())
+
+
+def obs_words(props):
+    """The sky in words from a station's observation: its own description, or when a station sends that empty (many
+    do), words made from what it sees falling (presentWeather) or else from its cloud layers. '' when it says
+    nothing the board can use."""
+    if not isinstance(props, dict):
+        return ''
+    words = _text_words(props.get('textDescription'))
+    if words:
+        return words
+    seen = props.get('presentWeather')
+    for x in seen if isinstance(seen, list) else ():
+        if not isinstance(x, dict) or x.get('inVicinity') or not isinstance(x.get('weather'), str):
+            continue
+        what = _text_words(SEEN_WORDS.get(x['weather'], x['weather'].replace('_', ' ')))
+        how = x.get('modifier')
+        if how == 'freezing':
+            what = 'freezing ' + what
+        elif how == 'showers':
+            what = what + ' showers'
+        if x.get('intensity') in ('light', 'heavy'):
+            what = x['intensity'] + ' ' + what
+        if sky_kind(what):
+            return _capitals(what)[:40]
+    layers = props.get('cloudLayers')
+    amounts = [x.get('amount') for x in layers if isinstance(x, dict)] if isinstance(layers, list) else []
+    for amount, words in CLOUD_WORDS:
+        if amount in amounts:
+            return words
+    return ''
+
+
 def sky_kind(text, day=True):
     """Which little picture goes with a Weather Service description: sun, moon, partly (sun or moon behind a cloud),
     cloud, rain, storm, snow, fog or wind; '' when the words say nothing the board can draw."""
     t = (text or '').lower() if isinstance(text, str) else ''
     if not t:
         return ''
-    if 'thunder' in t or 'storm' in t:
+    if 'thunder' in t or 'storm' in t or 'hail' in t:
         return 'storm'
     if 'snow' in t or 'sleet' in t or 'flurr' in t or 'ice' in t or 'freezing' in t or 'blizzard' in t:
         return 'snow'
@@ -1321,7 +1364,7 @@ def sky_kind(text, day=True):
         return 'cloud'
     if 'sunny' in t or 'clear' in t or 'fair' in t:
         return 'sun' if day else 'moon'
-    if 'wind' in t or 'breez' in t or 'gust' in t:
+    if 'wind' in t or 'breez' in t or 'gust' in t or 'squall' in t:
         return 'wind'
     return ''
 
@@ -1355,8 +1398,8 @@ def weather_info(obs, periods, day=True):
     for the picture of a clear sky now. None when there is nothing to show."""
     temp = _fahrenheit(obs)
     words = ''
-    if isinstance(obs, dict) and isinstance(obs.get('properties'), dict):
-        words = _text_words(obs['properties'].get('textDescription'))
+    if isinstance(obs, dict):
+        words = obs_words(obs.get('properties'))
     periods = [x for x in periods if isinstance(x, dict)][:14] if isinstance(periods, list) else []
     high = low = None
     days = []
@@ -1516,7 +1559,7 @@ def city_reading(obs, utc, zone):
     t = _fahrenheit(obs)
     if t is None:
         return None
-    words = _text_words(obs['properties'].get('textDescription'))
+    words = obs_words(obs['properties'])
     day = True if utc is None else 7 <= local_hour(utc, zone) < 18
     return t, sky_kind(words, day), words[:21]
 

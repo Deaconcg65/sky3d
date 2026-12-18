@@ -363,7 +363,8 @@ while True:
                 lines, under, climb = logic.santa_card(phase)
                 screen.flight(('', 0, '@sleigh'), lines, under, climb, 0xe23b3b)
             elif kind == 'credit':
-                screen.page('Flights from', [net.source or 'free networks', 'Routes from', net.route_note], GREY, GREY)
+                screen.page('Flights from', [net.source or 'free networks', 'Routes from'] + net.route_note.split(', ')[:2],
+                            GREY, GREY)   # each route service on its own line, so neither is cut off
             else:
                 if utc is None:
                     screen.waiting('Waiting for', 'the time')

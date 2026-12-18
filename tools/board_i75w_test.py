@@ -236,6 +236,32 @@ check(logic.city_reading(obs, noon, 'America/Los_Angeles') == (72, 'partly', 'Pa
       logic.city_reading(dict(obs, properties=dict(obs['properties'], textDescription='Clear')), noon + 9 * 3600,
                          'America/New_York') == (72, 'moon', 'Clear') and logic.city_reading(None, noon, ny) is None,
       'a city reading: its temperature, picture and words, a moon after dark there')
+blank = dict(obs['properties'], textDescription='')
+def seen(*items, layers=()):
+    return dict(blank, presentWeather=list(items), cloudLayers=[{'amount': a, 'base': {'value': 900}} for a in layers])
+check(logic.city_reading(dict(obs, properties=seen(layers=('FEW', 'BKN'))), noon, ny) == (72, 'cloud', 'Mostly Cloudy')
+      and logic.city_reading(dict(obs, properties=seen(layers=('SCT',))), noon, ny) == (72, 'partly', 'Partly Cloudy')
+      and logic.city_reading(dict(obs, properties=seen(layers=('CLR',))), noon + 9 * 3600, ny) == (72, 'moon', 'Clear')
+      and logic.city_reading(dict(obs, properties=seen(layers=('OVC',))), noon, ny) == (72, 'cloud', 'Cloudy'),
+      'a city whose station sends no description gets its picture and words from the cloud layers')
+check(logic.city_reading(dict(obs, properties=seen({'intensity': 'light', 'modifier': None, 'weather': 'rain'},
+                                                      layers=('OVC',))), noon, ny) == (72, 'rain', 'Light Rain')
+      and logic.obs_words(seen({'intensity': None, 'modifier': 'freezing', 'weather': 'drizzle'})) == 'Freezing Drizzle'
+      and logic.obs_words(seen({'intensity': 'heavy', 'modifier': 'showers', 'weather': 'snow'})) == 'Heavy Snow Showers'
+      and logic.obs_words(seen({'intensity': None, 'modifier': None, 'weather': 'thunderstorms'})) == 'Thunderstorms'
+      and logic.obs_words(seen({'intensity': None, 'modifier': None, 'weather': 'fog_mist'})) == 'Mist'
+      and logic.sky_kind('Hail') == 'storm',
+      'what a station sees falling comes before its clouds')
+check(logic.obs_words(seen({'weather': 'rain', 'inVicinity': True}, layers=('SCT',))) == 'Partly Cloudy'
+      and logic.obs_words(seen({'weather': 'dust'}, layers=('FEW',))) == 'A Few Clouds'
+      and logic.obs_words(seen('junk', {'weather': 7}, layers=('XYZ',))) == ''
+      and logic.obs_words(dict(blank, cloudLayers=None, presentWeather=None)) == ''
+      and logic.obs_words(None) == '' and logic.city_reading(dict(obs, properties=seen()), noon, ny) == (72, '', ''),
+      'rain nearby, odd weather and odd data leave the picture to the clouds, or blank')
+check(logic.obs_words(dict(blank, textDescription='Fair', cloudLayers=[{'amount': 'OVC'}])) == 'Fair',
+      "a station's own description wins")
+check(logic.weather_info({'properties': seen(layers=('BKN',))}, [period('Tonight', 'x', False, 60, 'Rain')])['kind']
+      == 'cloud', 'the local screen also reads the clouds before falling back to the forecast')
 readings = {'New York': (40, 'sun', 'Sunny'), 'Miami': (80, 'sun', 'Clear'), 'Denver': (30, 'snow'),
             'Seattle': (45, 'rain', 'Light Rain')}
 check(logic.city_rows(readings) == [('New York', 40, 'sun', 'Sunny'), ('Miami', 80, 'sun', 'Clear'),
@@ -850,20 +876,20 @@ def ask(raw, networks=('Home',), old=None, home=False, hosts=()):
 
 
 html, choice = ask(b'GET /hotspot-detect.html HTTP/1.1\r\nHost: captive.apple.com\r\n\r\n')
-check(html.startswith('HTTP/1.1 200') and 'Set up your SkyView' in html and choice is None and
+check(html.startswith('HTTP/1.1 200') and 'Set up your SkyPuppy3D' in html and choice is None and
       'id="w1" checked' in html and 'value="abc123def4567890"' in html,
       'any address shows the simple setup, on its Wi-Fi step, carrying this start\'s token')
 html, choice = ask(b'GET /all HTTP/1.1\r\nHost: 192.168.4.1\r\n\r\n')
-check('Flight board settings' in html and 'id="t2" checked' in html and 'value="abc123def4567890"' in html,
+check('SkyPuppy3D settings' in html and 'id="t2" checked' in html and 'value="abc123def4567890"' in html,
       'All settings (/all) shows the full form on its Wi-Fi tab')
 html, choice = ask(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True, hosts=web.home_hosts(''))
-check('Flight board settings' in html and 'Set up your SkyView' not in html and 'Add to Home Screen' in html,
+check('SkyPuppy3D settings' in html and 'Set up your SkyPuppy3D' not in html and 'Add to Home Screen' in html,
       'on the home Wi-Fi the full settings page shows, with how to keep it on the phone')
 html, choice = ask(b'GET /manifest.webmanifest HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True,
                    hosts=web.home_hosts(''))
 man_head, _, man_body = html.partition('\r\n\r\n')
-check('application/manifest+json' in man_head and json.loads(man_body)['name'] == 'SkyView' and
-      json.loads(man_body)['display'] == 'standalone', 'the page offers a web app manifest named SkyView')
+check('application/manifest+json' in man_head and json.loads(man_body)['name'] == 'SkyPuppy3D' and
+      json.loads(man_body)['display'] == 'standalone', 'the page offers a web app manifest named SkyPuppy3D')
 _real_open = open
 web.open = lambda p, m='r': _real_open(os.path.join(ROOT, p.lstrip('/')), m)
 a2, b2 = socket.socketpair()
@@ -882,7 +908,7 @@ icon_head, _, icon_body = got2.partition(b'\r\n\r\n')
 check(b'image/png' in icon_head and icon_body[:8] == b'\x89PNG\r\n\x1a\n' and
       icon_body == _real_open(os.path.join(ROOT, 'brand', 'icon.bin'), 'rb').read() and
       'apple-touch-icon' in web.page('x', '') and 'manifest.webmanifest' in web.page('x', ''),
-      'the SkyView icon is served for the home screen')
+      'the SkyPuppy3D icon is served for the home screen')
 check(logic.team_names({}) == list(logic.DEFAULT_TEAMS) and logic.mlb_on({}) and logic.team_names({'teams': []}) == []
       and not logic.mlb_on({'teams': []}) and logic.DEFAULT_TEAMS[0] == 'Miami Marlins',
       'a new board starts with the Marlins and their minor league teams; a saved list wins')
@@ -905,7 +931,7 @@ check(choice and choice['ssid'] == 'Home' and choice['zip'] == '32801' and choic
 body = (b't=abc123def4567890&wizard=1&teams_form=1&pick=Home&password=longenough&zip=12345&teams=Miami+Marlins'
         b'&mlb=on')
 html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
-check(choice is None and 'Set up your SkyView' in html and 'id="w2" checked' in html and 'not one the board knows'
+check(choice is None and 'Set up your SkyPuppy3D' in html and 'id="w2" checked' in html and 'not one the board knows'
       in html and 'value="12345"' in html, 'a bad ZIP in the simple setup opens it again on the location step')
 body = b't=abc123def4567890&wizard=1&teams_form=1&pick=&ssid=&password=&zip=32801'
 html, choice = ask(b'POST /save HTTP/1.1\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
@@ -1731,7 +1757,7 @@ while True:
         break
     got += chunk
 a.close()
-check(got.startswith(b'HTTP/1.1 200') and b'Set up your SkyView' in got and choice is None,
+check(got.startswith(b'HTTP/1.1 200') and b'Set up your SkyPuppy3D' in got and choice is None,
       'setup mode serves the simple setup through MicroPython-style sockets')
 
 
@@ -2354,7 +2380,7 @@ class OnePhone:
 a, b = socket.socketpair()
 a.sendall(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
 check(web.serve_one(OnePhone(b), [], saved_cfg, lookup, TOKEN, True, hosts) is None and
-      b'Flight board settings' in a.recv(65536), 'a waiting phone is answered')
+      b'SkyPuppy3D settings' in a.recv(65536), 'a waiting phone is answered')
 a.close()
 check(web.new_token(bytes(range(8))) == '0001020304050607', 'the token is 16 hex letters')
 q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07captive\x05apple\x03com\x00\x00\x01\x00\x01'
@@ -3120,7 +3146,7 @@ check(len(at_press) >= 2 and at_press[-1] > 5, 'pressing button A shows the sett
 form = b'ssid=Home&password=&zip=32801&range=12&overhead=30&card=9&screens=8&t='
 phone_get = PhoneSock(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
 texts, saved, how = run_app(60, cfg, phones={30: phone_get})
-check(b'Flight board settings' in phone_get.out and b'id="t1" checked' in phone_get.out and not saved,
+check(b'SkyPuppy3D settings' in phone_get.out and b'id="t1" checked' in phone_get.out and not saved,
       'on the home Wi-Fi the board serves the settings page while it shows flights')
 token_now = phone_get.out.split(b'name="t" value="')[1].split(b'"')[0]
 check(len(token_now) == 16, 'the page carries this start\'s token')
