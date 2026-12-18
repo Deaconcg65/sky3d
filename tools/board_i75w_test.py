@@ -2418,7 +2418,10 @@ body = b'ssid=Home&password=&zip=32801&range=20&overhead=30&card=9&screens=8&fol
 html, choice = ask(b'POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n' % len(body) + body,
                    old=saved_cfg, home=True, hosts=hosts)
 check(choice and choice['password'] == 'savedpass1' and choice['range_miles'] == 20 and choice['fresh'] is False and
-      'back in about half a minute' in html, 'saving from home keeps the Wi-Fi, takes the new settings and restarts')
+      'back in about a minute' in html and 'Back to settings' in html and "location.replace('/')" in html and
+      "fetch('/manifest.webmanifest'" in html,
+      'saving from home keeps the Wi-Fi, takes the new settings and restarts; the page comes back to the settings by '
+      'itself once the board answers, or with its button')
 body = b'ssid=Cabin&password=cabinpass1&zip=32801&t=' + TOKEN.encode()
 html, choice = ask(b'POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n' % len(body) + body,
                    old=saved_cfg, home=True, hosts=hosts)

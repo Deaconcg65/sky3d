@@ -410,11 +410,20 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     return page('Set up ' + APP_NAME, inner)
 
 
+# On the home Wi-Fi the Saved page waits for the board to come back from its restart, then opens the settings again
+# by itself (Chris, December 18: after Save there was no way back). It asks for the small app file every 3 seconds,
+# from 10 seconds on, so it never mistakes the board's last moments before the restart for its return.
+BACK_SCRIPT = ("<script>setTimeout(function t(){fetch('/manifest.webmanifest',{cache:'no-store'})"
+               ".then(function(r){if(r.ok){location.replace('/')}else{setTimeout(t,3000)}})"
+               ".catch(function(){setTimeout(t,3000)})},10000)</script>")
+
+
 def done_page(ssid, home=False, wifi_changed=True):
     if home and not wifi_changed:
-        return page('Saved', SPINNER + '<h1>Saved</h1><p>The board restarts with the new settings and is back in '
-                    'about half a minute. To change them again, open <b>http://' + NAME + '.local</b> or press button A on the '
-                    'board.</p>')
+        return page('Saved', SPINNER + '<h1>Saved</h1><p class="big">Restarting with your settings, back in about '
+                    'a minute.</p><p>This page goes back to the settings by itself once the board answers.</p>'
+                    '<form action="/" method="get"><button type="submit">Back to settings</button></form>' +
+                    BACK_SCRIPT)
     return page('Saved', SPINNER + '<h1>Saved</h1><p>The board is restarting and joining <b>' + logic.escape(ssid) +
                 '</b>. Watch its screen. If it cannot join, it opens its setup network again by itself, and you can '
                 'join ' + SETUP_NETWORK + ' to fix it.</p><p>Later, with your phone on ' + logic.escape(ssid) +
