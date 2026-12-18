@@ -160,12 +160,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
                       logic.OVERHEAD_LIMITS, 'seconds, at least') +
               _number('card', 'Each flight shows', val('card', str(nums['card_seconds'])), logic.CARD_LIMITS,
                       'seconds') +
-              '</div><label for="cities">Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>'
-              '<textarea id="cities" name="cities" rows="3" maxlength="400" autocomplete="off">' +
-              val('cities', ', '.join(logic.city_list(old))) + '</textarea>'
-              '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up slowly. Separate them '
-              'with commas, put them in any order, and leave the box empty for none. Type a ZIP code for any town, '
-              'or one of these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>'
+              '</div>'
               '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
               '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
               val('follow', follow) + '" autocapitalize="characters" autocomplete="off">'
@@ -189,7 +184,8 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     inner += ('<label for="stay">Show</label><select id="stay" name="stay">' +
               ''.join('<option value="%s"%s>%s</option>' % (k, ' selected' if k == stay else '', w) for k, w in choices) +
               '</select><p class="small">A flight that comes overhead always takes the screen.</p>' +
-              _teams(val('teams', ', '.join(logic.team_names(old))),
+              _cities(typed_list(typed, 'cities', logic.city_list(old))) +
+              _teams(typed_list(typed, 'teams', logic.team_names(old)),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
               '<label for="bday">Birthday to celebrate on the board (cake, confetti and the age, all that day)</label>'
               '<div class="row"><div><input id="bday" name="bday" maxlength="10" placeholder="9/20/2001" '
@@ -237,7 +233,46 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     return page(APP_NAME + ' settings', inner)
 
 
-def _teams(value, mlb, old):
+def typed_list(typed, field, saved):
+    """What a list of boxes (teams, weather cities) shows: what was just typed, when the page comes back with an
+    error, else what is saved."""
+    v = typed.get(field)
+    if isinstance(v, str):
+        return v.replace(',', '\n').split('\n')
+    return list(saved)
+
+
+def line_boxes(prefix, values, count, placeholder):
+    """count boxes, one thing in each, named prefix1, prefix2, ... (joined into one list again by join_lines)."""
+    out = ''
+    values = [' '.join(v.split()) for v in values if isinstance(v, str) and v.strip()][:count]
+    for i in range(count):
+        v = values[i] if i < len(values) else ''
+        out += ('<input id="%s%d" name="%s%d" maxlength="40" autocomplete="off" placeholder="%s" value="%s" '
+                'aria-label="%d">' % (prefix, i + 1, prefix, i + 1, placeholder if i == 0 else '', logic.escape(v),
+                                      i + 1))
+    return out
+
+
+def join_lines(fields, prefix, count, field):
+    """Put the one-per-box answers (prefix1 to prefixN) back into the one field the rest of the board reads, a line
+    each, when the page sent boxes."""
+    names = ['%s%d' % (prefix, i + 1) for i in range(count)]
+    if any(n in fields for n in names):
+        fields[field] = '\n'.join(fields.get(n) or '' for n in names)
+    return fields
+
+
+def _cities(values):
+    """The weather cities part of the Apps tab: one box for each city, in the order to show them."""
+    return ('<label>Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>' +
+            line_boxes('city', values, logic.MOST_CITIES, 'Atlanta, or a ZIP code') +
+            '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up '
+            'slowly. One city in each box; leave the boxes empty for none. Type a ZIP code for any town, or one of '
+            'these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>')
+
+
+def _teams(values, mlb, old):
     """The baseball scores part of the Apps tab: the teams to follow and whether major league teams count."""
     found = logic.saved_teams(old)
     note = ''
@@ -246,13 +281,12 @@ def _teams(value, mlb, old):
     missed = old.get('teams_missed') if found is not None and isinstance(old.get('teams_missed'), list) else []
     if missed:
         note += ' Not found: ' + ', '.join(logic.escape(m) for m in missed if isinstance(m, str)) + '. Check the name.'
-    return ('<label for="teams">Baseball teams to follow (up to ' + str(logic.MOST_TEAMS) + ')</label>'
-            '<textarea id="teams" name="teams" rows="2" maxlength="250" autocomplete="off">' + value + '</textarea>'
+    return ('<label>Baseball teams to follow (up to ' + str(logic.MOST_TEAMS) + ')</label>' +
+            line_boxes('team', values, logic.MOST_TEAMS, 'Hartford Yard Goats') +
             '<label class="check"><input type="checkbox" name="mlb" value="on"' + (' checked' if mlb else '') +
-            '>Major league teams too</label><p class="small">Live scores for these teams on game days. Type each '
-            "team's name, like Hartford Yard Goats, Yard Goats or HFD, separated by commas. Minor league teams "
-            'always count; tick the box for major league teams too. The board looks them up when it restarts.' +
-            note + '</p>')
+            '>Major league teams too</label><p class="small">Live scores for these teams on game days. One team in '
+            "each box: its name, like Hartford Yard Goats, Yard Goats or HFD. Minor league teams always count; tick "
+            'the box for major league teams too. The board looks them up when it restarts.' + note + '</p>')
 
 
 HOME_TIP = ('<p><b>Keep this page on your phone like an app.</b> With your phone on the same Wi-Fi as the board, open '
@@ -333,20 +367,19 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
               '<label class="go" for="w3">Next</label><label class="back" for="w1">Back</label></div>')
     # ---- 3: teams ----
     if typed.get('teams_form'):
-        teams, mlb = val('teams', ''), typed.get('mlb') == 'on'
+        teams, mlb = typed_list(typed, 'teams', []), typed.get('mlb') == 'on'
     elif isinstance(old.get('teams'), list):
-        teams, mlb = logic.escape(', '.join(logic.team_names(old))), logic.mlb_on(old)
+        teams, mlb = logic.team_names(old), logic.mlb_on(old)
     else:
-        teams, mlb = logic.escape(', '.join(logic.DEFAULT_TEAMS)), True
+        teams, mlb = list(logic.DEFAULT_TEAMS), True
     inner += ('<div class="pane q3"><p class="step">Step 3 of 4</p><h1>Your baseball teams</h1>'
-              '<p>On game days the board shows their live scores. Change them if you like, with commas between '
-              'them, or leave the box empty for none.</p>'
-              '<label for="teams">Teams (up to ' + str(logic.MOST_TEAMS) + ')</label>'
-              '<textarea id="teams" name="teams" rows="4" maxlength="250" autocomplete="off">' + teams +
-              '</textarea><label class="check"><input type="checkbox" name="mlb" value="on"' +
+              '<p>On game days the board shows their live scores. Change them if you like, one team in each box, '
+              'or leave the boxes empty for none.</p>'
+              '<label>Teams (up to ' + str(logic.MOST_TEAMS) + ')</label>' +
+              line_boxes('team', teams, logic.MOST_TEAMS, 'Hartford Yard Goats') +
+              '<label class="check"><input type="checkbox" name="mlb" value="on"' +
               (' checked' if mlb else '') + '>Major league teams too</label>'
               '<label class="go" for="w4">Next</label><label class="back" for="w2">Back</label></div>')
-    # ---- 4: save ----
     inner += ('<div class="pane q4"><p class="step">Step 4 of 4</p><h1>All set</h1>'
               '<p class="big">Tap Save. The board restarts, joins your Wi-Fi and starts showing the planes near you. '
               'It takes about a minute.</p><button class="go" type="submit">Save and start</button>'
@@ -542,6 +575,7 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     wizard = not home and path != '/all'      # the board's own setup network: the four simple steps first
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
+        join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES, 'cities')
         if fields.get('t') != token:
             send(conn, '200 OK', form_page(networks, old, 'That page was from before the board restarted. Check '
                                            'the settings and save again.', home, token))

@@ -828,8 +828,17 @@ check(web.read_choice(dict(form_ok, spot='Main St'), lookup)[0] is None, 'an add
 pg = web.form_page([], old_found)
 check('name="spot"' in pg and '28.5501, -81.3702' in pg and '12 Main St, Orlando FL' in pg,
       'the settings page shows the exact spot box and the spot in use')
-check('name="cities"' in pg and 'New York, Chicago' in pg and 'Washington DC' in pg,
-      'the settings page lists the weather cities, the twelve by default, and the names it knows')
+check('name="city1" maxlength="40" autocomplete="off" placeholder="Atlanta, or a ZIP code" value="New York"' in pg and
+      'name="city2"' in pg and 'value="Chicago"' in pg and 'name="city10"' in pg and 'name="city11"' not in pg and
+      'Washington DC' in pg and pg.index('name="city1"') > pg.index('class="pane p4"'),
+      'the Apps tab has a box for each weather city, the ten by default filled in, and the names it knows')
+fields = web.join_lines({'city1': 'Atlanta', 'city2': '', 'city3': '06896', 't': 'x'}, 'city', 10, 'cities')
+check(fields['cities'].split('\n')[:3] == ['Atlanta', '', '06896'] and
+      logic.read_cities(fields['cities'], lambda z: (1, 2))[0] == ['Atlanta', '06896'] and
+      web.join_lines({'zip': '1'}, 'city', 10, 'cities') == {'zip': '1'},
+      'the city boxes come back as one list, empty boxes skipped; a page with no boxes is left alone')
+check(web.typed_list({'cities': 'Atlanta\n\nDenver'}, 'cities', ['x']) == ['Atlanta', '', 'Denver'] and
+      web.typed_list({}, 'cities', ['x']) == ['x'], 'a page sent back with an error keeps what was typed in the boxes')
 g4, e4 = web.read_choice(dict(form_ok, cities='Denver\r\n32801'), lookup)
 check(g4 and g4['cities'] == ['Denver', '32801'], 'weather cities typed on the page are saved in order')
 check(web.read_choice(dict(form_ok, cities='Gotham'), lookup)[0] is None, 'an unknown weather city is refused')
@@ -2914,8 +2923,9 @@ check(len(FakeI75.pushed) == 2 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in
       'the scores screen draws inside the budget, and scrolls when there are more than three games')
 pg = web.form_page([], {'zip': '32801', 'ssid': 'Home', 'teams': ['HFD', '<x>'], 'mlb': True, 'teams_for': [['HFD', '<x>'],
                    True], 'team_ids': [{'id': 538, 'short': 'HFD', 'sport': 12}], 'teams_missed': ['<x> (not found)']})
-check('name="teams"' in pg and 'name="mlb" value="on" checked' in pg and 'Found: HFD' in pg and
-      'Not found: &lt;x&gt; (not found)' in pg, 'the Apps tab has the baseball teams, the major league box, and what was found')
+check('name="team1"' in pg and 'value="HFD"' in pg and 'value="&lt;x&gt;"' in pg and 'name="team6"' in pg and
+      'name="team7"' not in pg and 'name="mlb" value="on" checked' in pg and 'Found: HFD' in pg and
+      'Not found: &lt;x&gt; (not found)' in pg, 'the Apps tab has a box for each of six baseball teams, the major league box, and what was found')
 old_cfg = dict(cfg)
 kept, e = web.read_choice(dict(form_ok, apps_form='1', teams='HFD'), lookup, old_cfg)
 changed, e = web.read_choice(dict(form_ok, apps_form='1', teams='HFD', mlb='on'), lookup, old_cfg)
