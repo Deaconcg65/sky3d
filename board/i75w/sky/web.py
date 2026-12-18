@@ -9,6 +9,13 @@ MOST_BODY = 4096
 NAME = 'skypuppy3d'                 # the board's name on the home network: http://skypuppy3d.local
 SETUP_NETWORK = 'skypuppy3d-setup'
 SETUP_ADDRESS = '192.168.4.1'
+route_status = ''                    # how the board's last look for flights' routes went (set by sky/app.py)
+flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
+# The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
+# December 18, when Chris found that screen too hard to read)
+CREDITS = ('Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Where flights are from and going: '
+           'adsb.im and adsb.lol. Weather from the National Weather Service. Baseball scores from MLB\'s free stats '
+           'service, for personal use.')
 APP_NAME = 'SkyPuppy3D'                # the name under the icon when the page is added to a phone's home screen
 ICON_FILE = '/brand/icon.bin'        # that icon, 180 by 180, from Chris's SkyPuppy3D logo (a PNG, named .bin because the updater only takes .py, .mpy, .json, .bin and .txt; served at /icon.png)
 MANIFEST = ('{"name":"SkyPuppy3D","short_name":"SkyPuppy3D","start_url":"/","display":"standalone",'
@@ -161,6 +168,11 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               _number('card', 'Each flight shows', val('card', str(nums['card_seconds'])), logic.CARD_LIMITS,
                       'seconds') +
               '</div>'
+              '<input type="hidden" name="flights_form" value="1"><div class="row">' +
+              _onoff('routes', 'Where each flight is from and going', val('routes', 'on' if logic.routes_on(old)
+                                                                            else 'off'), 'Show it', "Don't show it") +
+              '</div><p class="small">' + logic.escape(route_status or logic.route_words([], logic.routes_on(old))) +
+              '</p>'
               '<label for="follow">Flights to follow, up to three (like DL1234, UA 455)</label>'
               '<input id="follow" name="follow" maxlength="40" placeholder="DL1234, UA455" value="' +
               val('follow', follow) + '" autocapitalize="characters" autocomplete="off">'
@@ -227,9 +239,9 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'it, hold button A while you plug it back in, and keep holding until it says Set me up. Then on your '
               'phone join the Wi-Fi network <b>' + SETUP_NETWORK + '</b>. This page opens by itself; if it does not, '
               'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
-              'setup network by itself after a minute, so you can fix it.</p>'
-              '<p class="small">Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Weather from '
-              'the National Weather Service. Routes from adsb.im and adsb.lol. Baseball scores from MLB\'s free stats service, for personal use.</p></div>')
+              'setup network by itself after a minute, so you can fix it.</p></div>')
+    inner += '<p class="small">' + CREDITS + (' Flights are coming from ' + logic.escape(flight_source) + ' now.'
+                                              if flight_source else '') + '</p>'
     return page(APP_NAME + ' settings', inner)
 
 
@@ -337,6 +349,7 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     inner += hidden('follow', ', '.join(c for c in old.get('follow', []) if isinstance(c, str)))
     inner += hidden('antenna', old.get('antenna_typed', '') if isinstance(old.get('antenna_typed'), str) else '')
     inner += hidden('wipes', 'on' if logic.wipes_on(old) else 'off')
+    inner += hidden('routes', 'on' if logic.routes_on(old) else 'off')
     inner += hidden('bday', logic.birthday_text(old))
     inner += hidden('bday_name', (logic.birthday(old) or {}).get('name', ''))
     # ---- 1: Wi-Fi ----
@@ -442,6 +455,10 @@ def read_choice(fields, zip_lookup, old=None):
         return None, born_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
+    if 'routes' in fields:
+        choice['routes'] = fields.get('routes') != 'off'
+    elif isinstance(old.get('routes'), bool):
+        choice['routes'] = old['routes']
     if 'wipes' in fields:
         choice['wipes'] = fields.get('wipes') != 'off'
     elif isinstance(old.get('wipes'), bool):

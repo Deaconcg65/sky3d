@@ -778,7 +778,8 @@ def face_spans(data, size, face=(246, 241, 231)):
 class Rotation:
     """The apps take turns on the screen: the flights the owner follows that are in the air, nearby flights (one card
     each, closest first), then the weather now, the next few days, weather around the country, and the clock. An app
-    with nothing to show is skipped. Every tenth round ends with a short credit for the flight data."""
+    with nothing to show is skipped. (The credit for the data is on the settings page, not the board: Chris, December
+    18, found the board's credit screen too hard to read.)"""
 
     def __init__(self, card_seconds=12, screen_seconds=8, credit_seconds=4):
         self.card_seconds, self.screen_seconds, self.credit_seconds = card_seconds, screen_seconds, credit_seconds
@@ -802,13 +803,11 @@ class Rotation:
                 secs = self.screen_seconds
             q.append((kind, 0, secs))
         self.rounds += 1
-        if self.rounds % 10 == 0:
-            q.append(('credit', 0, self.credit_seconds))
         return q
 
     def frame(self, now, flights, have=(), followed=0):
         """What to show now: ('follow', index) for a flight the owner follows, ('flight', index), ('weather', 0),
-        ('forecast', 0), ('cities', 0), ('clock', 0) or ('credit', 0). have is which of weather, forecast and
+        ('forecast', 0), ('cities', 0) or ('clock', 0). have is which of weather, forecast and
         cities have something to show (True means the weather alone); the clock always does. Each round starts with
         the followed flights that are in the air."""
         if have is True:
@@ -1236,8 +1235,9 @@ def santa_card(phase):
 # the board cycle through the apps too"). The apps that are on take turns; or the board stays on one of them. A
 # flight that comes overhead takes the screen whatever is on. (app, name on the settings page, its screens)
 APPS = (
-    ('flights', 'Flights nearby', ('follow', 'flight', 'credit')),
-    ('weather', 'Weather here', ('weather', 'forecast')),
+    ('flights', 'Flights nearby', ('follow', 'flight')),
+    ('weather', 'Weather here', ('weather',)),
+    ('forecast', '5-day forecast here', ('forecast',)),    # Chris, December 18: "cycle through local 5 day weather"
     ('cities', 'Weather cities', ('cities',)),
     ('scores', 'Baseball scores', ('scores',)),
     ('clock', 'Clock', ('clock',)),
@@ -1391,10 +1391,13 @@ def _period_day(period):
         return ''
 
 
+FORECAST_DAYS = 5    # the days the forecast screen shows, after today
+
+
 def weather_info(obs, periods, day=True):
     """Everything the three local weather screens show, from the latest observation and the forecast periods:
     {'temp': 72 or None, 'words': 'Partly Cloudy', 'kind': 'partly', 'high': 81 or None, 'low': 62 or None,
-    'days': [('Sat', 64, 41, 'rain'), ...] for the next three days}. day says whether it is daytime at the board,
+    'days': [('Sat', 64, 41, 'rain'), ...] for the next five days}. day says whether it is daytime at the board,
     for the picture of a clear sky now. None when there is nothing to show."""
     temp = _fahrenheit(obs)
     words = ''
@@ -1416,7 +1419,7 @@ def weather_info(obs, periods, day=True):
         if not words:
             words = _text_words(first.get('shortForecast'))
         for i, x in enumerate(periods):
-            if i == 0 or not x.get('isDaytime') or len(days) >= 3:
+            if i == 0 or not x.get('isDaytime') or len(days) >= FORECAST_DAYS:
                 continue
             hi = _num(x.get('temperature'))
             lo = None
@@ -1787,6 +1790,32 @@ SETTINGS = (
     ('card_seconds', 'card', CARD_LIMITS, 12),
     ('screen_seconds', 'screens', SCREEN_LIMITS, 30),
 )
+
+
+def routes_on(c):
+    """Whether flight cards show where each flight is from and going (the route services): on unless turned off."""
+    return not (isinstance(c, dict) and c.get('routes') is False)
+
+
+def route_words(tries, on=True):
+    """How the board's last look for flights' routes went, in a sentence for the settings page. tries is
+    (service, found, asked, how it failed) for each service asked, in turn: how it failed is None when the service
+    answered, 0 when it did not answer, else the code it refused with."""
+    head = 'Where flights are from and going: '
+    if not on:
+        return head + 'turned off.'
+    if not tries:
+        return head + 'no airline flight has been looked up since the board started.'
+    words = []
+    for name, got, n, failed in tries:
+        if failed is None:
+            words.append('%s knew %d of %d' % (name, got, n))
+        elif failed:
+            words.append('%s refused the board (%d)' % (name, failed))
+        else:
+            words.append('%s did not answer' % name)
+    return head + 'found %d of the last %d flights looked up (%s).' % (sum(t[1] for t in tries), tries[0][2],
+                                                                       '; '.join(words))
 
 
 def wipes_on(c):

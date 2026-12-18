@@ -66,6 +66,7 @@ setup_asked = screen.button('A')
 screen.waiting('Starting', 'v' + VERSION)
 config = store.load_config()
 screen.wipes = logic.wipes_on(config)
+routes_on = logic.routes_on(config)   # where each flight is from and going, on its card
 
 if config is None or setup_asked:
     from sky import setup
@@ -192,6 +193,8 @@ def serve_settings():
     """Answer a phone asking for the settings page, if one is. A save is kept and the board restarts with it."""
     if server is None:
         return
+    web.route_status = logic.route_words(net.route_tries, routes_on)
+    web.flight_source = net.source or ''
     choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()))
     if choice is None:
         return
@@ -296,7 +299,7 @@ while True:
         over = overhead.update(now, planes)
         near = set(p['hex'] for p in shown)
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
-        if not quiet:
+        if not quiet and routes_on:
             net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
         on_cities = on_holiday = on_scores = False
@@ -306,7 +309,7 @@ while True:
         elif over:
             # a flight that has just come overhead goes up at once, with no transition to wait through
             view_is(('over', over['hex']), cut=not was_overhead)
-            lines, under, climb = logic.card(over, net.leg(over), phase)
+            lines, under, climb = logic.card(over, net.leg(over) if routes_on else None, phase)
             flash = now - overhead.since < 3 and now % 2 == 0
             screen.flight(logic.badge_of(over), lines, under, climb, logic.colour_of(over), flash)
             was_overhead = True
@@ -333,7 +336,7 @@ while True:
             p = (shown[i] if kind == 'flight' else far[i]) if kind in ('flight', 'follow') else None
             view_is((kind, p['hex']) if p else (kind, i))
             if p:
-                lines, under, climb = logic.card(p, net.leg(p), phase)
+                lines, under, climb = logic.card(p, net.leg(p) if routes_on else None, phase)
                 # a followed flight's number shows in amber, a nearby one's in its airline's colour
                 screen.flight(logic.badge_of(p), lines, under, climb, AMBER if kind == 'follow' else logic.colour_of(p))
             elif kind == 'weather':
@@ -363,9 +366,6 @@ while True:
             elif kind == 'santa':
                 lines, under, climb = logic.santa_card(phase)
                 screen.flight(('', 0, '@sleigh'), lines, under, climb, 0xe23b3b)
-            elif kind == 'credit':
-                screen.page('Flights from', [net.source or 'free networks', 'Routes from'] + net.route_note.split(', ')[:2],
-                            GREY, GREY)   # each route service on its own line, so neither is cut off
             else:
                 if utc is None:
                     screen.waiting('Waiting for', 'the time')

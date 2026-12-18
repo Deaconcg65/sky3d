@@ -646,18 +646,22 @@ class Screen:
 
     @budget
     def forecast(self, days):
-        """The next few days in columns: the day, its picture, the high and the low. days from logic.weather_info."""
+        """The next five days in columns: the day, its picture, the high and the low. days from logic.weather_info.
+        Fewer days (a short forecast) get wider columns."""
         key = ('d', tuple(days))
         if not self._start(key):
             return
-        col = WIDTH // 3
+        days = days[:logic.FORECAST_DAYS]
+        col = WIDTH // max(3, len(days))
+        left = (WIDTH - col * max(3, len(days))) // 2
+        size = 18 if col >= 24 else 16
         self.g.set_font('bitmap8')
-        for i, (name, hi, lo, kind) in enumerate(days[:3]):
-            x = i * col
+        for i, (name, hi, lo, kind) in enumerate(days):
+            x = left + i * col
             self.pen(WHITE)
             self.g.text(name, x + (col - self.g.measure_text(name, 1)) // 2, 2, -1, 1)
             if kind:
-                self.icon(kind, x + (col - 18) // 2, 13, 18)
+                self.icon(kind, x + (col - size) // 2, 13, size)
             hi_t = '%d' % hi
             self.pen(WHITE)
             self.g.text(hi_t, x + (col - self.g.measure_text(hi_t, 1)) // 2, 37, -1, 1)

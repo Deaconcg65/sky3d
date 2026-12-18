@@ -168,8 +168,8 @@ r3.frame(0, two, True)
 r3.frame(6, two, True)
 check(r3.frame(7, two[:1], True) != ('flight', 1), 'a flight that has gone is skipped at once')
 r4 = logic.Rotation(card_seconds=1, screen_seconds=1, credit_seconds=1)
-kinds = [r4.frame(t, [], True)[0] for t in range(60)]
-check('credit' in kinds, 'the flight data credit shows every tenth round')
+kinds = [r4.frame(t, [], True)[0] for t in range(200)]
+check('credit' not in kinds, 'the board shows no credit screen (the credits are on the settings page)')
 
 # ---------- time ----------
 check(logic.http_date('Sun, 22 Nov 2026 15:04:05 GMT') == 1795359845, 'reads the Date a web server sends')
@@ -211,8 +211,9 @@ week = [period('This Afternoon', '2026-12-04T13:00:00-05:00', True, 81, 'Sunny')
 info = logic.weather_info(obs, week)
 check(info['temp'] == 72 and info['words'] == 'Partly Cloudy' and info['kind'] == 'partly' and
       info['high'] == 81 and info['low'] == 62, 'weather now: 72F, partly cloudy, today 81 and 62')
-check(info['days'] == [('Sat', 64, 41, 'rain'), ('Sun', 50, 30, 'partly'), ('Mon', 38, 25, 'snow')],
-      'the next three days, by their real day of the week, with highs, lows and pictures')
+check(info['days'] == [('Sat', 64, 41, 'rain'), ('Sun', 50, 30, 'partly'), ('Mon', 38, 25, 'snow'),
+                      ('Tue', 44, None, 'sun')],
+      'the next days (up to five), by their real day of the week, with highs, lows and pictures')
 check(logic.high_low_text(info) == 'High 81  Low 62', 'high and low line')
 night = logic.weather_info(obs, week[1:], day=False)
 check(night['high'] is None and night['low'] == 62 and logic.high_low_text(night) == 'Low 62 tonight' and
@@ -792,19 +793,36 @@ check(logic.near_zip((28.55, -81.37), (28.54, -81.38)) and not logic.near_zip((2
 form_ok = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
 g, e = web.read_choice(dict(form_ok, wipes='off', apps_form='1', app_flights='on', app_clock='on', stay='clock'), lookup)
 g2, e2 = web.read_choice(form_ok, lookup, g)
-check(g['wipes'] is False and g['apps_off'] == ['weather', 'cities', 'scores', 'holidays'] and g['stay'] == 'clock' and
+check(g['wipes'] is False and g['apps_off'] == ['weather', 'forecast', 'cities', 'scores', 'holidays'] and g['stay'] == 'clock' and
       g2['wipes'] is False and g2['apps_off'] == g['apps_off'] and g2['stay'] == 'clock' and
-      web.read_choice(dict(form_ok, wipes='on'), lookup)[0]['wipes'] is True,
+      web.read_choice(dict(form_ok, wipes='on'), lookup)[0]['wipes'] is True and
+      web.read_choice(dict(form_ok, routes='off'), lookup)[0]['routes'] is False and
+      web.read_choice(form_ok, lookup, {'routes': False})[0]['routes'] is False and
+      'routes' not in web.read_choice(form_ok, lookup)[0] and logic.routes_on({}) and
+      not logic.routes_on({'routes': False}),
       'apps, the one to stay on and transitions are saved from the phone, and kept when not on the form')
 page_html = web.form_page([], g)
+web.route_status = logic.route_words([('adsb.im', 2, 5, None), ('adsb.lol', 1, 3, None)])
+web.flight_source = 'airplanes.live'
+rp = web.form_page([], {})
+check('name="routes"' in rp and 'found 3 of the last 5 flights looked up (adsb.im knew 2 of 5; adsb.lol knew 1 of 3)'
+      in rp and 'National Weather Service' in rp and 'coming from airplanes.live now' in rp and
+      rp.index('National Weather Service') > rp.index('class="pane p3"'),
+      'the Flights tab has the from-and-to setting and how the last route look went; the credits under every tab')
+check(logic.route_words([('adsb.im', 0, 4, 403), ('adsb.lol', 0, 4, 0)]).endswith(
+      'found 0 of the last 4 flights looked up (adsb.im refused the board (403); adsb.lol did not answer).') and
+      'no airline flight' in logic.route_words([]) and logic.route_words([], False).endswith('turned off.'),
+      'the route status in plain words: refused, no answer, nothing looked up yet, turned off')
+web.route_status = web.flight_source = ''
 check('name="wipes"' in page_html and 'name="app_flights" value="on" checked' in page_html and
       'name="app_weather" value="on">' in page_html and '<option value="clock" selected>Only Clock' in page_html and
       'for="t4">Apps' in page_html, 'the Apps tab shows which apps are on and the one the board stays on')
-check(logic.allowed_kinds({}) == {'follow', 'flight', 'credit', 'weather', 'forecast', 'cities', 'scores', 'clock',
+check(logic.allowed_kinds({}) == {'follow', 'flight', 'weather', 'forecast', 'cities', 'scores', 'clock',
                                   'holiday', 'santa'} and
-      logic.allowed_kinds({'apps_off': ['clock', 'holidays']}) == {'follow', 'flight', 'credit', 'weather', 'forecast',
+      logic.allowed_kinds({'apps_off': ['clock', 'holidays']}) == {'follow', 'flight', 'weather', 'forecast',
                                                                     'cities', 'scores'} and
-      logic.allowed_kinds({'stay': 'weather'}) == {'weather', 'forecast'} and
+      logic.allowed_kinds({'stay': 'weather'}) == {'weather'} and
+      logic.allowed_kinds({'stay': 'forecast'}) == {'forecast'} and
       logic.allowed_kinds({'apps_off': [a[0] for a in logic.APPS]}) == {'clock'} and
       not logic.holidays_on({'apps_off': ['holidays']}) and logic.holidays_on({'apps_off': ['bogus']}),
       'the screens that take turns come from the apps that are on, or the one to stay on')
@@ -2432,7 +2450,15 @@ check('Redding, CT' in texts and '72F' in texts and 'High 81  Low 62' in texts a
       'the weather now shows its town under the temperature')
 s.forecast(info['days'])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
-check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next three days in columns')
+check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next days in columns')
+five = [('Sat', 64, 41, 'rain'), ('Sun', 50, 30, 'partly'), ('Mon', 38, 25, 'snow'), ('Tue', 100, -12, 'sun'),
+        ('Wed', 44, 30, 'storm'), ('Thu', 1, 2, 'cloud')]
+s.forecast(five)
+texts = [c for c in s.g.calls if c[0] == 'text']
+check([c[1] for c in texts if c[1].isalpha()] == ['Sat', 'Sun', 'Mon', 'Tue', 'Wed'] and
+      all(0 <= c[2] and c[2] + len(c[1]) * 6 <= 128 for c in texts) and not s.g.off and
+      frame_amps(FakeI75.pushed[-1]) <= scr.BUDGET_AMPS,
+      'the 5-day forecast: five columns that fit the panels, inside the power budget')
 s.cities([('Los Angeles', 102, 'sun', 'Sunny'), ('New York', -5, 'snow', 'Light Snow'), ('Las Vegas', 75, 'moon')])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('Sunny' in texts and 'Light Snow' in texts and not s.g.off, 'each city shows its sky in words: New York 41F Cloudy')
@@ -2633,9 +2659,16 @@ check(len(starts) == 4 and all(b - a >= logic.HOLIDAY_EVERY for a, b in zip(star
       all(rh.frame(t, [], ('weather',))[0] != 'holiday' for t in range(4000, 4100)),
       'on a holiday its scene plays four times an hour, and not on other days')
 ra = logic.Rotation(card_seconds=5, screen_seconds=5)
-ra.allowed = logic.allowed_kinds({'apps_off': ['weather', 'clock']})
+ra.allowed = logic.allowed_kinds({'apps_off': ['weather', 'forecast', 'clock']})
 kinds = set(ra.frame(t, [{'hex': 'a'}], ('weather', 'forecast', 'cities'))[0] for t in range(0, 300))
-check(kinds == {'flight', 'cities', 'credit'}, 'apps turned off never show')
+check(kinds == {'flight', 'cities'}, 'apps turned off never show')
+rb = logic.Rotation(card_seconds=5, screen_seconds=5)
+order = []
+for t in range(0, 60):
+    f = rb.frame(t, [], ('weather', 'forecast', 'cities'))[0]
+    if not order or order[-1] != f:
+        order.append(f)
+check(order[:3] == ['weather', 'forecast', 'cities'], 'the 5-day forecast comes right after the weather here')
 ra = logic.Rotation(card_seconds=5, screen_seconds=5)
 ra.allowed = logic.allowed_kinds({'stay': 'clock'})
 check(set(ra.frame(t, [{'hex': 'a'}], ('weather', 'cities'))[0] for t in range(300, 600)) == {'clock'},

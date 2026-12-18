@@ -70,6 +70,7 @@ class Net:
         self.source = ''
         self.routes = {}  # callsign: (route airports from logic.route_airports, when to ask again)
         self.route_note = 'not asked yet'   # how the last route ask went (ask_routes)
+        self.route_tries = []    # the last route ask, for the settings page: (service, found, asked, refusal code)
         self.followed = {}          # callsign: (the flight, or None when it is not in the air, when last heard)
         self.follow_turn, self.follow_asked = 0, -999
         self.routes_asked = -999
@@ -288,13 +289,14 @@ class Net:
         if not want:
             return
         self.routes_asked = now
-        notes, answered = [], False
+        notes, answered, tries = [], False, []
         for url in ROUTES:
             got = self.post_json(url, {'planes': want}, timeout=ROUTE_TIMEOUT)
             got = logic.route_list(got)
             name = logic.route_host(url)
             if got is None:
                 notes.append(name + (' ' + str(self.status) if self.status else ' no answer'))
+                tries.append((name, 0, len(want), self.status or 0))
                 continue
             answered = True
             left = []
@@ -305,6 +307,7 @@ class Net:
                 else:
                     left.append(w)
             notes.append('%s %d/%d' % (name, len(want) - len(left), len(want)))
+            tries.append((name, len(want) - len(left), len(want), None))
             want = left
             if not want:
                 break
@@ -312,6 +315,7 @@ class Net:
             for w in want:
                 self.routes[w['callsign']] = ([], now + 600)
         self.route_note = ', '.join(notes)[:40]
+        self.route_tries = tries
 
     # ---------- an exact spot ----------
 
