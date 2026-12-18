@@ -286,6 +286,7 @@ def _cities(values):
     """The weather cities part of the Apps tab: one box for each city, in the order to show them."""
     return ('<label>Weather cities, in the order to show them (up to ' + str(logic.MOST_CITIES) + ')</label>' +
             line_boxes('city', values, logic.MOST_CITIES, 'Atlanta, or a ZIP code') +
+            '<p class="small">Type a ZIP for any town (Key West, FL = 33040), or a big-city name like Miami.</p>' +
             '<p class="small">Your own weather always shows first. Then these, three at a time; more scroll up '
             'slowly. One city in each box; leave the boxes empty for none. Type a ZIP code for any town, or one of '
             'these names: ' + ', '.join(c[0] for c in logic.CITIES) + '.</p>')

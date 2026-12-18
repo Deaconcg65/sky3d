@@ -878,6 +878,9 @@ check('name="city1" maxlength="40" autocomplete="off" placeholder="Atlanta, or a
       'name="city2"' in pg and 'value="Chicago"' in pg and 'name="city10"' in pg and 'name="city11"' not in pg and
       'Washington DC' in pg and pg.index('name="city1"') > pg.index('class="pane p4"'),
       'the Apps tab has a box for each weather city, the ten by default filled in, and the names it knows')
+check('Type a ZIP for any town (Key West, FL = 33040), or a big-city name like Miami.' in pg and
+      pg.index('Type a ZIP for any town') > pg.index('name="city10"'),
+      'a one-line ZIP hint sits right under the weather city boxes')
 fields = web.join_lines({'city1': 'Atlanta', 'city2': '', 'city3': '06896', 't': 'x'}, 'city', 10, 'cities')
 check(fields['cities'].split('\n')[:3] == ['Atlanta', '', '06896'] and
       logic.read_cities(fields['cities'], lambda z: (1, 2))[0] == ['Atlanta', '06896'] and
