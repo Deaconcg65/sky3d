@@ -15,9 +15,10 @@ import math
 # weather in the clock's smooth lettering.
 # 1.5.1 tells the owner's phone (ntfy.sh) when an update is taken back or the board restarts itself.
 # 1.5.2 has the fixes from Codex's review: the upward wipe, the overhead flight, the memory restart.
+# 1.5.3 keeps an update on trial for its first day: three restarts for memory in that day take it back.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.2'
+RELEASE = '1.5.3'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -1180,10 +1181,12 @@ def alert_words(where, taken_back=None, restarts=0, tested=True):
     out = []
     name = 'SkyPuppy3D' + (' (' + where + ')' if where else '')
     if taken_back is not None:
-        bad, now = taken_back
-        out.append((name + ': update taken back', 'An update%s did not start right three times, so the board went back '
-                    'to %s by itself. It is running normally and will not take that update again.' %
-                    ((' to v' + bad) if bad else '', ('v' + now) if now else 'the version before')))
+        bad, now, why = (tuple(taken_back) + ('start',))[:3]
+        what = ('had to restart itself three times in its first day' if why == 'day' else
+                'did not start right three times')
+        out.append((name + ': update taken back', 'An update%s %s, so the board went back to %s by itself. It is '
+                    'running normally and will not take that update again.' %
+                    ((' to v' + bad) if bad else '', what, ('v' + now) if now else 'the version before')))
     if restarts:
         out.append((name + ': restarted itself', 'The board ran short of memory and restarted itself %d time%s since '
                     'the last alert. It is running again; no action needed unless this keeps happening.' %

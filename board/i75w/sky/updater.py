@@ -304,6 +304,45 @@ def update_worked():
     remove(TRIAL + '.new')
 
 
+def update_started():
+    """The new version has run its first ten minutes: from here startup.py no longer counts every start, only the
+    restarts the board makes itself for memory (count_restart), for the rest of its first day. The line is
+    "day N T": N such restarts so far, T the time (seconds since 1970) its first day began, 0 until known."""
+    lines = read_list(TRIAL)
+    if lines and lines[0] and lines[0][0] not in ('day', 'worked'):
+        write_list(TRIAL, ['day 0 0'] + ['%s %s' % (t[0], t[1]) for t in lines[1:] if len(t) == 2])
+
+
+def trial_day(utc):
+    """For an update on its first day: True once the day is over (then call update_worked), else False. Sets the
+    day's start the first time the time of day is known."""
+    lines = read_list(TRIAL)
+    if not lines or not lines[0] or lines[0][0] != 'day' or utc is None:
+        return False
+    try:
+        n, began = (lines[0][1].split() + ['0'])[:2]
+        n, began = int(n), int(began)
+    except (ValueError, IndexError):
+        return False
+    if not began:
+        write_list(TRIAL, ['day %d %d' % (n, utc)] + ['%s %s' % (t[0], t[1]) for t in lines[1:] if len(t) == 2])
+        return False
+    return utc - began >= 86400
+
+
+def count_restart():
+    """Count a restart the board makes itself for memory while an update is on its first day (startup.py takes the
+    update back at the third)."""
+    try:
+        lines = read_list(TRIAL)
+        if lines and lines[0] and lines[0][0] == 'day':
+            n, began = (lines[0][1].split() + ['0'])[:2]
+            write_list(TRIAL, ['day %d %s' % (int(n) + 1, began)] +
+                       ['%s %s' % (t[0], t[1]) for t in lines[1:] if len(t) == 2])
+    except (OSError, ValueError, IndexError, MemoryError):
+        pass
+
+
 def update_on_trial():
     return there(TRIAL) or there(TRIAL + '.new')
 

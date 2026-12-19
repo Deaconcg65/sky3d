@@ -187,7 +187,9 @@ def read_text(path):
 
 
 def note_restart():
-    """Count a restart the board makes itself for memory, for the next alert (at most one a day)."""
+    """Count a restart the board makes itself for memory, for the next alert (at most one a day), and for an update
+    on its first day (updater.count_restart)."""
+    updater.count_restart()
     try:
         n, day = logic.restart_note(read_text(logic.RESTARTS))
         with open(logic.RESTARTS, 'w') as f:
@@ -200,7 +202,8 @@ def send_alerts():
     """Tell the owner's phone what the board did on its own: an update taken back, restarts for memory, and on a
     new topic that alerts work. Returns True when nothing is left to send."""
     utc = net.utc()
-    taken = read_text(logic.TAKEN_BACK) is not None
+    why = read_text(logic.TAKEN_BACK)
+    taken = why is not None
     n, last = logic.restart_note(read_text(logic.RESTARTS))
     if taken:
         web.alert_status = ('An update did not start right and was taken back; the board is on v%s.' %
@@ -210,7 +213,8 @@ def send_alerts():
     day = utc // 86400 if utc is not None else 0
     restarts = logic.restarts_due(n, last, utc)     # the restarts wait for the date: one alert a day
     tested = config.get('alert_tested') == topic
-    back = ((updater.load_manifest('/manifest.refused').get('release') or ''), logic.RELEASE) if taken else None
+    back = ((updater.load_manifest('/manifest.refused').get('release') or ''), logic.RELEASE,
+            why.strip()) if taken else None
     for title, words in logic.alert_words(net.wx_town or ('ZIP ' + config.get('zip', '')), back, restarts, tested):
         if not net.alert(topic, title, words):
             return False
@@ -264,6 +268,7 @@ was_overhead = False
 last_view = None     # which screen is up, so a new one comes in with a transition (screen.change)
 started = seconds()
 trial_open = updater.update_on_trial()
+trial_at = 0         # when to look at the update's trial next
 # The settings code shows once the board is ready to answer a phone (it has the time and has looked for flights and
 # weather once): Chris, December 18, scanned it while the board was still starting up and the page did not load.
 address_until = code_until = 0
@@ -507,9 +512,14 @@ while True:
             holiday_from = None
         if not on_scores:
             scores_from = None
-        if trial_open and now - started >= HEALTHY:
-            updater.update_worked()
-            trial_open = False
+        if trial_open and now - started >= HEALTHY and now >= trial_at:
+            # past its first ten minutes, an update stays on trial for its first day: three restarts for memory in
+            # that day and startup.py takes it back (Chris, December 19: "Add it now")
+            trial_at = now + 60
+            updater.update_started()
+            if updater.trial_day(net.utc()):
+                updater.update_worked()
+                trial_open = False
         gc.collect()
         time.sleep(0.2)
     except MemoryError:

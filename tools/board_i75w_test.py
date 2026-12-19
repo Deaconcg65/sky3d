@@ -528,7 +528,7 @@ with tempfile.TemporaryDirectory() as drive:
           'on the fourth start the earlier version comes back')
     check(read(drive, 'manifest.refused') == 'new list' and read(drive, 'update.trial') is None,
           'and the failed list is kept so it is not fetched again')
-    check(read(drive, 'update.taken_back') == '1\n', 'and a note is left so the board can tell the owner\'s phone (Dec 19)')
+    check(read(drive, 'update.taken_back') == 'start\n', 'and a note is left so the board can tell the owner\'s phone (Dec 19)')
 
 with tempfile.TemporaryDirectory() as drive:
     write(drive, 'sky/app.py', 'old')
@@ -557,6 +557,29 @@ with tempfile.TemporaryDirectory() as drive:
     run_startup(drive)
     check(read(drive, 'sky/app.py') == 'newer' and updater.update_on_trial(),
           'the list the updater writes is the one startup.py reads')
+    # Dec 19, Chris: "Add it now": past its first ten minutes an update stays on trial for its first day
+    updater.update_started()
+    check(read(drive, 'update.trial').split('\n')[0] == 'day 0 0', 'after ten good minutes the update starts its first day')
+    for _ in range(4):
+        run_startup(drive)
+    check(read(drive, 'sky/app.py') == 'newer' and read(drive, 'update.trial').split('\n')[0] == 'day 0 0',
+          'on its first day a start after a power cut is not counted against it')
+    check(not updater.trial_day(None) and not updater.trial_day(1000) and
+          read(drive, 'update.trial').split('\n')[0] == 'day 0 1000' and not updater.trial_day(1000 + 86399) and
+          updater.trial_day(1000 + 86400), 'its day starts once the time is known and ends 24 hours later')
+    updater.count_restart()
+    updater.count_restart()
+    run_startup(drive)
+    check(read(drive, 'sky/app.py') == 'newer' and read(drive, 'update.trial').split('\n')[0] == 'day 2 1000',
+          'two restarts for memory on its first day are counted and the update stays')
+    updater.count_restart()
+    run_startup(drive)
+    check(read(drive, 'sky/app.py') == 'new' and read(drive, 'update.trial') is None and
+          read(drive, 'update.taken_back') == 'day\n', 'the third restart for memory in its first day takes it back, '
+          'with a note that says so')
+    updater.update_started()
+    updater.count_restart()
+    check(read(drive, 'update.trial') is None, 'with no update on trial nothing is counted')
 
 with tempfile.TemporaryDirectory() as drive:
     write(drive, 'sky/app.py', 'old')
@@ -3055,6 +3078,8 @@ check(logic.read_topic('') == ('', '') and logic.read_topic(' skypuppy3d-k7Qx2mP
 check(logic.restart_note('3 20441\n') == (3, 20441) and logic.restart_note(None) == (0, 0) and
       logic.restart_note('junk') == (0, 0), 'the restart note reads back its count and day')
 _al = logic.alert_words('Palm Harbor, FL', ('1.6.0', '1.5.0'), 2, False)
+check('had to restart itself three times in its first day' in
+      logic.alert_words('', ('1.6.0', '1.5.2', 'day'), 0, True)[0][1], 'a first-day take-back says so')
 check([a[0] for a in _al] == ['SkyPuppy3D (Palm Harbor, FL): update taken back',
                               'SkyPuppy3D (Palm Harbor, FL): restarted itself',
                               'SkyPuppy3D (Palm Harbor, FL): alerts are on'] and
