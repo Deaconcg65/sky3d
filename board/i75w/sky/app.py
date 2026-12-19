@@ -38,7 +38,7 @@ gc.collect()
 from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
 gc.collect()
 
-VERSION = '2.0.4'          # Dec 19: new numbering from the safe build (1.x was the old line)
+VERSION = '2.0.5'          # Dec 19: new numbering from the safe build (1.x was the old line)
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer

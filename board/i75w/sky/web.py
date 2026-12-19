@@ -82,6 +82,13 @@ def _puppy_svg(size, moving=False, extra=''):
 SPINNER = _puppy_svg(96, True, " class='wait' role='img' aria-label='Working'")
 
 
+def page_parts(title, parts):
+    """A whole page as its pieces, to send one at a time (send_parts) without ever joining them: building the 13 KB
+    settings page as one text ran the board short of memory (Dec 19: 2.0.x's page would not open)."""
+    head = page(title, '\x00').split('\x00')
+    return [head[0]] + parts + [head[1]]
+
+
 def page(title, inner):
     """A whole page. Its head lets a phone keep it on the home screen as the SkyPuppy3D app: the browser's Add
     to Home Screen, gives Chris's SkyPuppy3D icon, and the page then opens full screen like an app."""
@@ -129,6 +136,11 @@ def spot_note(old):
 
 
 def form_page(networks, old=None, error='', home=False, token='', typed=None):
+    """The settings page as one text (for checks; the board sends form_parts piece by piece)."""
+    return ''.join(form_parts(networks, old, error, home, token, typed))
+
+
+def form_parts(networks, old=None, error='', home=False, token='', typed=None):
     """The settings page, in four tabs. Flights: the ZIP code where the board hangs and, if wanted, an exact spot
     (a street address or latitude and longitude), how far out to show flights,
     how long a flight overhead stays and how long each screen shows, up to three flights to follow wherever they
@@ -150,16 +162,16 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
     saved = bool(old.get('ssid'))
     first = 't1' if (home or saved) else 't2'
     follow = ', '.join(c for c in old.get('follow', []) if isinstance(c, str))
-    inner = '<h1>' + APP_NAME + ' settings</h1>'
+    out = ['<h1>' + APP_NAME + ' settings</h1>']
     if error:
-        inner += '<p class="err">' + logic.escape(error) + '</p>'
+        out.append('<p class="err">' + logic.escape(error) + '</p>')
     for t in ('t1', 't4', 't2', 't3'):
-        inner += '<input class="tab" type="radio" name="tab" id="%s"%s>' % (t, ' checked' if t == first else '')
-    inner += ('<div class="tabs"><label class="l1" for="t1">Flights</label><label class="l4" for="t4">Apps</label>'
-              '<label class="l2" for="t2">Wi-Fi</label><label class="l3" for="t3">Help</label></div>')
-    inner += '<form method="post" action="/save"><input type="hidden" name="t" value="%s">' % logic.escape(token)
+        out.append('<input class="tab" type="radio" name="tab" id="%s"%s>' % (t, ' checked' if t == first else ''))
+    out.append(('<div class="tabs"><label class="l1" for="t1">Flights</label><label class="l4" for="t4">Apps</label>'
+              '<label class="l2" for="t2">Wi-Fi</label><label class="l3" for="t3">Help</label></div>'))
+    out.append('<form method="post" action="/save"><input type="hidden" name="t" value="%s">' % logic.escape(token))
     # ---- Flights ----
-    inner += ('<div class="pane p1"><label for="zip">ZIP code where the board is</label>'
+    out.append(('<div class="pane p1"><label for="zip">ZIP code where the board is</label>'
               '<input id="zip" name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" value="' +
               val('zip', old.get('zip', '')) + '">'
               '<label for="spot">Exact spot (optional): street address, or latitude, longitude</label>'
@@ -188,22 +200,22 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'regional airline, type the callsign it flies under, such as EDV5012.</p>'
               '<label for="antenna">Your own antenna (leave empty if you have none)</label>'
               '<input id="antenna" name="antenna" maxlength="21" placeholder="192.168.1.20" value="' +
-              val('antenna', old.get('antenna_typed', '')) + '" autocapitalize="none" autocomplete="off"></div>')
+              val('antenna', old.get('antenna_typed', '')) + '" autocapitalize="none" autocomplete="off"></div>'))
     # ---- Apps ----
     if typed.get('apps_form'):
         off = [k for k, _, _ in logic.APPS if typed.get('app_' + k) != 'on']
         stay = typed.get('stay', '')
     else:
         off, stay = logic.apps_off(old), logic.stay_app(old)
-    inner += ('<div class="pane p4"><input type="hidden" name="apps_form" value="1">'
-              '<label>Apps that take turns on the board</label>')
+    out.append(('<div class="pane p4"><input type="hidden" name="apps_form" value="1">'
+              '<label>Apps that take turns on the board</label>'))
     for key, name, _ in logic.APPS:
-        inner += ('<label class="check"><input type="checkbox" name="app_%s" value="on"%s>%s</label>' %
-                  (key, '' if key in off else ' checked', name))
-    inner += _onoff('flip', 'Clock face', val('flip', 'on' if logic.flip_on(old) else 'off'), 'Flip clock',
-                    'Plain clock')
+        out.append(('<label class="check"><input type="checkbox" name="app_%s" value="on"%s>%s</label>' %
+                  (key, '' if key in off else ' checked', name)))
+    out.append(_onoff('flip', 'Clock face', val('flip', 'on' if logic.flip_on(old) else 'off'), 'Flip clock',
+                    'Plain clock'))
     choices = [('', 'Take turns')] + [(key, 'Only ' + name) for key, name, _ in logic.APPS]
-    inner += ('<label for="stay">Show</label><select id="stay" name="stay">' +
+    out.append(('<label for="stay">Show</label><select id="stay" name="stay">' +
               ''.join('<option value="%s"%s>%s</option>' % (k, ' selected' if k == stay else '', w) for k, w in choices) +
               '</select><p class="small">A flight that comes overhead always takes the screen.</p>' +
               _cities(typed_list(typed, 'cities', logic.city_list(old))) +
@@ -218,31 +230,31 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
-              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) + '</div></div>')
+              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) + '</div></div>'))
     # ---- Wi-Fi ----
-    inner += '<div class="pane p2">'
+    out.append('<div class="pane p2">')
     if home and saved:
-        inner += ('<p>The board is on <b>' + logic.escape(old['ssid']) + '</b>. To move it to another network, '
+        out.append(('<p>The board is on <b>' + logic.escape(old['ssid']) + '</b>. To move it to another network, '
                   'type that network here. If the board cannot join it, it opens its own setup network, ' +
-                  SETUP_NETWORK + ', so you can fix it.</p>')
+                  SETUP_NETWORK + ', so you can fix it.</p>'))
     else:
-        inner += '<p>Pick your home Wi-Fi. The board only hears 2.4 GHz networks.</p>'
+        out.append('<p>Pick your home Wi-Fi. The board only hears 2.4 GHz networks.</p>')
     if networks:
         opts = ''.join('<option value="%s"%s>%s</option>' % (logic.escape(n), ' selected' if n == old.get('ssid')
                                                               else '', logic.escape(n)) for n in networks)
-        inner += ('<label for="pick">Wi-Fi network</label><select id="pick" name="pick">' + opts +
+        out.append(('<label for="pick">Wi-Fi network</label><select id="pick" name="pick">' + opts +
                   '<option value="">Another network (type it below)</option></select>'
-                  '<label for="ssid">Or type its name</label>')
+                  '<label for="ssid">Or type its name</label>'))
     else:
-        inner += '<label for="ssid">Wi-Fi network name</label>'
+        out.append('<label for="ssid">Wi-Fi network name</label>')
     ssid_value = val('ssid', old.get('ssid', '') if (home and not networks) else '')
-    inner += ('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off" value="' +
+    out.append(('<input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off" value="' +
               ssid_value + '"><label for="password">Wi-Fi password' +
               (' (leave empty to keep the saved one)' if saved else '') + '</label>'
               '<input id="password" name="password" type="password" maxlength="63" autocomplete="off"></div>'
-              '<button type="submit">Save and restart</button></form>')
+              '<button type="submit">Save and restart</button></form>'))
     # ---- Help ----
-    inner += ('<div class="pane p3"><p><b>Getting back to this page.</b> With your phone on the same Wi-Fi as the '
+    out.append(('<div class="pane p3"><p><b>Getting back to this page.</b> With your phone on the same Wi-Fi as the '
               'board, open <b>http://' + NAME + '.local</b> in your phone\'s browser (some Android phones need the '
               'board\'s number address instead, which button A shows). Easier still: press and hold button A on the '
               'back of the board for a second. It shows its address and a code; point the phone\'s camera at the '
@@ -250,11 +262,11 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None):
               'it, hold button A while you plug it back in, and keep holding until it says Set me up. Then on your '
               'phone join the Wi-Fi network <b>' + SETUP_NETWORK + '</b>. This page opens by itself; if it does not, '
               'open <b>http://' + SETUP_ADDRESS + '</b>.</p><p><b>If the password was wrong</b>, the board opens its '
-              'setup network by itself after a minute, so you can fix it.</p></div>')
-    inner += '<p class="small">' + CREDITS + (' Flights are coming from ' + logic.escape(flight_source) + ' now.'
+              'setup network by itself after a minute, so you can fix it.</p></div>'))
+    out.append('<p class="small">' + CREDITS + (' Flights are coming from ' + logic.escape(flight_source) + ' now.'
                                               if flight_source else '') + (' ' + logic.escape(internet_status)
-                                                                            if internet_status else '') + '</p>'
-    return page(APP_NAME + ' settings', inner)
+                                                                            if internet_status else '') + '</p>')
+    return page_parts(APP_NAME + ' settings', out)
 
 
 def typed_list(typed, field, saved):
@@ -575,17 +587,20 @@ def read_request(conn):
 
 
 def send(conn, status, html):
-    """A page, sent a piece at a time so it is never copied whole a second time (the settings page is about 13 KB
-    and memory in one piece that size can be short: Dec 19, 2.0.0's page would not open)."""
-    step = 1024
+    """A page, sent as it is (small pages) or as its pieces (a list: the settings page, see page_parts)."""
+    send_parts(conn, status, html if isinstance(html, list) else [html])
+
+
+def send_parts(conn, status, parts):
+    """A page's pieces sent one after another, each turned into bytes only as it goes, so the page is never held
+    whole (the settings page is about 13 KB and memory in one piece that size can be short: Dec 19)."""
     size = 0
-    for i in range(0, len(html), step):
-        size += len(html[i:i + step].encode('utf-8'))
+    for part in parts:
+        size += len(part.encode('utf-8'))
     head = ('HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\n'
             'Cache-Control: no-store\r\nConnection: close\r\n\r\n' % (status, size)).encode()
-    for i in range(-step, len(html), step):
-        part = head if i < 0 else html[i:i + step].encode('utf-8')
-        view = memoryview(part)
+    for part in [head] + parts:
+        view = memoryview(part if isinstance(part, bytes) else part.encode('utf-8'))
         while len(view):
             n = conn.send(view)
             if not n:
@@ -594,14 +609,24 @@ def send(conn, status, html):
 
 
 def send_page(conn, make):
-    """Make a page and send it. Short of memory, the transitions' screen copies are given back (on_memory) and it
-    is made once more; still short, a small page says to try again, so the phone never just loses the connection."""
+    """Make a page (a text, or a list of its pieces) and send it. Short of memory, the transitions' screen copies are
+    given back (on_memory) and it is made once more; still short, a small page says to try again, so the phone never
+    just loses the connection. What ran short prints in Thonny's Shell."""
+    html = None
     for attempt in (1, 2):
         try:
             html = make()
             break
-        except MemoryError:
-            print('settings page: out of memory (try %d)' % attempt)   # shows in Thonny's Shell on USB
+        except MemoryError as e:
+            print('settings page: out of memory (try %d), %d bytes free' % (attempt, gc.mem_free()
+                                                                           if hasattr(gc, 'mem_free') else -1))
+            try:
+                import sys
+                import micropython
+                sys.print_exception(e)          # where it ran short
+                micropython.mem_info()          # how broken up the memory is ("max free sz" is in 16-byte blocks)
+            except (ImportError, AttributeError):
+                pass
             html = None
             if attempt == 1 and on_memory is not None:
                 on_memory()
@@ -609,7 +634,7 @@ def send_page(conn, make):
     if html is None:
         html = page('Settings', SHORT_PAGE)
     send(conn, '200 OK', html)
-    print('settings page: sent', len(html), 'letters')
+    print('settings page: sent', sum(len(p) for p in html) if isinstance(html, list) else len(html), 'letters')
 
 
 def send_bytes(conn, status, data, kind, cache='max-age=86400'):
@@ -653,12 +678,17 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     if method == 'GET' and path == '/manifest.webmanifest':
         send_bytes(conn, '200 OK', MANIFEST.encode(), 'application/manifest+json')
         return None
+    if method == 'GET' and (path.endswith('.ico') or path.endswith('.png')):
+        # a phone asking for an icon or other file the board does not have (favicon.ico, apple-touch-icon.png):
+        # a few words, never the settings page (Dec 19: each such ask built the whole page)
+        send_bytes(conn, '404 Not Found', b'Not here', 'text/plain', 'max-age=86400')
+        return None
     wizard = not home and path != '/all'      # the board's own setup network: the four simple steps first
     if method == 'POST' and path == '/save':
         fields = logic.form_fields(body)
         join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES, 'cities')
         if fields.get('t') != token:
-            send_page(conn, lambda: form_page(networks, old, 'That page was from before the board restarted. Check '
+            send_page(conn, lambda: form_parts(networks, old, 'That page was from before the board restarted. Check '
                                            'the settings and save again.', home, token))
             return None
         choice, error = read_choice(fields, zip_lookup, old)
@@ -666,7 +696,7 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
             if fields.get('wizard'):
                 send_page(conn, lambda: wizard_page(networks, old, error, token, fields))
             else:
-                send_page(conn, lambda: form_page(networks, old, error, home, token, fields))
+                send_page(conn, lambda: form_parts(networks, old, error, home, token, fields))
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
         changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')
@@ -680,7 +710,7 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     if wizard:
         send_page(conn, lambda: wizard_page(networks, old, old.get('error', ''), token))
     else:
-        send_page(conn, lambda: form_page(networks, old, old.get('error', ''), home, token))
+        send_page(conn, lambda: form_parts(networks, old, old.get('error', ''), home, token))
     return None
 
 

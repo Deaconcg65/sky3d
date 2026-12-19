@@ -3554,5 +3554,22 @@ o = _Out()
 web.send_page(o, _second)
 check(o.data.endswith(b'<p>ok</p>'), 'a page made on the second try, after the wipes gave their memory back, is sent')
 web.on_memory = None
+_rr = web.read_request
+built = []
+_fp = web.form_parts
+web.form_parts = lambda *a, **k: built.append(1) or _fp(*a, **k)
+for asked in ('/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'):
+    web.read_request = lambda conn, asked=asked: ('GET', asked, b'', 'skypuppy3d.local')
+    o = _Out()
+    web.handle(o, [], {'ssid': 'Home'}, None, 'tok', True, web.home_hosts('192.168.1.5'))
+    check(o.data.startswith(b'HTTP/1.1 404') and len(o.data) < 300 and not built,
+          'a phone asking for %s gets a few words, never the settings page' % asked)
+web.read_request = lambda conn: ('GET', '/', b'', 'skypuppy3d.local')
+o = _Out()
+web.handle(o, [], {'ssid': 'Home', 'zip': '06896'}, None, 'tok', True, web.home_hosts('192.168.1.5'))
+head, _, body = o.data.partition(b'\r\n\r\n')
+check(built and b'Content-Length: %d' % len(body) in head and body.endswith(b'</html>') and b'ZIP code' in body,
+      'the settings page goes out in pieces with the right length')
+web.read_request, web.form_parts = _rr, _fp
 print('errors: %d' % len(errors))
 sys.exit(1 if errors else 0)
