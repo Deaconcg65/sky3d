@@ -151,7 +151,7 @@ for t in range(0, 120):
     if not seen or seen[-1][0] != f:
         seen.append((f, t))
 check([f for f, t in seen[:4]] == [('weather', 0), ('cities', 0), ('clock', 0), ('weather', 0)] and
-      seen[2][1] - seen[1][1] == logic.city_seconds(10, 5) == 48,
+      seen[2][1] - seen[1][1] == logic.city_seconds(10, 5) == 27,
       'local weather first, then the cities, which stay up while ten of them scroll by, then the clock')
 check(logic.city_seconds(3, 8) == 8 and logic.city_seconds(0, 8) == 8, 'three cities or fewer show for the usual time')
 r = logic.Rotation(card_seconds=5, screen_seconds=5)
@@ -162,10 +162,10 @@ after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(10, 30)]
 check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('flight', 0) and
       ('cities', 0) in after and after.count(('flight', 0)) < 6,
       'a flight that turns up mid-round takes the screen at once, then the round goes on')
-check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 5 and
-      logic.city_scroll(10, 7200) == 21 and logic.city_scroll(10, 999999) == 210 and
+check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 10 and
+      logic.city_scroll(10, 7200) == 42 and logic.city_scroll(10, 999999) == 210 and
       logic.city_scroll(4, (logic.CITY_PAUSE + 1) * 1000) < logic.city_scroll(4, (logic.CITY_PAUSE + 2) * 1000),
-      'more than three cities hold still at the top, then scroll up five lights a second, once round the list')
+      'more than three cities hold still at the top, then scroll up ten lights a second, once round the list')
 spots = [logic.ball_spot(i) for i in range(logic.WAIT_STEPS)]
 check(len(set(spots)) == logic.WAIT_STEPS and logic.ball_spot(logic.WAIT_STEPS) == spots[0] and
       all(0 <= x - 1 and x + 1 < 40 and 0 <= y - 1 and y + 1 < 40 for x, y, _ in spots),
@@ -3803,6 +3803,10 @@ texts, saved, how = run_app(30, dict(cfg))
 check(not _sent, 'with no topic nothing is sent')
 netmod.Net.alert = _real_alert
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check('scrolling = city_from is not None' in app_src and 'and not scrolling' in app_src and
+      'ms_since(began) >= 3000' in app_src,
+      'while the cities go by, only flights are asked of the internet, and the list moves for up to three seconds at a '
+      'time (Dec 19: "still slow/jumpy")')
 check("hasattr(updater, 'trial_day')" in app_src and 'updater.count_restart()' in app_src and 'except TypeError' in app_src,
       'with an older updater (it only changes over USB) the program keeps the update after ten minutes, as before')
 check(app_src.count('note_restart()') == 3 and 'machine.reset()' in app_src,

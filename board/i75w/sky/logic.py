@@ -18,9 +18,10 @@ import math
 # 1.5.3 keeps an update on trial for its first day: three restarts for memory in that day take it back.
 # 1.5.4 finishes a first day that ended while the board was off, and works with an older updater.
 # 1.5.5 keeps the flight on the overhead screen in every list, and works with the 1.5.3 updater too.
+# 1.5.6 scrolls the weather cities twice as fast, up to three seconds at a time, asking only for flights meanwhile.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.5'
+RELEASE = '1.5.6'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -1731,7 +1732,7 @@ DEFAULT_CITIES = tuple(c[0] for c in CITIES[:10])
 MOST_CITIES = 10
 CITIES_SHOWN = 3
 CITY_ROW = 21        # lights from one city's line to the next
-CITY_SPEED = 5       # lights a second the list scrolls up: a city goes by about every four seconds
+CITY_SPEED = 10      # lights a second the list scrolls up: a city goes by about every two seconds (Dec 19: "slow")
 CITY_PAUSE = 3       # seconds the list holds still at the top before it scrolls, and again when it is back
 
 

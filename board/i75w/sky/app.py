@@ -388,7 +388,8 @@ while True:
                 screen.show("Can't reach Wi-Fi", 'Trying again', AMBER)
         if follows and not quiet:
             followed = net.follow(lat, lon, follows)
-        if not quiet and now - weather_at >= WEATHER_EVERY:
+        scrolling = city_from is not None     # the weather cities are going by: only flights are asked meanwhile
+        if not quiet and not scrolling and now - weather_at >= WEATHER_EVERY:
             weather_at = now
             w = net.weather(lat, lon)
             if w is not None:
@@ -396,7 +397,7 @@ while True:
                 screen.allow_buffers = True      # the internet answers: the transitions may have their memory now
             else:
                 weather_at = now - WEATHER_EVERY + WEATHER_RETRY   # no answer: try again in a minute
-        if not quiet:
+        if not quiet and not scrolling:
             cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
         turns.city_count = len(city_list)
@@ -430,7 +431,7 @@ while True:
         over = overhead.update(now, planes)
         near = set(p['hex'] for p in shown)
         far = [p for p in followed if p['hex'] not in near]   # a followed flight that is nearby shows as nearby
-        if not quiet and routes_on:
+        if not quiet and routes_on and not scrolling:
             net.ask_routes(([over] if over else []) + shown + far)
         phase = now // CARD_TURN
         on_cities = on_holiday = on_scores = False
@@ -475,8 +476,9 @@ while True:
             elif kind == 'forecast':
                 screen.forecast(weather['days'])
             elif kind == 'cities':
-                # about a second of smooth scrolling each time round the loop (Dec 19: "a little jumpy"). The scroll's
-                # own clock runs only while it is drawn, so a wait for the internet pauses the list instead of jumping it
+                # up to three seconds of smooth scrolling each time round the loop (Dec 19: "a little jumpy", then
+                # "still slow/jumpy"), with nothing but flights asked of the internet while the list goes by. The
+                # scroll's own clock runs only while it is drawn, so a wait pauses the list instead of jumping it
                 on_cities = True
                 if city_from is None:
                     city_from = 0
@@ -484,7 +486,7 @@ while True:
                 while True:
                     shown_ms = city_from + ms_since(began)
                     screen.cities(city_list, logic.city_scroll(len(city_list), shown_ms))
-                    if ms_since(began) >= 900 or len(city_list) <= logic.CITIES_SHOWN:
+                    if ms_since(began) >= 3000 or len(city_list) <= logic.CITIES_SHOWN:
                         break
                     time.sleep(0.03)
                 city_from = shown_ms
