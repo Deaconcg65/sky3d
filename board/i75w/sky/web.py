@@ -712,8 +712,13 @@ def serve_one(server, networks, old, zip_lookup, token, home=False, hosts=(), wa
     try:
         sock.settimeout(wait)
         return handle(Conn(sock), networks, old, zip_lookup, token, home, hosts)
-    except (OSError, RuntimeError, ValueError, MemoryError) as e:
+    except Exception as e:      # anything at all: the phone's connection closes, and the board carries on
         print('settings page:', repr(e))   # shows in Thonny's Shell on USB
+        try:
+            import sys
+            sys.print_exception(e)          # MicroPython: where it happened
+        except (AttributeError, ImportError):
+            pass
         return None
     finally:
         try:
