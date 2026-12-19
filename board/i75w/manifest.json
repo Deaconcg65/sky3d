@@ -1,0 +1,67 @@
+{
+ "board": "skypuppy3d LED flight board, Interstate 75 W",
+ "files": {
+  "brand/clock_big.bin": {
+   "sha": "6e73a1151f5f313a49b208fe264494541722db18bc19a0e5e2fed6d45341ae95",
+   "size": 5911
+  },
+  "brand/clock_small.bin": {
+   "sha": "47028d4897aa82d2b506d6ea935f7e73870881e81351b31ed486e46cf2db70b6",
+   "size": 5057
+  },
+  "brand/icon.bin": {
+   "sha": "46b1fcbd03d3ac07137714de24c35ea775b3c13284de0d712f9824eaae750455",
+   "size": 16336
+  },
+  "brand/puppy.bin": {
+   "sha": "c61555b22c52fd77df243ad133ec232a834897bc63ea804984e81f3101121b1c",
+   "size": 4800
+  },
+  "sky/__init__.py": {
+   "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "sky/app.py": {
+   "sha": "7ec15082682090b02df38995a49e8d5ca8b1821f348f7dd80a814af23eb111c6",
+   "size": 26682
+  },
+  "sky/http.py": {
+   "sha": "51df53b70f6cde31b45cec8596db96f93f791500e9cb53cc990aab923b9a6119",
+   "size": 7977
+  },
+  "sky/logic.py": {
+   "sha": "92a5b00e7254af5fdff1382d7d82594813a749ffdbd0ca550d69b14cbebdac78",
+   "size": 114857
+  },
+  "sky/net.py": {
+   "sha": "706f461796f4f094d6e0689a0cce2ea12eb3e14eeda11eb1b86b7ed7b92e4079",
+   "size": 29264
+  },
+  "sky/screen.py": {
+   "sha": "f6d2b63c3f12827ca70dee7c642be88a4aafd3f3e1b9864635bed37d3747f23c",
+   "size": 73506
+  },
+  "sky/setup.py": {
+   "sha": "8fd8891aa666a47467ea86322ce5a4628553afba3cc13bb65359cf0e8a1e6a67",
+   "size": 6359
+  },
+  "sky/store.py": {
+   "sha": "33aad313a19196d7d2d8b32735e6c8f172396350f00824a516ed2392192eb024",
+   "size": 2045
+  },
+  "sky/web.py": {
+   "sha": "bfb9f3d5c34e51fa6257e349cb8bdb0e2ea8a0592a40231e85ec8a5136cc6f9b",
+   "size": 54804
+  },
+  "sky/wipe.py": {
+   "sha": "cf46150ed2a0294d786bb997522cf9f7ebcd6e6abe1854e4e6a85d33a58ffa7a",
+   "size": 3505
+  },
+  "zips.bin": {
+   "sha": "a234a43c5baadd5afd7013297391136cd8920e40bb74fb7b588d4a3464c9d19f",
+   "size": 304119
+  }
+ },
+ "release": "1.5.7",
+ "version": 1797248742
+}

@@ -14,6 +14,24 @@ Read BUILD-NOTES.md first. It records what is done, what is left in order, the d
 - Fly mode uses the camera's real heading, the negative of its orbit angle. The tour code still uses the orbit angle directly and was left unchanged.
 - Touch input is not designed in yet.
 
+## The LED flight board (board/)
+
+- board/CIRCUITPY runs on CircuitPython 9 or later on an Adafruit Matrix Portal S3, not on a computer: no os.path, no bisect, no thousands separator in format, no str.title. sky/logic.py and sky/web.py must stay free of hardware modules so tools/board_test.py can run them.
+- Anything merged to main reaches every board within the hour through the updater. Treat board/CIRCUITPY/manifest.json, sky/logic.py safe_path and plan_update, and boot.py as the safety boundary: a list must never be able to replace boot.py or the owner's config.json, write outside the drive, or leave the board with half an update.
+- boot.py is never updated over the air on purpose, so a mistake in it cannot be fixed remotely. Flag anything in it that could fail.
+- The board's settings (Wi-Fi password, location) stay on the board in config.json and must never be sent anywhere.
+- The lib/ files are Adafruit's, copied unchanged; do not review them.
+
+## The Interstate 75 W board (board/i75w)
+
+- It runs MicroPython (mpy 6.3) on an RP2350 with about 250 KB of heap once its modules are loaded, and the two 64x64 panels need two whole 32 KB blocks. Memory is the board's first failure: v1.3.1 (137 KB of compiled code) went dark, while v1.1.0 (120 KB) ran for hours. Flag anything that grows the code, keeps big strings or lists alive, or reads a whole web answer into memory when it could be read in pieces. Compare with `python3 -m mpy_cross` sizes of board/i75w/sky/*.py.
+- sky/app.py makes the panels first (early_panels), before it imports the rest of the program, so their buffers are found in one piece. Keep it that way.
+- main.py, startup.py and sky/updater.py are never changed by an update: they only change over USB, so a mistake in them cannot be fixed remotely. Flag anything in them that could fail, and say plainly when a fix would need a USB load.
+- Updates come from main (board/i75w/manifest.json plus manifest.sig, signed in GitHub Actions with the secret BOARD_SIGNING_KEY; the board checks the RSA signature against update_key.txt). An update that stops three starts in a row within ten minutes, or restarts itself for memory three times in its first day, is taken back by startup.py, which leaves update.taken_back; sky/app.py then tells the owner's phone through ntfy.sh. No new update is taken while one is on trial.
+- The board does not check TLS certificates (it has no certificate list); the signature is what protects updates. Nothing private goes out: the owner's Wi-Fi password and location stay in config.json on the board.
+- sky/logic.py and sky/web.py stay free of hardware modules so tools/board_i75w_test.py can run them on a computer: `cd board/i75w && python3 -I ../../tools/board_i75w_test.py`. Run `python3 -I tools/board_manifest.py` after changing any board file.
+- precompiled/ holds .mpy copies for a hand load; it is not part of the update list.
+
 ## Review guidelines
 
 - Point out real bugs, security problems, and regressions in behavior described in BUILD-NOTES.md.
