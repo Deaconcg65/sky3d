@@ -155,10 +155,15 @@ r = logic.Rotation(card_seconds=5, screen_seconds=5)
 r.city_count = 10
 early = [r.frame(t, [], ('weather', 'cities')) for t in range(0, 8)]
 mid = r.frame(8, two[:1], ('weather', 'cities'))
-after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(9, 30)]
-check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('flight', 0) and
-      ('cities', 0) in after and after.count(('flight', 0)) < 6,
-      'a flight that turns up mid-round takes the screen at once, then the round goes on')
+after = [(t, r.frame(t, two[:1], ('weather', 'cities'))) for t in range(9, 70)]
+first_flight = min(t for t, f in after if f == ('flight', 0))
+check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('cities', 0) and
+      first_flight == 5 + logic.city_seconds(10, 5),
+      'a flight that turns up while the weather cities roll waits until they have gone all the way round (Dec 19)')
+r = logic.Rotation(card_seconds=5, screen_seconds=5)
+early = [r.frame(t, [], ('weather', 'cities')) for t in range(0, 3)]
+check(early[-1] == ('weather', 0) and r.frame(3, two[:1], ('weather', 'cities')) == ('flight', 0),
+      'a flight that turns up mid-round still takes the screen at once from the other screens')
 check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 5 and
       logic.city_scroll(10, 7200) == 21 and logic.city_scroll(10, 999999) == 210 and
       logic.city_scroll(4, (logic.CITY_PAUSE + 1) * 1000) < logic.city_scroll(4, (logic.CITY_PAUSE + 2) * 1000),
@@ -3520,5 +3525,34 @@ over = [i for i, f in enumerate(FakeI75.every) if frame_amps(f) > scr.BUDGET_AMP
 check(len(FakeI75.every) > 50 and not over,
       'every one of the %d screens these checks showed stayed inside the power budget (over: %s)'
       % (len(FakeI75.every), over[:5]))
+class _Out:
+    def __init__(self):
+        self.data = b''
+    def send(self, v):
+        self.data += bytes(v)
+        return len(v)
+o = _Out()
+web.send(o, '200 OK', 'caf\u00e9 ' * 700)
+head, _, body = o.data.partition(b'\r\n\r\n')
+check(b'Content-Length: %d' % len(body) in head and body.decode() == 'caf\u00e9 ' * 700,
+      'a page goes out a piece at a time, with the right length')
+calls = []
+def _short():
+    raise MemoryError
+web.on_memory = lambda: calls.append(1)
+o = _Out()
+web.send_page(o, _short)
+check(calls == [1] and b'short of memory' in o.data and o.data.startswith(b'HTTP/1.1 200 OK'),
+      'a page that cannot be made gives back the wipes once, then says to try again instead of dropping the phone')
+tries = []
+def _second():
+    tries.append(1)
+    if len(tries) == 1:
+        raise MemoryError
+    return '<p>ok</p>'
+o = _Out()
+web.send_page(o, _second)
+check(o.data.endswith(b'<p>ok</p>'), 'a page made on the second try, after the wipes gave their memory back, is sent')
+web.on_memory = None
 print('errors: %d' % len(errors))
 sys.exit(1 if errors else 0)

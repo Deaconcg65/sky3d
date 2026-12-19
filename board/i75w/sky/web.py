@@ -2,6 +2,8 @@
 # checks in tools/board_i75w_test.py. The board serves it in setup mode on its own Wi-Fi network (at
 # http://192.168.4.1, and the page opens by itself when a phone joins), and once it is on the home Wi-Fi at
 # http://skypuppy3d.local or its address, which it shows when button A is pressed.
+import gc
+
 from sky import logic
 
 MOST_HEADERS = 2048
@@ -15,6 +17,8 @@ internet_status = ''                 # how the board's asks of the internet are 
 city_status = ''                     # which weather cities have no reading yet, and why (set by sky/app.py)
 pages_shown = 0                      # how many times a phone has opened the settings page since the board started
 last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
+on_memory = None                     # what gives memory back when a page can't be made (sky/app.py: the wipes)
+SHORT_PAGE = ('<p>The board is short of memory just now. Wait a minute, then open this page again.</p>')
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
 # December 18, when Chris found that screen too hard to read)
 CREDITS = ('Flights from airplanes.live, adsb.lol and adsb.fi (opendata.adsb.fi). Where flights are from and going: '
@@ -571,7 +575,40 @@ def read_request(conn):
 
 
 def send(conn, status, html):
-    send_bytes(conn, status, html.encode('utf-8'), 'text/html; charset=utf-8', 'no-store')
+    """A page, sent a piece at a time so it is never copied whole a second time (the settings page is about 13 KB
+    and memory in one piece that size can be short: Dec 19, 2.0.0's page would not open)."""
+    step = 1024
+    size = 0
+    for i in range(0, len(html), step):
+        size += len(html[i:i + step].encode('utf-8'))
+    head = ('HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\n'
+            'Cache-Control: no-store\r\nConnection: close\r\n\r\n' % (status, size)).encode()
+    for i in range(-step, len(html), step):
+        part = head if i < 0 else html[i:i + step].encode('utf-8')
+        view = memoryview(part)
+        while len(view):
+            n = conn.send(view)
+            if not n:
+                return
+            view = view[n:]
+
+
+def send_page(conn, make):
+    """Make a page and send it. Short of memory, the transitions' screen copies are given back (on_memory) and it
+    is made once more; still short, a small page says to try again, so the phone never just loses the connection."""
+    for attempt in (1, 2):
+        try:
+            html = make()
+            break
+        except MemoryError:
+            print('settings page: out of memory (try %d)' % attempt)   # shows in Thonny's Shell on USB
+            html = None
+            if attempt == 1 and on_memory is not None:
+                on_memory()
+            gc.collect()
+    if html is None:
+        html = page('Settings', SHORT_PAGE)
+    send(conn, '200 OK', html)
 
 
 def send_bytes(conn, status, data, kind, cache='max-age=86400'):
@@ -619,15 +656,15 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
         fields = logic.form_fields(body)
         join_lines(join_lines(fields, 'team', logic.MOST_TEAMS, 'teams'), 'city', logic.MOST_CITIES, 'cities')
         if fields.get('t') != token:
-            send(conn, '200 OK', form_page(networks, old, 'That page was from before the board restarted. Check '
+            send_page(conn, lambda: form_page(networks, old, 'That page was from before the board restarted. Check '
                                            'the settings and save again.', home, token))
             return None
         choice, error = read_choice(fields, zip_lookup, old)
         if choice is None:
             if fields.get('wizard'):
-                send(conn, '200 OK', wizard_page(networks, old, error, token, fields))
+                send_page(conn, lambda: wizard_page(networks, old, error, token, fields))
             else:
-                send(conn, '200 OK', form_page(networks, old, error, home, token, fields))
+                send_page(conn, lambda: form_page(networks, old, error, home, token, fields))
             return None
         choice['antenna_typed'] = (fields.get('antenna') or '').strip()
         changed = choice['ssid'] != old.get('ssid') or choice['password'] != old.get('password')
@@ -639,9 +676,9 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     global pages_shown
     pages_shown += 1
     if wizard:
-        send(conn, '200 OK', wizard_page(networks, old, old.get('error', ''), token))
+        send_page(conn, lambda: wizard_page(networks, old, old.get('error', ''), token))
     else:
-        send(conn, '200 OK', form_page(networks, old, old.get('error', ''), home, token))
+        send_page(conn, lambda: form_page(networks, old, old.get('error', ''), home, token))
     return None
 
 
@@ -675,7 +712,8 @@ def serve_one(server, networks, old, zip_lookup, token, home=False, hosts=(), wa
     try:
         sock.settimeout(wait)
         return handle(Conn(sock), networks, old, zip_lookup, token, home, hosts)
-    except (OSError, RuntimeError, ValueError, MemoryError):
+    except (OSError, RuntimeError, ValueError, MemoryError) as e:
+        print('settings page:', repr(e))   # shows in Thonny's Shell on USB
         return None
     finally:
         try:

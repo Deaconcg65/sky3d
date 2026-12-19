@@ -831,7 +831,9 @@ class Rotation:
             have = ('weather',)
         elif not have:
             have = ()
-        if not self.planned and (flights or followed) and (self.current is None or self.current[0] in IDLE):
+        if not self.planned and (flights or followed) and (self.current is None or self.current[0] in IDLE) and \
+                not (self.current and self.current[0] == 'cities' and now < self.until):
+            # (the weather cities finish their roll first: Chris, Dec 19)
             # flights come first (Chris, December 18): a flight that turns up mid-round doesn't wait behind the
             # weather and the clock, the round starts again with it now
             self.queue, self.current, self.until = [], None, 0

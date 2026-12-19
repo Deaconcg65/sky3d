@@ -38,7 +38,7 @@ gc.collect()
 from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
 gc.collect()
 
-VERSION = '2.0.1'          # Dec 19: new numbering from the safe build (1.x was the old line)
+VERSION = '2.0.2'          # Dec 19: new numbering from the safe build (1.x was the old line)
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer
@@ -283,6 +283,7 @@ def celebrate():
 
 net.between = serve_settings
 net.on_memory = screen.drop_buffers   # the transitions give way when the internet needs their memory
+web.on_memory = screen.drop_buffers   # and when the settings page does (Dec 19: 2.0.0's page would not open)
 screen.allow_buffers = False          # and wait for the first weather answer before taking it
 
 while True:
@@ -322,7 +323,10 @@ while True:
                 screen.show("Can't reach Wi-Fi", 'Trying again', AMBER)
         if follows and not quiet:
             followed = net.follow(lat, lon, follows)
-        if not quiet and now - weather_at >= WEATHER_EVERY:
+        # while the weather cities go by, only flights are asked of the internet, so the list rolls smoothly
+        # (Chris, Dec 19: "have it do a full roll before switching away")
+        scrolling = city_from is not None
+        if not quiet and not scrolling and now - weather_at >= WEATHER_EVERY:
             weather_at = now
             w = net.weather(lat, lon)
             if w is not None:
@@ -330,7 +334,7 @@ while True:
                 screen.allow_buffers = True      # the internet answers: the transitions may have their memory now
             else:
                 weather_at = now - WEATHER_EVERY + WEATHER_RETRY   # no answer: try again in a minute
-        if not quiet:
+        if not quiet and not scrolling:
             cities = net.city_weather(places)
         city_list = logic.city_rows(cities, places)
         turns.city_count = len(city_list)
@@ -410,6 +414,8 @@ while True:
                 if city_from is None:
                     city_from = ms()
                 screen.cities(city_list, logic.city_scroll(len(city_list), ms_since(city_from)))
+                if ms_since(city_from) < logic.city_seconds(len(city_list), 0) * 1000:
+                    turns.until = max(turns.until, now + 1)   # the list goes all the way round before the next screen
             elif kind == 'scores':
                 on_scores = True
                 if scores_from is None:
