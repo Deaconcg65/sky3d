@@ -2112,6 +2112,25 @@ netmod.http = types.SimpleNamespace(request=fake_request)
 
 nt = netmod.Net()
 got = nt.planes(28.5384, -81.3789)
+class _BadBody(FakeResponse):
+    def read(self, n=1024):
+        raise MemoryError('memory allocation failed')
+
+    def json(self):
+        raise MemoryError('memory allocation failed')
+
+
+_nt2 = netmod.Net()
+_nt2.ok_at = 5
+_real_req = netmod.http.request
+netmod.http = types.SimpleNamespace(request=lambda *a, **k: _BadBody(200, b'{}'))
+_nt2.get_json('https://api.weather.gov/x')
+_nt2._nearest('https://api.adsb.lol/x', 28.5, -81.4, 10, 5)
+_nt2._station_ids('https://api.weather.gov/y')
+check(_nt2.ok_at == 5 and not _nt2.answered and _nt2.why,
+      'an answer whose body runs out of memory is not counted as the internet answering, so the board can restart '
+      'to clear its memory (Codex)')
+netmod.http = types.SimpleNamespace(request=_real_req)
 check(got and got[0]['flight'] == 'DAL1234' and nt.source == 'adsb.fi' and 'adsb.lol' in answers[0],
       'ADSB.lol is asked first, and when it does not answer the next network is')
 check(nt.utc() is not None and logic.clock_lines(nt.utc(), 'America/New_York')[1] == 'Sunday, November 22',
@@ -2463,6 +2482,14 @@ check(all(p['miles'] <= logic.OVERHEAD_MILES for p in rd.planes()), 'a short ran
 rd = logic.NearestReader(40.64, -73.78, 25, 5)
 rd.feed(json.dumps({'msg': 'No error', 'ac': [dict(rows[1], pad='x' * 9000), rows[2]]}).encode())
 check([p['hex'] for p in rd.planes()] == [rows[2]['hex']], 'one aircraft with far too much text is skipped')
+_hi = {'hex': 'ab0001', 'flight': 'DAL1', 'alt_baro': 35000, 'lat': 40.6415, 'lon': -73.78}
+_lo = {'hex': 'ab0002', 'flight': 'JBU2', 'alt_baro': 5000, 'lat': 40.66, 'lon': -73.78}
+rd = logic.NearestReader(40.64, -73.78, 25, 1)
+rd.feed(json.dumps({'ac': [_hi, _lo]}).encode())
+_ov = logic.Overhead()
+check([p['hex'] for p in rd.planes()] == ['ab0001', 'ab0002'] and _ov.update(0, rd.planes())['hex'] == 'ab0002' and
+      [p['hex'] for p in logic.nearby(rd.planes(), 25, 1)] == ['ab0001'],
+      'with one flight to show, a low flight overhead still takes the screen though a high one is nearer (Codex)')
 rd = logic.NearestReader(40.64, -73.78, 25, 5)
 rd.feed(b'{"msg":"No error","ac":[],"now":1}')
 check(rd.planes() == [], 'an empty sky reads as no flights')
@@ -2664,6 +2691,17 @@ s.fonts = {}
 
 # ---------- transitions between screens (sky/wipe.py) ----------
 from sky import wipe   # noqa: E402
+_w, _h, _bp = 8, 6, 3
+_old = bytearray(range(_w * _h * _bp))
+_new = bytearray((x * 7 + 3) % 256 for x in range(_w * _h * _bp))
+_okw = True
+for _st in range(0, 5):
+    _fb = bytearray(len(_old))
+    wipe.frame('up', _fb, _old, _new, _st, 4, _w, _h, _bp)
+    _sh = _h * _st // 4 * _w * _bp
+    _want = (_old[_sh:] + _new[:_sh]) if _st < 4 else _new
+    _okw = _okw and bytes(_fb) == bytes(_want)
+check(_okw, 'the upward wipe, now copied a row at a time, gives the same frames as before (Codex)')
 
 old_b, new_b, fb_b = bytearray(b'abcdefgh'), bytearray(b'ABCDEFGH'), bytearray(8)   # 4 by 2, one byte a light
 wipe.frame('slide', fb_b, old_b, new_b, 1, 4, 4, 2, 1)

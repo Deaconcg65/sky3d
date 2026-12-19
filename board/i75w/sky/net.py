@@ -62,6 +62,7 @@ class Net:
     def __init__(self):
         self.why = ''           # why the last ask of the internet got no answer, in a few words ('' when it did)
         self.ok_at = seconds()  # when the internet last answered an ask (from the start until the first answer)
+        self.answered = False   # whether anything has answered since the board started
         self.ntp_at = -999     # when the board last asked a time server (clock_from_ntp)
         self.between = None      # called before each ask of the internet (sky/app.py answers phones there)
         self.on_memory = None    # called when an ask failed for lack of memory (sky/app.py frees the screen copies)
@@ -208,10 +209,15 @@ class Net:
         try:
             r = self._ask(method, url, body, timeout)
             self._note_date(r)
-            self.why, self.ok_at = '', seconds()
+            self.why = ''
             if self._refused(r):
+                self.ok_at = seconds()
                 return None
-            return r.json()
+            data = r.json()
+            # counted as an answer only once the whole body is read (Codex, Dec 19: a body that kept running out of
+            # memory still renewed this, so the board never restarted to clear its memory)
+            self.ok_at, self.answered = seconds(), True
+            return data
         except (OSError, ValueError, MemoryError, IndexError) as e:
             self.why = logic.fail_words(e)
             if self.why == 'Out of memory' and self.on_memory is not None:
@@ -232,8 +238,9 @@ class Net:
         try:
             r = self._ask('GET', url, None, timeout)
             self._note_date(r)
-            self.why, self.ok_at = '', seconds()
+            self.why = ''
             if self._refused(r):
+                self.ok_at = seconds()
                 return None
             reader = logic.NearestReader(lat, lon, miles, most)
             while True:
@@ -241,6 +248,7 @@ class Net:
                 if not data:
                     break
                 reader.feed(data)
+            self.ok_at, self.answered = seconds(), True
             return reader.planes()
         except (OSError, ValueError, MemoryError, IndexError) as e:
             self.why = logic.fail_words(e)
@@ -555,8 +563,9 @@ class Net:
         try:
             r = self._ask('GET', url, None, 8)
             self._note_date(r)
-            self.why, self.ok_at = '', seconds()
+            self.why = ''
             if self._refused(r):
+                self.ok_at = seconds()
                 return []
             reader = logic.StationIds(most)
             while len(reader.ids) < most:
@@ -564,6 +573,7 @@ class Net:
                 if not data:
                     break
                 reader.feed(data)
+            self.ok_at, self.answered = seconds(), True
             return reader.ids
         except (OSError, ValueError, MemoryError, IndexError) as e:
             self.why = logic.fail_words(e)

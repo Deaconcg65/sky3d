@@ -14,9 +14,10 @@ import math
 # 1.5.0 turns the birthday into Messages (up to three, with their own days and fireworks) and draws the home
 # weather in the clock's smooth lettering.
 # 1.5.1 tells the owner's phone (ntfy.sh) when an update is taken back or the board restarts itself.
+# 1.5.2 has the fixes from Codex's review: the upward wipe, the overhead flight, the memory restart.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.1'
+RELEASE = '1.5.2'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -196,6 +197,7 @@ class NearestReader:
         self.miles = max(miles, OVERHEAD_MILES)     # an overhead flight counts even with a range under 3 miles
         self.most = most
         self.kept = []          # nearest first, at most `most`
+        self.over = None        # the nearest flight overhead, kept even when `most` nearer flights fly high above it
         self.rows = 0           # aircraft read
         self._depth = 0
         self._key = None        # the last name read in the answer's outer object
@@ -268,6 +270,8 @@ class NearestReader:
         p = plane_from(a, self.lat, self.lon)
         if p is None or not airborne(p) or p['miles'] > self.miles:
             return
+        if is_overhead(p) and (self.over is None or p['miles'] < self.over['miles']):
+            self.over = p
         kept = self.kept
         if len(kept) >= self.most and p['miles'] >= kept[-1]['miles']:
             return
@@ -278,6 +282,11 @@ class NearestReader:
         del kept[self.most:]
 
     def planes(self):
+        """The nearest flights, closest first, then the nearest flight overhead if it is not among them (Codex,
+        Dec 19: with one flight to show, a high flight nearer the board hid a low one overhead)."""
+        o = self.over
+        if o is not None and not any(p['hex'] == o['hex'] for p in self.kept):
+            return self.kept + [o]
         return self.kept
 
 

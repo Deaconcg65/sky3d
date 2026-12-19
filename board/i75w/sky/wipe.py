@@ -40,10 +40,13 @@ def frame(kind, fb, old, new, step, steps, width, height, bpp):
             fb[a + row - s:a + row] = new[a:a + s]
         return True
     if kind == 'up':
-        s = height * step // steps * row
-        size = height * row
-        fb[0:size - s] = old[s:size]
-        fb[size - s:size] = new[0:s]
+        # a row at a time, so no copy near a whole screen is made (Codex, Dec 19: on a broken-up heap that copy
+        # could fail after the two screen buffers were already found)
+        shift = height * step // steps
+        for y in range(height):
+            a, src = y * row, y + shift
+            b = (src if src < height else src - height) * row
+            fb[a:a + row] = (old if src < height else new)[b:b + row]
         return True
     if kind == 'curtain':
         half = width // 2 * step // steps

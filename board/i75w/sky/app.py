@@ -398,7 +398,7 @@ while True:
                 screen.waiting('Updated', 'Restarting')
                 screen.spin_for(2)
                 machine.reset()
-        if alerts_at is not None and now >= alerts_at and not quiet and net.ok_at:   # once the internet answers
+        if alerts_at is not None and now >= alerts_at and not quiet and net.answered:   # once the internet answers
             alerts_at = None if send_alerts() else now + 600
         if net.utc() is None:
             net.clock_from_ntp()     # no web server has answered yet: ask a time server
