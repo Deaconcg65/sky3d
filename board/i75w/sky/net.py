@@ -64,6 +64,7 @@ class Net:
         self.ok_at = seconds()  # when the internet last answered an ask (from the start until the first answer)
         self.answered = False   # whether anything has answered since the board started
         self.ntp_at = -999     # when the board last asked a time server (clock_from_ntp)
+        self.hold = None         # the flight on the overhead screen, kept in each flight list read (sky/app.py)
         self.between = None      # called before each ask of the internet (sky/app.py answers phones there)
         self.on_memory = None    # called when an ask failed for lack of memory (sky/app.py frees the screen copies)
         network.country('US')
@@ -242,7 +243,7 @@ class Net:
             if self._refused(r):
                 self.ok_at = seconds()
                 return None
-            reader = logic.NearestReader(lat, lon, miles, most)
+            reader = logic.NearestReader(lat, lon, miles, most, self.hold)
             while True:
                 data = r.read(1024)
                 if not data:

@@ -17,9 +17,10 @@ import math
 # 1.5.2 has the fixes from Codex's review: the upward wipe, the overhead flight, the memory restart.
 # 1.5.3 keeps an update on trial for its first day: three restarts for memory in that day take it back.
 # 1.5.4 finishes a first day that ended while the board was off, and works with an older updater.
+# 1.5.5 keeps the flight on the overhead screen in every list, and works with the 1.5.3 updater too.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.4'
+RELEASE = '1.5.5'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -194,8 +195,9 @@ class NearestReader:
 
     NAMES = (b'ac', b'aircraft')
 
-    def __init__(self, lat, lon, miles, most):
+    def __init__(self, lat, lon, miles, most, hold=None):
         self.lat, self.lon = lat, lon
+        self.hold, self.held = hold, None    # the flight on the overhead screen now, kept wherever it is in the list
         self.miles = max(miles, OVERHEAD_MILES)     # an overhead flight counts even with a range under 3 miles
         self.most = most
         self.kept = []          # nearest first, at most `most`
@@ -274,6 +276,8 @@ class NearestReader:
             return
         if is_overhead(p) and (self.over is None or p['miles'] < self.over['miles']):
             self.over = p
+        if p['hex'] == self.hold:
+            self.held = p
         kept = self.kept
         if len(kept) >= self.most and p['miles'] >= kept[-1]['miles']:
             return
@@ -286,10 +290,11 @@ class NearestReader:
     def planes(self):
         """The nearest flights, closest first, then the nearest flight overhead if it is not among them (Codex,
         Dec 19: with one flight to show, a high flight nearer the board hid a low one overhead)."""
-        o = self.over
-        if o is not None and not any(p['hex'] == o['hex'] for p in self.kept):
-            return self.kept + [o]
-        return self.kept
+        out = self.kept
+        for o in (self.over, self.held):
+            if o is not None and not any(p['hex'] == o['hex'] for p in out):
+                out = out + [o]
+        return out
 
 
 def _military(hexid, flags):

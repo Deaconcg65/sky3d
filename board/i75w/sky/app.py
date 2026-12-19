@@ -189,13 +189,18 @@ def read_text(path):
 def note_restart():
     """Count a restart the board makes itself for memory, for the next alert (at most one a day), and for an update
     on its first day (updater.count_restart)."""
-    if hasattr(updater, 'count_restart'):
-        updater.count_restart(net.utc())
+    try:
+        try:
+            updater.count_restart(net.utc())
+        except TypeError:
+            updater.count_restart()       # the updater of 1.5.3, if it is the one on the board (Codex, Dec 19)
+    except Exception:   # an older updater has none, and nothing here may stop the restart
+        pass
     try:
         n, day = logic.restart_note(read_text(logic.RESTARTS))
         with open(logic.RESTARTS, 'w') as f:
             f.write('%d %d\n' % (n + 1, day))
-    except (OSError, MemoryError):
+    except Exception:   # nothing here may stop the restart
         pass
 
 
@@ -370,6 +375,7 @@ while True:
             address_until = now + ADDRESS_SECONDS
             code_until = now + ADDRESS_CODE
         if not quiet and now - planes_at >= FLIGHTS_EVERY:
+            net.hold = overhead.plane['hex'] if overhead.plane else None
             got = net.planes(lat, lon, antenna, chosen['range_miles'], chosen['max_planes'])
             planes_at = now
             if got is not None:

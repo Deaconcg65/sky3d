@@ -2522,6 +2522,11 @@ _ov = logic.Overhead()
 check([p['hex'] for p in rd.planes()] == ['ab0001', 'ab0002'] and _ov.update(0, rd.planes())['hex'] == 'ab0002' and
       [p['hex'] for p in logic.nearby(rd.planes(), 25, 1)] == ['ab0001'],
       'with one flight to show, a low flight overhead still takes the screen though a high one is nearer (Codex)')
+_lo2 = {'hex': 'ab0003', 'flight': 'SWA3', 'alt_baro': 4000, 'lat': 40.645, 'lon': -73.78}
+rd = logic.NearestReader(40.64, -73.78, 25, 1, hold='ab0002')
+rd.feed(json.dumps({'ac': [_hi, _lo, _lo2]}).encode())
+check('ab0002' in [p['hex'] for p in rd.planes()] and 'ab0003' in [p['hex'] for p in rd.planes()],
+      'the flight on the overhead screen stays in the list when another overhead flight comes nearer (Codex)')
 rd = logic.NearestReader(40.64, -73.78, 25, 5)
 rd.feed(b'{"msg":"No error","ac":[],"now":1}')
 check(rd.planes() == [], 'an empty sky reads as no flights')
@@ -3798,7 +3803,7 @@ texts, saved, how = run_app(30, dict(cfg))
 check(not _sent, 'with no topic nothing is sent')
 netmod.Net.alert = _real_alert
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
-check("hasattr(updater, 'trial_day')" in app_src and "hasattr(updater, 'count_restart')" in app_src,
+check("hasattr(updater, 'trial_day')" in app_src and 'updater.count_restart()' in app_src and 'except TypeError' in app_src,
       'with an older updater (it only changes over USB) the program keeps the update after ten minutes, as before')
 check(app_src.count('note_restart()') == 3 and 'machine.reset()' in app_src,
       'both of the board\'s own memory restarts are counted for the alert')
