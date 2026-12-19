@@ -38,7 +38,7 @@ gc.collect()
 from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
 gc.collect()
 
-VERSION = '4'
+VERSION = '2.0.0'          # Dec 19: new numbering from the safe build (1.x was the old line)
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer
@@ -232,7 +232,7 @@ def serve_settings():
     web.flight_source = net.source or ''
     web.city_status = logic.city_words(places, cities, net.city_notes)
     web.internet_status = logic.internet_words(net.why, seconds() - net.ok_at) + \
-        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '')
+        (' Free memory: %d KB.' % (gc.mem_free() // 1024) if hasattr(gc, 'mem_free') else '') + ' Board version: v' + VERSION + '.'
     choice = None
     for _ in range(4):
         choice = web.serve_one(server, [], config, store.zip_place, token, True, web.home_hosts(net.address()), 2)

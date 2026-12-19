@@ -2524,6 +2524,17 @@ s.weather_now(dict(info, town='Redding, CT'))
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('Redding, CT' in texts and '72F' in texts and 'High 81  Low 62' in texts and not s.g.off,
       'the weather now shows its town under the temperature')
+_was = scr.BRAND_DIR
+scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
+sm = scr.Screen()
+for t in (72, -4, 104):
+    sm.weather_now(dict(info, temp=t, town='Redding, CT'))
+    texts = [c[1] for c in sm.g.calls if c[0] == 'text']
+    check(not any(x.endswith('F') and x[:-1].lstrip('-').isdigit() for x in texts) and 'Redding, CT' in texts and
+          not sm.g.off, 'the weather now at %dF: smooth digits and a small F, inside the panels' % t)
+big, small = sm._font(scr.CLOCK_BIG), sm._font(scr.CLOCK_SMALL)
+check(small[0] * 2 <= big[0] + 2, "the home weather's F is about half the digits' height")
+scr.BRAND_DIR = _was
 s.forecast(info['days'])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check(texts[:4] == ['Sat', '64', '41', 'Sun'] and not s.g.off, 'the next days in columns')
@@ -2540,7 +2551,11 @@ texts = [c[1] for c in s.g.calls if c[0] == 'text']
 check('Sunny' in texts and 'Light Snow' in texts and not s.g.off, 'each city shows its sky in words: New York 41F Cloudy')
 s.cities([('Los Angeles', 102, 'sun'), ('New York', -5, 'snow'), ('Las Vegas', 75, 'moon')])
 texts = [c[1] for c in s.g.calls if c[0] == 'text']
-check('Los Angeles' in texts and '-5F' in texts and not s.g.off, 'three cities with their temperatures')
+check('Los Angeles' in texts and '-5' in texts and not s.g.off, 'three cities with their temperatures')
+fs = [c for c in s.g.calls if c[0] == 'rect' and c[1] == 123 and c[3:] == (1, 4)]
+tops = [c[3] for c in s.g.calls if c[0] == 'text' and c[1] in ('102', '-5', '75')]
+check(len(fs) == 3 and sorted(c[2] for c in fs) == sorted(tops),
+      "a city's F is half the height of its number, level with its top, at the right edge")
 ten = [(c[0], 50 + i, 'sun') for i, c in enumerate(logic.CITIES[:10])]
 s.cities(ten, 0)
 texts = [c[1] for c in s.g.calls if c[0] == 'text']

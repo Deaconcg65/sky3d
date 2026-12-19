@@ -524,6 +524,24 @@ class Screen:
                 w += g[0] if i == len(text) - 1 else g[1]
         return w
 
+    def ink_top(self, font, ch):
+        """The first row of a letter in smooth lettering with any light in it (0 when the letter is missing)."""
+        h, letters, data = font
+        g = letters.get(ch)
+        if not g:
+            return 0
+        w, _, start = g
+        for row in range(h):
+            if any(data[start + row * w:start + row * w + w]):
+                return row
+        return 0
+
+    def small_f(self, x, y):
+        """A small F, three lights wide and four tall, its top at y: half the height of the plain letters."""
+        self.g.rectangle(x, y, 1, 4)
+        self.g.rectangle(x + 1, y, 2, 1)
+        self.g.rectangle(x + 1, y + 2, 1, 1)
+
     def soft_text(self, font, text, x, y, colour, rows=None):
         """Words in smooth lettering: each light at its own brightness, so the edges are soft rather than stepped.
         Each row of a letter goes out as runs of one brightness. rows, when given, is (row of the lettering, where
@@ -783,7 +801,25 @@ class Screen:
             return
         if info.get('kind'):
             self.icon(info['kind'], 3, 3, 28)
-        if info.get('temp') is not None:
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        if info.get('temp') is not None and big and small:
+            # the clock's smooth digits, with the F half their height and its top level with theirs (Chris, Dec 19:
+            # "smoother (not blocky) and the F ... 1/2 the size and justified to the top of the number"). Both
+            # lettering files are already in memory for the clock.
+            t = info['temp']
+            digits, unit = str(abs(t)), 'F'
+            mw = 7 if t < 0 else 0                # the clock's digits have no minus: a short bar stands in
+            dw, uw = self.soft_width(big, digits), self.soft_width(small, unit)
+            x = 36 + max(0, (WIDTH - 38 - mw - dw - 2 - uw) // 2)
+            y = 0 if town else 3
+            if mw:
+                self.pen(WHITE)
+                self.g.rectangle(x, y + 12, 5, 2)
+                x += mw
+            self.soft_text(big, digits, x, y, WHITE)
+            lift = self.ink_top(big, digits[-1]) - self.ink_top(small, unit)
+            self.soft_text(small, unit, x + dw + 2, y + lift, WHITE)
+        elif info.get('temp') is not None:
             t = '%dF' % info['temp']
             self.g.set_font('bitmap8')
             scale = 3 if self.g.measure_text(t, 3) <= WIDTH - 40 else 2
@@ -843,12 +879,13 @@ class Screen:
             name, temp, kind, words = (tuple(rows[i]) + ('',))[:4]
             if kind:
                 self.icon(kind, 2, y + 2, 16)
-            t = '%dF' % temp
+            t = '%d' % temp
             self.g.set_font('bitmap8')
-            tw = self.g.measure_text(t, 1)
+            tw = self.g.measure_text(t, 1) + 5    # the number, then a small F (Chris, Dec 19: half size, at the top)
             top = y + 2 if words else y + 6       # the name and temperature, with the sky in words under them
             self.pen(WHITE)
             self.g.text(t, WIDTH - 2 - tw, top, -1, 1)
+            self.small_f(WIDTH - 5, top)
             self.line(name, 22, top, WIDTH - 26 - tw, WHITE)
             if words:
                 self.line(words, 22, y + 11, WIDTH - 24, GREY)
