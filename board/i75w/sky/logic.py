@@ -1130,6 +1130,7 @@ def holidays_on(c):
 # his son's. Saved as 'birthday': [year, month, day] ([] for none), 'birthday_name' and 'birthday_message' (Dec 19:
 # "a birthday option to add a person's name, message and date").
 BIRTHDAY = (2001, 9, 20)
+BIRTHDAY_NAME = 'Kevin'      # shown with the default birthday until a name is saved (Dec 19, Chris's yes)
 BIRTHDAY_CELEBRATE = 20     # seconds the birthday takes the screen just after midnight
 BIRTHDAY_NOTE = 14          # letters in the birthday message, so it fits beside the cake
 
@@ -1144,7 +1145,7 @@ def birthday(c):
     y, m, d = v
     if not (1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)):
         return None
-    name = c.get('birthday_name')
+    name = c.get('birthday_name', BIRTHDAY_NAME if 'birthday' not in c else '')
     name = ' '.join(escape_plain(name).split())[:12] if isinstance(name, str) else ''
     note = note_plain(c.get('birthday_message'))
     return {'year': y, 'month': m, 'day': d, 'name': name, 'message': note}

@@ -2939,7 +2939,7 @@ check(logic.holiday_info('hanukkah', noon(2026, 12, 6), ny) == 3 and logic.holid
       logic.holiday_info('july4', noon(2027, 7, 4) + 8 * 3600, ny) == 1 and logic.holiday_info('easter', 0, ny) == 0,
       'a scene gets the night, the year, or whether it is dark yet')
 born = logic.birthday({})
-check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': '', 'message': ''} and logic.birthday({'birthday': []}) is None and
+check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': 'Kevin', 'message': ''} and logic.birthday({'birthday': []}) is None and
       logic.birthday({'birthday': [2001, 2, 30]}) is None and
       logic.birthday({'birthday': [0, 9, 20], 'birthday_name': 'Kevin'}) == {'year': 0, 'month': 9, 'day': 20,
                                                                           'name': 'Kevin', 'message': ''},
