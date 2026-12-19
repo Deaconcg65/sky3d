@@ -227,12 +227,16 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None, ta
               _cities(typed_list(typed, 'cities', logic.city_list(old))) +
               _teams(typed_list(typed, 'teams', logic.team_names(old)),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
-              '<label for="bday">Birthday to celebrate on the board (cake, confetti and the age, all that day)</label>'
+              '<label for="bday">Birthday to celebrate on the board (cake, fireworks, confetti and the age, all '
+              'that day)</label>'
               '<div class="row"><div><input id="bday" name="bday" maxlength="10" placeholder="9/20/2001" '
               'inputmode="numeric" autocomplete="off" value="' + val('bday', logic.birthday_text(old)) + '"></div>'
               '<div><input id="bday_name" name="bday_name" maxlength="12" placeholder="Name (optional)" '
               'autocomplete="off" value="' + val('bday_name', (logic.birthday(old) or {}).get('name', '')) +
-              '"></div></div><p class="small">Leave the date empty for none.</p>'
+              '"></div></div><input id="bday_msg" name="bday_msg" maxlength="%d" placeholder="Message (optional)" '
+              'autocomplete="off" aria-label="Birthday message" value="%s">'
+              '<p class="small">Leave the date empty for none. The age, the name and the message take turns.</p>'
+              % (logic.BIRTHDAY_NOTE, val('bday_msg', (logic.birthday(old) or {}).get('message', ''))) +
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
@@ -423,6 +427,7 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     inner += hidden('flip', 'on' if logic.flip_on(old) else 'off')
     inner += hidden('bday', logic.birthday_text(old))
     inner += hidden('bday_name', (logic.birthday(old) or {}).get('name', ''))
+    inner += hidden('bday_msg', (logic.birthday(old) or {}).get('message', ''))
     # ---- 1: Wi-Fi ----
     picked = typed.get('pick') if isinstance(typed.get('pick'), str) else ''
     inner += ('<div class="pane q1"><p class="step">Step 1 of 4</p><h1>Your Wi-Fi</h1>'
@@ -573,8 +578,9 @@ def read_choice(fields, zip_lookup, old=None):
     if 'bday' in fields:
         choice['birthday'] = born
         choice['birthday_name'] = ' '.join(logic.escape_plain(fields.get('bday_name') or '').split())[:12]
+        choice['birthday_message'] = logic.note_plain(fields.get('bday_msg'))
     else:
-        for key in ('birthday', 'birthday_name'):
+        for key in ('birthday', 'birthday_name', 'birthday_message'):
             if key in old:
                 choice[key] = old[key]
     if 'cities' in fields:

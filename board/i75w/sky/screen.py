@@ -899,8 +899,8 @@ class Screen:
         elif scene == 'july4':
             self.july4(ms, info)
         elif scene == 'birthday':
-            age, name = info if isinstance(info, tuple) else (0, '')
-            self.birthday(ms, age, name)
+            age, name, note = info if isinstance(info, tuple) and len(info) == 3 else (0, '', '')
+            self.birthday(ms, age, name, note=note)
 
     def _words(self, words, x0):
         """A scene's words, each centred between x0 and the right edge: (text, colour, top) in the smooth lettering,
@@ -1035,14 +1035,20 @@ class Screen:
         """The Fourth of July: fireworks bursting in red, white, blue and gold, more of them after dark."""
         if not self._start(('july4', ms // 50, dark)):
             return
+        self._fireworks(ms, 5 if dark else 3, 14, 100, 10, 24)
+        self._words((('Happy 4th of July', WHITE, 50),), 0)
+        self._finish()
+
+    def _fireworks(self, ms, shells, x0, wide, y0, tall):
+        """Fireworks bursting in red, white, blue and gold, each shell going up and bursting somewhere in the box
+        x0 to x0 + wide across and y0 to y0 + tall down (the Fourth of July, and birthdays since Dec 19)."""
         g = self.g
-        shells = 5 if dark else 3
         for k in range(shells):
             period = 2100 + k * 370
             t = (ms + k * 900) % period
             lap = (ms + k * 900) // period
-            bx = 14 + ((lap * 37 + k * 53) % 100)
-            by = 10 + ((lap * 17 + k * 29) % 24)
+            bx = x0 + ((lap * 37 + k * 53) % wide)
+            by = y0 + ((lap * 17 + k * 29) % tall)
             colour = (XMAS_RED, WHITE, 0x4dabf7, GOLD)[(lap + k) % 4]
             if t < 500:                            # the shell going up
                 self.pen(0xffe8a0, lift=False)
@@ -1065,8 +1071,6 @@ class Screen:
                 for n in range(8):
                     a = n * 0.785 + 0.39
                     g.pixel(bx + int(r * 0.5 * math.cos(a)), by + int(r * 0.5 * math.sin(a)) + drop)
-        self._words((('Happy 4th of July', WHITE, 50),), 0)
-        self._finish()
 
     @budget
     def halloween(self, ms):
@@ -1203,13 +1207,17 @@ class Screen:
                 g.pixel(x, 24 - up)
 
     @budget
-    def birthday(self, ms, age=0, name='', burst=False):
-        """A birthday: confetti falling, a cake with candles, and Happy Birthday with the age (26 today!), taking
-        turns with the name when there is one. burst is the midnight moment: the candles light one by one and the
-        confetti is thicker."""
-        third = logic.birthday_words(age, name, ms)[2]
+    def birthday(self, ms, age=0, name='', burst=False, note=''):
+        """A birthday: fireworks and confetti, a cake with candles, and Happy Birthday with the age (26 today!), the
+        name and the message taking turns. burst is the midnight moment: the candles light one by one, and more
+        fireworks and confetti fly (Dec 19: "some animation, like fireworks or streamers or something silly")."""
+        third = logic.birthday_words(age, name, ms, note)[2]
         if not self._start(('bd', ms, third, burst)):
             return
+        small = self._font(CLOCK_SMALL)
+        while small and third and self.soft_width(small, third) > WIDTH - 36:
+            third = third[:-1]                     # a long name or message still fits beside the cake
+        self._fireworks(ms, 3 if burst else 2, 40, 84, 4, 14)
         self._confetti(ms, 60 if burst else 30)
         self._cake(ms, min(5, 1 + ms // 400) if burst else 5)
         words = (('Happy', GOLD, 4), ('Birthday!', WHITE, 22)) + (((third, 0xff8fb1, 40),) if third else ())

@@ -173,7 +173,7 @@ my_teams = logic.saved_teams(config) or []
 scores = []
 scores_from = None   # when the scores screen came up, in thousandths of a second, for its scroll
 holiday_from = None  # when the holiday scene started, in thousandths of a second
-city_from = None     # when the cities screen came up, in thousandths of a second, for its scroll
+city_from = None     # how far the cities screen has scrolled, in thousandths of a second of drawing
 
 
 def open_server():
@@ -255,7 +255,7 @@ def birthday_moment():
     info = logic.holiday_info('birthday', net.utc(), net.zone, born)
     while logic.birthday_takeover(born, net.utc(), net.zone) is not None:
         view_is(('birthday', info), cut=True)
-        screen.birthday(ms_since(start), info[0], info[1], burst=True)
+        screen.birthday(ms_since(start), info[0], info[1], burst=True, note=info[2])
         time.sleep(0.04)
 
 
@@ -404,10 +404,19 @@ while True:
             elif kind == 'forecast':
                 screen.forecast(weather['days'])
             elif kind == 'cities':
+                # about a second of smooth scrolling each time round the loop (Dec 19: "a little jumpy"). The scroll's
+                # own clock runs only while it is drawn, so a wait for the internet pauses the list instead of jumping it
                 on_cities = True
                 if city_from is None:
-                    city_from = ms()
-                screen.cities(city_list, logic.city_scroll(len(city_list), ms_since(city_from)))
+                    city_from = 0
+                began = ms()
+                while True:
+                    shown_ms = city_from + ms_since(began)
+                    screen.cities(city_list, logic.city_scroll(len(city_list), shown_ms))
+                    if ms_since(began) >= 900 or len(city_list) <= logic.CITIES_SHOWN:
+                        break
+                    time.sleep(0.03)
+                city_from = shown_ms
             elif kind == 'scores':
                 on_scores = True
                 if scores_from is None:

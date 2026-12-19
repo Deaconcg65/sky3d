@@ -293,6 +293,27 @@ check(logic.obs_words(seen({'weather': 'rain', 'inVicinity': True}, layers=('SCT
       'rain nearby, odd weather and odd data leave the picture to the clouds, or blank')
 check(logic.obs_words(dict(blank, textDescription='Fair', cloudLayers=[{'amount': 'OVC'}])) == 'Fair',
       "a station's own description wins")
+# Dec 19: every city and the home weather showed only the temperature. The Weather Service often leaves its own reading
+# of a report empty (no description, no picture, no cloud layers) while the report's text, rawMessage, still has it
+_raw = dict(blank, cloudLayers=[], presentWeather=[], icon=None)
+check(logic.obs_words(dict(_raw, rawMessage='KLGA 191051Z 32012KT 10SM BKN050 02/M08 A3012 RMK AO2')) == 'Mostly Cloudy'
+      and logic.obs_words(dict(_raw, rawMessage='KPIE 191053Z 00000KT 10SM CLR 14/09 A3021 RMK AO2')) == 'Clear',
+      'with the Weather Service\'s reading empty, the sky comes from the report\'s own text')
+check(logic.metar_words('KTPA 191053Z 05008KT 3SM -RA BR SCT010 OVC030 18/16 A3001 RMK AO2') == 'Light Rain' and
+      logic.metar_words('KDEN 191053Z 36010KT 1SM +SN OVC008 M05/M07 A3010') == 'Heavy Snow' and
+      logic.metar_words('KAAA 191053Z 18005KT 10SM TSRA SCT030CB 25/20 A2990') == 'Thunderstorm' and
+      logic.metar_words('KXYZ 191053Z AUTO 00000KT 1/4SM FG VV002 05/05 A3001') == 'Fog',
+      'what falls, or fog, comes before the clouds')
+check(logic.metar_words('KABC 191053Z 27015KT 10SM VCSH FEW040 10/02 A2990 RMK AO2 SCT V BKN') == 'A Few Clouds' and
+      logic.metar_words(None) == '' and logic.metar_words('') == '' and
+      logic.metar_words('KABC 191053Z 27015KT 10SM 10/02 A2990') == '',
+      'showers nearby and the remarks are not read as weather at the station; no sky groups means no words')
+_cr = logic.city_reading({'properties': dict(_raw, rawMessage='KLGA 191051Z 32012KT 10SM OVC050 02/M08 A3012')}, None,
+                         'America/New_York')
+check(_cr and _cr[1] == 'cloud' and _cr[2] == 'Cloudy', 'a weather city gets its picture and words from the report too')
+_wi = logic.weather_info({'properties': dict(_raw, rawMessage='KPIE 191053Z 00000KT 10SM SCT250 14/09 A3021')}, None)
+check(_wi and _wi['kind'] == 'partly' and _wi['words'] == 'Partly Cloudy',
+      'the home weather screen gets its picture and words from the report when the forecast is missing too')
 check(logic.weather_info({'properties': seen(layers=('BKN',))}, [period('Tonight', 'x', False, 60, 'Rain')])['kind']
       == 'cloud', 'the local screen also reads the clouds before falling back to the forecast')
 readings = {'New York': (40, 'sun', 'Sunny'), 'Miami': (80, 'sun', 'Clear'), 'Denver': (30, 'snow'),
@@ -1107,6 +1128,14 @@ check(logic.card(mxy, leg, 0)[0] == ['MX284', 'MCO-ATL', 'Breeze'] and
       ('Breeze Airways', '3.1 mi N of you') in [logic.card(mxy, leg, ph)[1] for ph in range(3)],
       'a Breeze flight with a route names Breeze beside its logo, and Breeze Airways under it')
 check(all(a[1] for a in logic.AIRLINES.values()), 'every airline with a logo has a name to show')
+_leg = {'codes': 'TPA-DEN', 'from': 'Tampa', 'to': 'Denver', 'a': None, 'b': None}
+check(logic.card(plane(flight='UAL2439'), _leg, 0)[0][2] == 'United' and
+      logic.card(plane(flight='FFT1234'), _leg, 0)[0][2] == 'Frontier' and
+      logic.card(plane(flight='UAL2439'), None, 0)[0][1] == 'United',
+      'United and Frontier (Dec 19) are named beside their logos, with a route or without')
+app_src19 = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check('city_from = shown_ms' in app_src19 and 'time.sleep(0.03)' in app_src19,
+      'the weather cities scroll smoothly for a second each time round, and pause rather than jump (Dec 19)')
 check([logic.card(dal, leg, ph)[1:] for ph in range(4)] ==
       [((('From', 'Orlando'), ('To', 'Atlanta')), 0), (('12,500 ft', 'Flying NE at 251 kt'), 1),
        (('Boeing 737-800', '2.3 mi SW of you'), 0),
@@ -2910,10 +2939,10 @@ check(logic.holiday_info('hanukkah', noon(2026, 12, 6), ny) == 3 and logic.holid
       logic.holiday_info('july4', noon(2027, 7, 4) + 8 * 3600, ny) == 1 and logic.holiday_info('easter', 0, ny) == 0,
       'a scene gets the night, the year, or whether it is dark yet')
 born = logic.birthday({})
-check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': ''} and logic.birthday({'birthday': []}) is None and
+check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': '', 'message': ''} and logic.birthday({'birthday': []}) is None and
       logic.birthday({'birthday': [2001, 2, 30]}) is None and
       logic.birthday({'birthday': [0, 9, 20], 'birthday_name': 'Kevin'}) == {'year': 0, 'month': 9, 'day': 20,
-                                                                          'name': 'Kevin'},
+                                                                          'name': 'Kevin', 'message': ''},
       'the board starts with the son\'s birthday, September 20, 2001; none can be set')
 check(logic.birthday_age(born, noon(2027, 9, 20), ny) == 26 and logic.birthday_age(born, noon(2027, 9, 21), ny) == 0
       and logic.birthday_age(born, logic.days_from_civil(2027, 9, 20) * 86400 + 2 * 3600, ny) == 0 and
@@ -2923,7 +2952,7 @@ leap = {'year': 2000, 'month': 2, 'day': 29, 'name': ''}
 check(logic.birthday_age(leap, noon(2027, 2, 28), ny) == 27 and logic.birthday_age(leap, noon(2028, 2, 29), ny) == 28
       and logic.birthday_age(leap, noon(2028, 2, 28), ny) == 0, 'a February 29 birthday shows on the 28th in other years')
 check(logic.holidays_today(noon(2027, 9, 20), ny, born) == ['birthday'] and logic.holiday_of(noon(2027, 9, 20), ny) == ''
-      and logic.holiday_info('birthday', noon(2027, 9, 20), ny, dict(born, name='Kevin')) == (26, 'Kevin') and
+      and logic.holiday_info('birthday', noon(2027, 9, 20), ny, dict(born, name='Kevin')) == (26, 'Kevin', '') and
       logic.holidays_today(noon(2027, 12, 25), ny, dict(born, month=12, day=25))[:2] == ['birthday', 'christmas'],
       'the birthday scene shows that day, before any holiday that shares it')
 bmid = logic.days_from_civil(2027, 9, 20) * 86400 + 4 * 3600          # midnight in New York (EDT)
@@ -2934,6 +2963,12 @@ check(logic.birthday_words(26, '', 0) == ('Happy', 'Birthday!', '26 today!') and
       logic.birthday_words(26, 'Kevin', 0)[2] == '26 today!' and logic.birthday_words(26, 'Kevin', 3000)[2] == 'Kevin'
       and logic.birthday_words(True, 'Kevin', 0)[2] == 'Kevin' and logic.birthday_words(True, '', 0)[2] == '',
       'Happy Birthday, then the age, taking turns with a name')
+# Dec 19: "a birthday option to add a person's name, message and date"
+check([logic.birthday_words(26, 'Kevin', t, 'Go Marlins!')[2] for t in (0, 3000, 6000, 9000)] ==
+      ['26 today!', 'Kevin', 'Go Marlins!', '26 today!'] and logic.birthday_words(True, '', 0, 'Go Marlins!')[2] ==
+      'Go Marlins!', 'the age, the name and the message take turns, three seconds each')
+check(logic.birthday({'birthday': [2001, 9, 20], 'birthday_message': '  Go   Marlins! and more words  '})['message'] ==
+      'Go Marlins! an' and logic.birthday({})['message'] == '', 'the message is kept short enough to fit beside the cake')
 check(logic.read_birthday('9/20/2001') == ([2001, 9, 20], '') and logic.read_birthday('9/20/01') == ([2001, 9, 20], '')
       and logic.read_birthday('2001-09-20') == ([2001, 9, 20], '') and logic.read_birthday('9/20') == ([0, 9, 20], '')
       and logic.read_birthday('') == ([], '') and logic.read_birthday('13/1/2001')[0] is None and
@@ -2954,6 +2989,12 @@ ch4, err4 = web.read_choice(dict(base, bday='31/31'), lookup, bd_old)
 check(ch['birthday'] == [1990, 5, 3] and ch['birthday_name'] == 'Kris' and ch2['birthday'] == [2001, 9, 20] and
       ch2['birthday_name'] == 'Kevin' and ch3['birthday'] == [] and ch4 is None and 'birthday' in err4,
       'a saved birthday changes, stays, or is cleared from the page')
+ch5, _ = web.read_choice(dict(base, bday='9/20/2001', bday_name='Kevin', bday_msg=' Go  Marlins! '), lookup, bd_old)
+ch6, _ = web.read_choice(dict(base), lookup, dict(bd_old, birthday_message='Hi'))
+pg5 = web.form_page(['Home'], ch5)
+check(ch5['birthday_message'] == 'Go Marlins!' and ch6['birthday_message'] == 'Hi' and 'name="bday_msg"' in pg5 and
+      'value="Go Marlins!"' in pg5 and 'name="bday_msg" value="Go Marlins!"' in web.wizard_page(['Home'], ch5, '', TOKEN),
+      'the Apps tab has a birthday message box; it is saved, kept, and carried through the simple setup')
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
 check('birthday_moment()' in app_src and 'logic.holiday_of(utc, net.zone, born)' in app_src and
       "holiday_info(scene, utc, net.zone, born)" in app_src, 'the board program celebrates the saved birthday')
@@ -2962,14 +3003,24 @@ scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
 for age, name, burst in ((26, '', False), (26, 'Kevin', False), (26, 'Kevin', True)):
     FakeI75.pushed.clear()
     for t in range(0, 6000, 400):
-        s.birthday(t, age, name, burst)
+        s.birthday(t, age, name, burst, note='Go Marlins!')
     texts = [c[1] for c in s.g.calls if c[0] == 'text']
     check(len(FakeI75.pushed) == 15 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
           len(set(map(str, FakeI75.pushed))) > 3,
           'the birthday scene (%s%s) moves and stays inside the budget' % (name or 'no name', ', midnight' if burst else ''))
 FakeI75.pushed.clear()
-s.holiday('birthday', 0, (26, ''))
+s.holiday('birthday', 0, (26, '', ''))
 check(len(FakeI75.pushed) == 1, 'the holidays app draws the birthday scene')
+_shells = []
+_real_fw = s._fireworks
+s._fireworks = lambda ms, n, x0, w, y0, h: (_shells.append((n, x0, w, y0, h)), _real_fw(ms, n, x0, w, y0, h))
+s.shown = None
+s.birthday(1234, 26, 'Kevin', note='Go Marlins!')
+s.shown = None
+s.birthday(1234, 26, 'Kevin', burst=True)
+s._fireworks = _real_fw
+check(_shells == [(2, 40, 84, 4, 14), (3, 40, 84, 4, 14)] and not s.g.off,
+      'fireworks burst above the words in the birthday scene, more at midnight, all on the panels')
 for scene, info in (('hanukkah', 8), ('hanukkah', 1), ('valentine', 0), ('stpatrick', 0), ('easter', 0), ('july4', 1),
                     ('july4', 0), ('halloween', 0), ('thanksgiving', 0)):
     FakeI75.pushed.clear()

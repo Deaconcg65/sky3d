@@ -10,9 +10,10 @@ import math
 # lettering for scores, scoreboard mode) needed more memory than the board has and were set aside; 1.4.0 is the lean
 # build: 1.1.0 with the weather city drop-downs, a typed spot that moves the ZIP code, the airline's name beside its
 # logo, town names for From and To, flight cards that hold their full time and clearer save errors.
+# 1.4.1 reads the sky from a station's own report text when the Weather Service leaves its reading empty.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.4.0'
+RELEASE = '1.4.1'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -1106,9 +1107,9 @@ def holiday_of(utc, zone, born=None):
 
 def holiday_info(scene, utc, zone, born=None):
     """What a scene needs besides the time: the new year for New Year's, the night for Hanukkah, for the Fourth
-    of July whether it is dark yet (the fireworks get going after dark), and for a birthday (age, name)."""
+    of July whether it is dark yet (the fireworks get going after dark), and for a birthday (age, name, message)."""
     if scene == 'birthday':
-        return birthday_age(born, utc, zone), (born or {}).get('name', '')
+        return birthday_age(born, utc, zone), (born or {}).get('name', ''), (born or {}).get('message', '')
     if scene == 'newyear':
         return local_year(utc, zone)
     if scene == 'hanukkah':
@@ -1126,9 +1127,11 @@ def holidays_on(c):
 # A birthday (Chris, December 18): "we should program in his birthday, September 20th (he was born in 2001)". All
 # that day where the board is, a cake with candles, confetti, Happy Birthday and the age; at midnight it takes the
 # screen for a short while, like New Year's but smaller. Set on the settings page (Apps tab); the board starts with
-# his son's. Saved as 'birthday': [year, month, day] ([] for none) and 'birthday_name'.
+# his son's. Saved as 'birthday': [year, month, day] ([] for none), 'birthday_name' and 'birthday_message' (Dec 19:
+# "a birthday option to add a person's name, message and date").
 BIRTHDAY = (2001, 9, 20)
 BIRTHDAY_CELEBRATE = 20     # seconds the birthday takes the screen just after midnight
+BIRTHDAY_NOTE = 14          # letters in the birthday message, so it fits beside the cake
 
 
 def birthday(c):
@@ -1143,7 +1146,8 @@ def birthday(c):
         return None
     name = c.get('birthday_name')
     name = ' '.join(escape_plain(name).split())[:12] if isinstance(name, str) else ''
-    return {'year': y, 'month': m, 'day': d, 'name': name}
+    note = note_plain(c.get('birthday_message'))
+    return {'year': y, 'month': m, 'day': d, 'name': name, 'message': note}
 
 
 MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
@@ -1176,13 +1180,12 @@ def birthday_takeover(born, utc, zone):
     return secs if secs < BIRTHDAY_CELEBRATE else None
 
 
-def birthday_words(age, name, ms):
-    """The birthday scene's three lines: Happy, Birthday!, then the age (26 today!), taking turns every few seconds
-    with the name when there is one."""
-    third = ('%d today!' % age) if isinstance(age, int) and not isinstance(age, bool) and age > 0 else ''
-    if name and (not third or (ms // 3000) % 2):
-        third = name
-    return 'Happy', 'Birthday!', third
+def birthday_words(age, name, ms, note=''):
+    """The birthday scene's three lines: Happy, Birthday!, then the age (26 today!), the name and the message, each
+    there is taking turns every three seconds."""
+    turns = [('%d today!' % age)] if isinstance(age, int) and not isinstance(age, bool) and age > 0 else []
+    turns += [w for w in (name, note) if w]
+    return 'Happy', 'Birthday!', turns[(ms // 3000) % len(turns)] if turns else ''
 
 
 def read_birthday(text):
@@ -1414,7 +1417,40 @@ def obs_words(props):
     for amount, words in CLOUD_WORDS:
         if amount in amounts:
             return words
-    return ''
+    return metar_words(props.get('rawMessage'))
+
+
+# A METAR's weather groups the board can name (Dec 19: the Weather Service often drops its own reading of a report,
+# leaving the description, the picture and the cloud layers empty while the report's own text still has them)
+METAR_WEATHER = (('TS', 'Thunderstorm'), ('FZRA', 'Freezing Rain'), ('FZDZ', 'Freezing Drizzle'), ('SN', 'Snow'),
+                 ('PL', 'Sleet'), ('GR', 'Hail'), ('GS', 'Hail'), ('SHRA', 'Rain Showers'), ('RA', 'Rain'),
+                 ('DZ', 'Drizzle'), ('FG', 'Fog'), ('BR', 'Mist'), ('HZ', 'Haze'), ('FU', 'Smoke'))
+
+
+def metar_words(raw):
+    """The sky in words from a station's own report text (its rawMessage), such as "KLGA 191051Z 32012KT 10SM BKN050
+    02/M08 A3012 RMK AO2": what falls first (-RA is Light Rain), else the most cloud ("Mostly Cloudy"). Only the part
+    before RMK is read, since remarks can name clouds that are not there. '' when it says nothing the board can use."""
+    if not isinstance(raw, str):
+        return ''
+    words = raw.split(' RMK')[0].split()[2:]
+    for w in words:
+        if w.startswith('VC') or w.startswith('RE') or len(w) > 9:
+            continue
+        how = ''
+        if w[:1] in '-+':
+            how, w = ('Light ' if w[0] == '-' else 'Heavy '), w[1:]
+        if not w.isalpha() or not w.isupper():
+            continue
+        for code, name in METAR_WEATHER:
+            if code in w:
+                return how + name
+    amounts = [w[:3] for w in words if w[:3] in ('FEW', 'SCT', 'BKN', 'OVC') or w[:2] == 'VV']
+    amounts += [w for w in words if w in ('CLR', 'SKC', 'NCD', 'NSC', 'CAVOK')]
+    for amount, name in CLOUD_WORDS:
+        if amount in amounts or (amount == 'VV' and any(a[:2] == 'VV' for a in amounts)):
+            return name
+    return 'Clear' if 'CAVOK' in amounts else ''
 
 
 def sky_kind(text, day=True):
@@ -1600,6 +1636,13 @@ def read_cities(text, zip_lookup):
 
 def escape_plain(text):
     return ''.join(c for c in text if c.isalpha() or c.isdigit() or c in ' .-')
+
+
+def note_plain(text, most=BIRTHDAY_NOTE):
+    """A birthday message cleaned to what the board's lettering can draw (letters, digits and , . : - ! '), its
+    spaces tidied, and cut to most letters."""
+    text = text if isinstance(text, str) else ''
+    return ' '.join(''.join(c for c in text if c.isalpha() or c.isdigit() or c in " ,.:-!'").split())[:most]
 
 
 def city_list(config):
