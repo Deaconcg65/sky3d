@@ -2938,89 +2938,115 @@ check(logic.holiday_info('hanukkah', noon(2026, 12, 6), ny) == 3 and logic.holid
       == 2027 and logic.holiday_info('july4', noon(2027, 7, 4), ny) == 0 and
       logic.holiday_info('july4', noon(2027, 7, 4) + 8 * 3600, ny) == 1 and logic.holiday_info('easter', 0, ny) == 0,
       'a scene gets the night, the year, or whether it is dark yet')
-born = logic.birthday({})
-check(born == {'year': 2001, 'month': 9, 'day': 20, 'name': 'Kevin', 'message': ''} and logic.birthday({'birthday': []}) is None and
-      logic.birthday({'birthday': [2001, 2, 30]}) is None and
-      logic.birthday({'birthday': [0, 9, 20], 'birthday_name': 'Kevin'}) == {'year': 0, 'month': 9, 'day': 20,
-                                                                          'name': 'Kevin', 'message': ''},
-      'the board starts with the son\'s birthday, September 20, 2001; none can be set')
-check(logic.birthday_age(born, noon(2027, 9, 20), ny) == 26 and logic.birthday_age(born, noon(2027, 9, 21), ny) == 0
-      and logic.birthday_age(born, logic.days_from_civil(2027, 9, 20) * 86400 + 2 * 3600, ny) == 0 and
-      logic.birthday_age(None, noon(2027, 9, 20), ny) == 0 and logic.birthday_age(born, None, ny) == 0,
-      'the birthday is all day September 20 where the board is, and he turns 26 in 2027')
-leap = {'year': 2000, 'month': 2, 'day': 29, 'name': ''}
-check(logic.birthday_age(leap, noon(2027, 2, 28), ny) == 27 and logic.birthday_age(leap, noon(2028, 2, 29), ny) == 28
-      and logic.birthday_age(leap, noon(2028, 2, 28), ny) == 0, 'a February 29 birthday shows on the 28th in other years')
-check(logic.holidays_today(noon(2027, 9, 20), ny, born) == ['birthday'] and logic.holiday_of(noon(2027, 9, 20), ny) == ''
-      and logic.holiday_info('birthday', noon(2027, 9, 20), ny, dict(born, name='Kevin')) == (26, 'Kevin', '') and
-      logic.holidays_today(noon(2027, 12, 25), ny, dict(born, month=12, day=25))[:2] == ['birthday', 'christmas'],
-      'the birthday scene shows that day, before any holiday that shares it')
+# Messages (Dec 19: "changed Birthday to Message... Happy Birthday or Welcome or anything... start date and end date")
+msgs = logic.messages({})
+check(msgs == [{'text': 'Happy Birthday Kevin', 'from': [0, 9, 20], 'to': [0, 9, 20], 'yearly': True,
+                'fireworks': True}] and logic.messages({'birthday': []}) == [] and
+      logic.messages({'birthday': [2001, 9, 20], 'birthday_name': 'Kev'})[0]['text'] == 'Happy Birthday Kev' and
+      logic.messages({'messages': []}) == [],
+      'the board starts with Kevin\'s birthday as its message; an older saved birthday becomes a message; none is none')
+check(logic.messages_today(msgs, noon(2027, 9, 20), ny) == msgs and logic.messages_today(msgs, noon(2027, 9, 21), ny) == []
+      and logic.messages_today(msgs, logic.days_from_civil(2027, 9, 20) * 86400 + 2 * 3600, ny) == [] and
+      logic.messages_today(None, noon(2027, 9, 20), ny) == [] and logic.messages_today(msgs, None, ny) == [],
+      'the birthday message shows all day September 20 where the board is, every year')
+_hol = [{'text': 'Happy Holidays', 'from': [0, 12, 30], 'to': [0, 1, 2], 'yearly': True, 'fireworks': False}]
+_once = [{'text': 'Welcome home', 'from': [2027, 3, 1], 'to': [2027, 3, 3], 'yearly': False, 'fireworks': True}]
+_leap = [{'text': 'Leap', 'from': [0, 2, 29], 'to': [0, 2, 29], 'yearly': True, 'fireworks': True}]
+check(all(logic.messages_today(_hol, noon(y, m, d), ny) for y, m, d in ((2027, 12, 30), (2027, 12, 31), (2028, 1, 2))) and
+      not logic.messages_today(_hol, noon(2028, 1, 3), ny) and not logic.messages_today(_hol, noon(2027, 12, 29), ny),
+      'a message can run over the new year')
+check(logic.messages_today(_once, noon(2027, 3, 2), ny) and not logic.messages_today(_once, noon(2028, 3, 2), ny) and
+      logic.messages_today(_leap, noon(2027, 2, 28), ny) and logic.messages_today(_leap, noon(2028, 2, 29), ny) and
+      not logic.messages_today(_leap, noon(2028, 2, 28), ny),
+      'a message without Every year shows only in its own year; a February 29 one shows on the 28th in other years')
+check(logic.holidays_today(noon(2027, 9, 20), ny, msgs) == ['message'] and logic.holiday_of(noon(2027, 9, 20), ny) == ''
+      and logic.holiday_info('message', noon(2027, 9, 20), ny, msgs) == msgs and
+      logic.holidays_today(noon(2027, 12, 25), ny, [dict(msgs[0], **{'from': [0, 12, 25], 'to': [0, 12, 25]})])[:2] ==
+      ['message', 'christmas'], 'the messages scene shows on its days, before any holiday that shares one')
 bmid = logic.days_from_civil(2027, 9, 20) * 86400 + 4 * 3600          # midnight in New York (EDT)
-check(logic.birthday_takeover(born, bmid, ny) == 0 and logic.birthday_takeover(born, bmid + 19, ny) == 19 and
-      logic.birthday_takeover(born, bmid + 20, ny) is None and logic.birthday_takeover(born, bmid - 1, ny) is None,
-      'just after midnight the birthday takes the screen for twenty seconds')
-check(logic.birthday_words(26, '', 0) == ('Happy', 'Birthday!', '26 today!') and
-      logic.birthday_words(26, 'Kevin', 0)[2] == '26 today!' and logic.birthday_words(26, 'Kevin', 3000)[2] == 'Kevin'
-      and logic.birthday_words(True, 'Kevin', 0)[2] == 'Kevin' and logic.birthday_words(True, '', 0)[2] == '',
-      'Happy Birthday, then the age, taking turns with a name')
-# Dec 19: "a birthday option to add a person's name, message and date"
-check([logic.birthday_words(26, 'Kevin', t, 'Go Marlins!')[2] for t in (0, 3000, 6000, 9000)] ==
-      ['26 today!', 'Kevin', 'Go Marlins!', '26 today!'] and logic.birthday_words(True, '', 0, 'Go Marlins!')[2] ==
-      'Go Marlins!', 'the age, the name and the message take turns, three seconds each')
-check(logic.birthday({'birthday': [2001, 9, 20], 'birthday_message': '  Go   Marlins! and more words  '})['message'] ==
-      'Go Marlins! an' and logic.birthday({})['message'] == '', 'the message is kept short enough to fit beside the cake')
-check(logic.read_birthday('9/20/2001') == ([2001, 9, 20], '') and logic.read_birthday('9/20/01') == ([2001, 9, 20], '')
-      and logic.read_birthday('2001-09-20') == ([2001, 9, 20], '') and logic.read_birthday('9/20') == ([0, 9, 20], '')
-      and logic.read_birthday('') == ([], '') and logic.read_birthday('13/1/2001')[0] is None and
-      logic.read_birthday('2/29/2001')[0] is None and logic.read_birthday('soon')[0] is None and
-      logic.birthday_text({}) == '9/20/2001' and logic.birthday_text({'birthday': []}) == '',
-      'the birthday is typed like 9/20/2001; a bad date is refused')
-bd_old = {'birthday': [2001, 9, 20], 'birthday_name': 'Kevin'}
-pg = web.form_page(['Home'], bd_old)
-wz = web.wizard_page(['Home'], bd_old, '', TOKEN)
-check('name="bday"' in pg and 'value="9/20/2001"' in pg and 'value="Kevin"' in pg and
-      'name="bday" value="9/20/2001"' in wz and 'name="bday_name" value="Kevin"' in wz,
-      'the Apps tab has the birthday; the simple setup carries it over')
+check(logic.message_takeover(msgs, bmid, ny) == 0 and logic.message_takeover(msgs, bmid + 19, ny) == 19 and
+      logic.message_takeover(msgs, bmid + 20, ny) is None and logic.message_takeover(msgs, bmid - 1, ny) is None and
+      logic.message_takeover([dict(msgs[0], fireworks=False)], bmid, ny) is None and
+      logic.message_takeover(_once, logic.days_from_civil(2027, 3, 2) * 86400 + 5 * 3600, ny) is None,
+      'just after midnight on its first day a message with fireworks takes the screen for twenty seconds')
+_two = msgs + _once
+check([logic.message_now(_two, t)[0] for t in (0, 4000, 8000)] == ['Happy Birthday Kevin', 'Welcome home',
+                                                                   'Happy Birthday Kevin'] and
+      logic.message_now([], 0) == ('', False), 'more than one message on a day take turns, four seconds each')
+check(logic.read_date('9/20/2001') == ([2001, 9, 20], '') and logic.read_date('9/20/27') == ([2027, 9, 20], '')
+      and logic.read_date('2001-09-20') == ([2001, 9, 20], '') and logic.read_date('9/20') == ([0, 9, 20], '')
+      and logic.read_date('') == ([], '') and logic.read_date('13/1/2001')[0] is None and
+      logic.read_date('2/29/2001')[0] is None and logic.read_date('soon')[0] is None and
+      logic.date_text([0, 9, 20]) == '9/20' and logic.date_text([2027, 3, 1]) == '3/1/2027',
+      'days are typed like 9/20 or 9/20/2027; a bad date is refused')
+_f = {'msg1': 'Happy Birthday Kevin!', 'msg1_from': '9/20', 'msg1_yearly': 'on', 'msg1_fw': 'on',
+      'msg2': ' Welcome   <home> ', 'msg2_from': '12/30/2026', 'msg2_to': '1/2', 'msg3': ''}
+_m, _e = logic.read_messages(_f)
+check(not _e and _m == [{'text': 'Happy Birthday Kevin!', 'from': [0, 9, 20], 'to': [0, 9, 20], 'yearly': True,
+                         'fireworks': True},
+                        {'text': 'Welcome home', 'from': [2026, 12, 30], 'to': [2027, 1, 2], 'yearly': False,
+                         'fireworks': False}], 'messages are read from the page: words cleaned, the last day filled in')
+check(logic.read_messages({'msg1': 'Hi'})[1].startswith('Message 1 needs a first day') and
+      'type the year too' in logic.read_messages({'msg1': 'Hi', 'msg1_from': '3/1'})[1] and
+      'before the first' in logic.read_messages({'msg1': 'Hi', 'msg1_from': '3/5/2027', 'msg1_to': '3/1/2027'})[1] and
+      'last day of message 2' in logic.read_messages({'msg2': 'Hi', 'msg2_from': '3/1', 'msg2_to': 'x',
+                                                       'msg2_yearly': 'on'})[1],
+      'a message missing a day, a year, or with its days the wrong way round is refused with why')
+pg = web.form_page(['Home'], {})
+check('name="msg1" maxlength="40"' in pg and 'value="Happy Birthday Kevin"' in pg and 'name="msg1_from"' in pg and
+      'value="9/20"' in pg and 'name="msg3_fw"' in pg and 'name="msg4"' not in pg and 'name="bday"' not in pg,
+      'the Apps tab has three messages, the first Kevin\'s birthday')
 base = {'pick': 'Home', 'password': 'longenough', 'zip': '32801'}
-ch, err = web.read_choice(dict(base, bday='5/3/1990', bday_name='  Kris  '), lookup, bd_old)
-ch2, _ = web.read_choice(dict(base), lookup, bd_old)
-ch3, _ = web.read_choice(dict(base, bday=''), lookup, bd_old)
-ch4, err4 = web.read_choice(dict(base, bday='31/31'), lookup, bd_old)
-check(ch['birthday'] == [1990, 5, 3] and ch['birthday_name'] == 'Kris' and ch2['birthday'] == [2001, 9, 20] and
-      ch2['birthday_name'] == 'Kevin' and ch3['birthday'] == [] and ch4 is None and 'birthday' in err4,
-      'a saved birthday changes, stays, or is cleared from the page')
-ch5, _ = web.read_choice(dict(base, bday='9/20/2001', bday_name='Kevin', bday_msg=' Go  Marlins! '), lookup, bd_old)
-ch6, _ = web.read_choice(dict(base), lookup, dict(bd_old, birthday_message='Hi'))
-pg5 = web.form_page(['Home'], ch5)
-check(ch5['birthday_message'] == 'Go Marlins!' and ch6['birthday_message'] == 'Hi' and 'name="bday_msg"' in pg5 and
-      'value="Go Marlins!"' in pg5 and 'name="bday_msg" value="Go Marlins!"' in web.wizard_page(['Home'], ch5, '', TOKEN),
-      'the Apps tab has a birthday message box; it is saved, kept, and carried through the simple setup')
+ch, err = web.read_choice(dict(base, msg_form='1', **_f), lookup, {})
+ch2, _ = web.read_choice(dict(base), lookup, {'messages': _m})
+ch3, _ = web.read_choice(dict(base, msg_form='1'), lookup, {'messages': _m})
+ch4, err4 = web.read_choice(dict(base, msg_form='1', msg1='Hi'), lookup, {})
+_p4 = web.form_page(['Home'], {}, err4, True, TOKEN, dict(base, msg_form='1', apps_form='1', msg1='Hi'), web.error_tab)
+check(ch['messages'] == _m and ch2['messages'] == _m and ch3['messages'] == [] and ch4 is None and
+      'first day' in err4 and 'id="t4" checked' in _p4 and 'value="Hi"' in _p4,
+      'messages are saved, kept by the simple setup, cleared, or refused with the Apps tab open and the words kept')
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
-check('birthday_moment()' in app_src and 'logic.holiday_of(utc, net.zone, born)' in app_src and
-      "holiday_info(scene, utc, net.zone, born)" in app_src, 'the board program celebrates the saved birthday')
+check('message_moment()' in app_src and 'logic.holiday_of(utc, net.zone, msgs)' in app_src and
+      "holiday_info(scene, utc, net.zone, msgs)" in app_src, 'the board program shows the saved messages')
 s.fonts = {}
 scr.BRAND_DIR = os.path.join(ROOT, 'brand') + '/'
-for age, name, burst in ((26, '', False), (26, 'Kevin', False), (26, 'Kevin', True)):
+for shown, burst in ((msgs, False), (msgs, True), (_once, False), (_hol, False), (_two, False),
+                     ([dict(_once[0], text="Congratulations on the new job, we're so proud")], False)):
     FakeI75.pushed.clear()
     for t in range(0, 6000, 400):
-        s.birthday(t, age, name, burst, note='Go Marlins!')
-    texts = [c[1] for c in s.g.calls if c[0] == 'text']
+        s.message(t, shown, burst)
     check(len(FakeI75.pushed) == 15 and all(frame_amps(f) <= scr.BUDGET_AMPS for f in FakeI75.pushed) and
-          len(set(map(str, FakeI75.pushed))) > 3,
-          'the birthday scene (%s%s) moves and stays inside the budget' % (name or 'no name', ', midnight' if burst else ''))
+          len(set(map(str, FakeI75.pushed))) > (0 if shown is _hol else 3) and not s.g.off,
+          'the message scene (%s%s) moves, stays on the panels and inside the budget' %
+          (shown[0]['text'], ', midnight' if burst else ''))
+check(s.wrap_soft("Congratulations on the new job, we're so proud", 126) ==
+      ['Congratulations on', 'the new job, we\'re', 'so proud'] or len(s.wrap_soft("Congratulations on the new job, "
+      "we're so proud", 126)) == 3, 'a long message wraps onto three lines at most')
+s.shown = None
+s.weather_now({'kind': 'partly', 'temp': 66, 'words': 'Partly Cloudy', 'high': 71, 'low': 55, 'town': 'Palm Harbor, FL'})
+check(not [c for c in s.g.calls[-400:] if c[0] == 'text'] and not s.g.off,
+      'with the lettering files there, the weather screen is all in the clock\'s smooth lettering (Dec 19)')
+s.shown = None
+s.weather_now({'kind': 'snow', 'temp': -7, 'words': 'Light Snow And Blowing Snow', 'high': 2, 'low': -11,
+               'town': 'International Falls, MN'})
+check(not s.g.off, 'below zero and with long words it still stays on the panels')
 FakeI75.pushed.clear()
-s.holiday('birthday', 0, (26, '', ''))
-check(len(FakeI75.pushed) == 1, 'the holidays app draws the birthday scene')
+s.holiday('message', 0, msgs)
+check(len(FakeI75.pushed) == 1, 'the holidays app draws the messages scene')
 _shells = []
 _real_fw = s._fireworks
 s._fireworks = lambda ms, n, x0, w, y0, h: (_shells.append((n, x0, w, y0, h)), _real_fw(ms, n, x0, w, y0, h))
 s.shown = None
-s.birthday(1234, 26, 'Kevin', note='Go Marlins!')
+s.message(1234, msgs)
 s.shown = None
-s.birthday(1234, 26, 'Kevin', burst=True)
+s.message(1234, msgs, burst=True)
+s.shown = None
+s.message(1234, _once)
+s.shown = None
+s.message(1234, _hol)
 s._fireworks = _real_fw
-check(_shells == [(2, 40, 84, 4, 14), (3, 40, 84, 4, 14)] and not s.g.off,
-      'fireworks burst above the words in the birthday scene, more at midnight, all on the panels')
+check(_shells == [(2, 42, 80, 4, 12), (3, 42, 80, 4, 12), (2, 6, 116, 4, 12)] and not s.g.off,
+      'fireworks burst above the words when a message has them, more at midnight, none when it is off')
 for scene, info in (('hanukkah', 8), ('hanukkah', 1), ('valentine', 0), ('stpatrick', 0), ('easter', 0), ('july4', 1),
                     ('july4', 0), ('halloween', 0), ('thanksgiving', 0)):
     FakeI75.pushed.clear()

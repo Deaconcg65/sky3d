@@ -783,6 +783,25 @@ class Screen:
             return
         if info.get('kind'):
             self.icon(info['kind'], 3, 3, 28)
+        big, small = self._font(CLOCK_BIG), self._font(CLOCK_SMALL)
+        if big and small:
+            # the clock's smooth lettering (Dec 19: "we don't want the blocky font"; Dec 18: the temperature in the
+            # clock's digits, with a small F up by their tops). Both are already in memory for the clock.
+            t = info.get('temp')
+            if t is not None:
+                digits, minus = str(abs(t)), '-' if t < 0 else ''
+                w = self.soft_width(small, minus) + self.soft_width(big, digits) + 2 + self.soft_width(small, 'F')
+                x = 36 + max(0, (WIDTH - 38 - w) // 2)
+                if minus:
+                    self.soft_text(small, minus, x, 8, WHITE)
+                    x += self.soft_width(small, minus)
+                self.soft_text(big, digits, x, 1, WHITE)
+                self.soft_text(small, 'F', x + self.soft_width(big, digits) + 2, 2, WHITE)
+            self.soft_line(small, town, 36, 28, WIDTH - 37, GREY, True)
+            self.soft_line(small, info.get('words', ''), 2, 40, WIDTH - 4, WHITE)
+            self.soft_line(small, hl, 2, 52, WIDTH - 4, GREY)
+            self._finish()
+            return
         if info.get('temp') is not None:
             t = '%dF' % info['temp']
             self.g.set_font('bitmap8')
@@ -898,9 +917,8 @@ class Screen:
             self.hanukkah(ms, info)
         elif scene == 'july4':
             self.july4(ms, info)
-        elif scene == 'birthday':
-            age, name, note = info if isinstance(info, tuple) and len(info) == 3 else (0, '', '')
-            self.birthday(ms, age, name, note=note)
+        elif scene == 'message':
+            self.message(ms, info if isinstance(info, list) else [])
 
     def _words(self, words, x0):
         """A scene's words, each centred between x0 and the right edge: (text, colour, top) in the smooth lettering,
@@ -1041,7 +1059,7 @@ class Screen:
 
     def _fireworks(self, ms, shells, x0, wide, y0, tall):
         """Fireworks bursting in red, white, blue and gold, each shell going up and bursting somewhere in the box
-        x0 to x0 + wide across and y0 to y0 + tall down (the Fourth of July, and birthdays since Dec 19)."""
+        x0 to x0 + wide across and y0 to y0 + tall down (the Fourth of July, and messages since Dec 19)."""
         g = self.g
         for k in range(shells):
             period = 2100 + k * 370
@@ -1207,22 +1225,48 @@ class Screen:
                 g.pixel(x, 24 - up)
 
     @budget
-    def birthday(self, ms, age=0, name='', burst=False, note=''):
-        """A birthday: fireworks and confetti, a cake with candles, and Happy Birthday with the age (26 today!), the
-        name and the message taking turns. burst is the midnight moment: the candles light one by one, and more
-        fireworks and confetti fly (Dec 19: "some animation, like fireworks or streamers or something silly")."""
-        third = logic.birthday_words(age, name, ms, note)[2]
-        if not self._start(('bd', ms, third, burst)):
+    def message(self, ms, shown, burst=False):
+        """The owner's messages for today (logic.messages_today), each in turn for a few seconds, in the clock's
+        smooth lettering on up to three lines. With fireworks on, fireworks burst and confetti falls; a message
+        that speaks of a birthday also gets the cake. burst is the midnight moment: more of everything."""
+        text, fw = logic.message_now(shown, ms)
+        cake = 'birthday' in text.lower()
+        if not self._start(('msg', ms, text, burst)):
             return
-        small = self._font(CLOCK_SMALL)
-        while small and third and self.soft_width(small, third) > WIDTH - 36:
-            third = third[:-1]                     # a long name or message still fits beside the cake
-        self._fireworks(ms, 3 if burst else 2, 40, 84, 4, 14)
-        self._confetti(ms, 60 if burst else 30)
-        self._cake(ms, min(5, 1 + ms // 400) if burst else 5)
-        words = (('Happy', GOLD, 4), ('Birthday!', WHITE, 22)) + (((third, 0xff8fb1, 40),) if third else ())
-        self._words(words, 36)
+        x0 = 36 if cake else 0
+        if fw:
+            self._fireworks(ms, 3 if burst else 2, x0 + 6, WIDTH - x0 - 12, 4, 12)
+            self._confetti(ms, 60 if burst else 30)
+        if cake:
+            self._cake(ms, min(5, 1 + ms // 400) if burst else 5)
+        lines = self.wrap_soft(text, WIDTH - x0 - 2)
+        top = (HEIGHT - 18 * len(lines)) // 2 + 2
+        colours = (GOLD, WHITE, 0xff8fb1) if len(lines) > 1 else (WHITE,)
+        self._words([(w, colours[k % len(colours)], top + 18 * k) for k, w in enumerate(lines)], x0)
         self._finish()
+
+    def soft_line(self, font, text, x, y, width, colour, centre=False):
+        """One line of smooth lettering at x, y, cut to fit width, centred in it when asked."""
+        while text and self.soft_width(font, text) > width:
+            text = text[:-1]
+        if text:
+            self.soft_text(font, text, x + ((width - self.soft_width(font, text)) // 2 if centre else 0), y, colour)
+
+    def wrap_soft(self, text, width, most=3):
+        """Words split into lines that fit width in the clock's smooth lettering (or the plain font), at most
+        most lines; a word too long for a line is cut to fit."""
+        small = self._font(CLOCK_SMALL)
+        self.g.set_font('bitmap8')
+        size = (lambda t: self.soft_width(small, t)) if small else (lambda t: self.g.measure_text(t, 1))
+        lines = []
+        for word in text.split():
+            while word and size(word) > width:
+                word = word[:-1]
+            if lines and size(lines[-1] + ' ' + word) <= width:
+                lines[-1] += ' ' + word
+            elif len(lines) < most:
+                lines.append(word)
+        return lines
 
     @budget
     def new_year(self, ms, year=0):

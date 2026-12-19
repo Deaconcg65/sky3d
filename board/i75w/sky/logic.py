@@ -11,9 +11,11 @@ import math
 # build: 1.1.0 with the weather city drop-downs, a typed spot that moves the ZIP code, the airline's name beside its
 # logo, town names for From and To, flight cards that hold their full time and clearer save errors.
 # 1.4.1 reads the sky from a station's own report text when the Weather Service leaves its reading empty.
+# 1.5.0 turns the birthday into Messages (up to three, with their own days and fireworks) and draws the home
+# weather in the clock's smooth lettering.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.4.1'
+RELEASE = '1.5.0'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -1079,13 +1081,13 @@ def hanukkah_night(utc, zone):
     return 0
 
 
-def holidays_today(utc, zone, born=None):
-    """Every holiday scene for today where the board is, in order: usually none or one. born is the owner's
-    birthday (logic.birthday), whose scene comes first on the day."""
+def holidays_today(utc, zone, msgs=None):
+    """Every holiday scene for today where the board is, in order: usually none or one. msgs are the owner's
+    messages (logic.messages), whose scene comes first on a day one of them shows."""
     if utc is None:
         return []
     y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
-    out = ['birthday'] if birthday_age(born, utc, zone) else []
+    out = ['message'] if messages_today(msgs, utc, zone) else []
     out += [scene for hm, first, last, scene in HOLIDAYS if m == hm and first <= d <= last]
     if (m, d) == easter(y):
         out.append('easter')
@@ -1096,20 +1098,20 @@ def holidays_today(utc, zone, born=None):
     return out
 
 
-def holiday_of(utc, zone, born=None):
+def holiday_of(utc, zone, msgs=None):
     """The scene for today where the board is ('christmas'), or '' on an ordinary day. When two holidays fall on the
     same day (Hanukkah and Christmas, some years) they take turns, a scene each quarter hour."""
-    scenes = holidays_today(utc, zone, born)
+    scenes = holidays_today(utc, zone, msgs)
     if not scenes:
         return ''
     return scenes[(utc // HOLIDAY_EVERY) % len(scenes)]
 
 
-def holiday_info(scene, utc, zone, born=None):
+def holiday_info(scene, utc, zone, msgs=None):
     """What a scene needs besides the time: the new year for New Year's, the night for Hanukkah, for the Fourth
-    of July whether it is dark yet (the fireworks get going after dark), and for a birthday (age, name, message)."""
-    if scene == 'birthday':
-        return birthday_age(born, utc, zone), (born or {}).get('name', ''), (born or {}).get('message', '')
+    of July whether it is dark yet (the fireworks get going after dark), and for messages the ones on today."""
+    if scene == 'message':
+        return messages_today(msgs, utc, zone)
     if scene == 'newyear':
         return local_year(utc, zone)
     if scene == 'hanukkah':
@@ -1124,33 +1126,17 @@ def holidays_on(c):
     return 'holidays' not in apps_off(c)
 
 
-# A birthday (Chris, December 18): "we should program in his birthday, September 20th (he was born in 2001)". All
-# that day where the board is, a cake with candles, confetti, Happy Birthday and the age; at midnight it takes the
-# screen for a short while, like New Year's but smaller. Set on the settings page (Apps tab); the board starts with
-# his son's. Saved as 'birthday': [year, month, day] ([] for none), 'birthday_name' and 'birthday_message' (Dec 19:
-# "a birthday option to add a person's name, message and date").
-BIRTHDAY = (2001, 9, 20)
-BIRTHDAY_NAME = 'Kevin'      # shown with the default birthday until a name is saved (Dec 19, Chris's yes)
-BIRTHDAY_CELEBRATE = 20     # seconds the birthday takes the screen just after midnight
-BIRTHDAY_NOTE = 14          # letters in the birthday message, so it fits beside the cake
-
-
-def birthday(c):
-    """The owner's birthday from saved settings: {'year', 'month', 'day', 'name'}, or None when there is none.
-    year is 0 when it was not given (no age then)."""
-    c = c if isinstance(c, dict) else {}
-    v = c.get('birthday', list(BIRTHDAY))
-    if not isinstance(v, list) or len(v) != 3 or not all(isinstance(n, int) and not isinstance(n, bool) for n in v):
-        return None
-    y, m, d = v
-    if not (1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)):
-        return None
-    name = c.get('birthday_name', BIRTHDAY_NAME if 'birthday' not in c else '')
-    name = ' '.join(escape_plain(name).split())[:12] if isinstance(name, str) else ''
-    note = note_plain(c.get('birthday_message'))
-    return {'year': y, 'month': m, 'day': d, 'name': name, 'message': note}
-
-
+# Messages (Chris, December 19: "changed Birthday to Message... it can be Happy Birthday or Welcome or anything and it
+# cycles through... with a start date and end date"), in place of the birthday of December 18. Up to MOST_MESSAGES,
+# each shown in the holiday scenes' turn from its first day to its last where the board is, every year or once.
+# Saved as 'messages': [{'text', 'from': [year, month, day], 'to': [...], 'yearly', 'fireworks'}] (year 0 when it
+# repeats). The board starts with his son's birthday, the first message, until the owner saves others.
+MOST_MESSAGES = 3
+MESSAGE_LETTERS = 40        # letters in a message: three lines on the board at most
+MESSAGE_TURN = 4000         # thousandths of a second each message shows when more than one is on
+MESSAGE_CELEBRATE = 20      # seconds a message with fireworks takes the screen just after midnight on its first day
+DEFAULT_MESSAGES = [{'text': 'Happy Birthday Kevin', 'from': [0, 9, 20], 'to': [0, 9, 20], 'yearly': True,
+                     'fireworks': True}]
 MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
@@ -1158,44 +1144,95 @@ def _leap(y):
     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
 
 
-def birthday_age(born, utc, zone):
-    """On the birthday where the board is, the age turned that day (or True when the year is not known); otherwise
-    0. A February 29 birthday is kept on February 28 in other years."""
-    if not born or utc is None:
-        return 0
+def message_plain(text, most=MESSAGE_LETTERS):
+    """A message cleaned to what the board's lettering can draw (letters, digits and , . : - ! '), its spaces
+    tidied, and cut to most letters."""
+    text = text if isinstance(text, str) else ''
+    return ' '.join(''.join(c for c in text if c.isalpha() or c.isdigit() or c in " ,.:-!'").split())[:most]
+
+
+def _day_ok(v):
+    if not (isinstance(v, list) and len(v) == 3 and all(isinstance(n, int) and not isinstance(n, bool) for n in v)):
+        return False
+    y, m, d = v
+    return 1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)
+
+
+def messages(c):
+    """The owner's messages from saved settings, each checked. Settings from before December 19 keep their
+    birthday as a message; with nothing saved, the son's birthday."""
+    c = c if isinstance(c, dict) else {}
+    saved = c.get('messages')
+    if not isinstance(saved, list):
+        if 'birthday' not in c:
+            return [dict(m) for m in DEFAULT_MESSAGES]
+        b = c.get('birthday')
+        if not _day_ok(b):
+            return []
+        name = message_plain(c.get('birthday_name'), 12)
+        day = [0, b[1], b[2]]
+        return [{'text': 'Happy Birthday' + (' ' + name if name else ''), 'from': day, 'to': list(day),
+                 'yearly': True, 'fireworks': True}]
+    out = []
+    for m in saved[:MOST_MESSAGES]:
+        if isinstance(m, dict) and message_plain(m.get('text')) and _day_ok(m.get('from')) and _day_ok(m.get('to')):
+            out.append({'text': message_plain(m['text']), 'from': list(m['from']), 'to': list(m['to']),
+                        'yearly': bool(m.get('yearly')), 'fireworks': bool(m.get('fireworks'))})
+    return out
+
+
+def _on_day(msg, y, m, d):
+    """Whether a message shows on the day y, m, d."""
+    f, t = msg['from'], msg['to']
+    if msg['yearly']:
+        a, b, now = (f[1], f[2]), (t[1], t[2]), (m, d)
+        if (a, b) == ((2, 29), (2, 29)) and not _leap(y):
+            a = b = (2, 28)                     # a February 29 message shows on the 28th in other years
+        return a <= now <= b if a <= b else (now >= a or now <= b)    # 12/30 to 1/2 runs over the new year
+    today = days_from_civil(y, m, d)
+    return days_from_civil(*f) <= today <= days_from_civil(*t)
+
+
+def messages_today(msgs, utc, zone):
+    """The messages that show today where the board is, in the owner's order."""
+    if not msgs or utc is None:
+        return []
     y, m, d = civil_from_days((utc + utc_offset(utc, zone)) // 86400)
-    bm, bd = born['month'], born['day']
-    if (bm, bd) == (2, 29) and not _leap(y):
-        bd = 28
-    if (m, d) != (bm, bd):
-        return 0
-    return (y - born['year']) if born['year'] and y > born['year'] else (True if not born['year'] else 0)
+    return [x for x in msgs if _on_day(x, y, m, d)]
 
 
-def birthday_takeover(born, utc, zone):
-    """The birthday's midnight moment: seconds since midnight for the first BIRTHDAY_CELEBRATE seconds of the
-    birthday where the board is, otherwise None."""
-    if not birthday_age(born, utc, zone):
+def message_takeover(msgs, utc, zone):
+    """Seconds since midnight for the first MESSAGE_CELEBRATE seconds of a day that a message with fireworks
+    starts (the birthday's midnight moment), otherwise None."""
+    if not msgs or utc is None:
         return None
-    secs = (utc + utc_offset(utc, zone)) % 86400
-    return secs if secs < BIRTHDAY_CELEBRATE else None
+    local = utc + utc_offset(utc, zone)
+    secs = local % 86400
+    if secs >= MESSAGE_CELEBRATE:
+        return None
+    y, m, d = civil_from_days(local // 86400)
+    yesterday = civil_from_days(local // 86400 - 1)
+    for x in msgs:
+        if x['fireworks'] and _on_day(x, y, m, d) and not _on_day(x, *yesterday):
+            return secs
+    return None
 
 
-def birthday_words(age, name, ms, note=''):
-    """The birthday scene's three lines: Happy, Birthday!, then the age (26 today!), the name and the message, each
-    there is taking turns every three seconds."""
-    turns = [('%d today!' % age)] if isinstance(age, int) and not isinstance(age, bool) and age > 0 else []
-    turns += [w for w in (name, note) if w]
-    return 'Happy', 'Birthday!', turns[(ms // 3000) % len(turns)] if turns else ''
+def message_now(shown, ms):
+    """(text, fireworks) of the message to show ms thousandths of a second into the scene: each in turn."""
+    if not shown:
+        return '', False
+    x = shown[(ms // MESSAGE_TURN) % len(shown)]
+    return x['text'], x['fireworks']
 
 
-def read_birthday(text):
-    """The birthday typed on the settings page: 9/20/2001, 9/20/01, 9/20 or 2001-09-20.
+def read_date(text, what='the date'):
+    """A date typed on the settings page: 9/20/2026, 9/20/26, 9/20 or 2026-09-20.
     Returns ([year, month, day], '') with year 0 when it was left out, ([], '') for none, or (None, error)."""
     text = (text or '').strip()
     if not text:
         return [], ''
-    bad = (None, 'Type the birthday as a date, like 9/20/2001.')
+    bad = (None, 'Type %s as a date, like 9/20 or 9/20/2027.' % what)
     try:
         if '-' in text:
             parts = [int(p) for p in text.split('-')]
@@ -1209,22 +1246,49 @@ def read_birthday(text):
             m, d = parts[0], parts[1]
             y = parts[2] if len(parts) == 3 else 0
             if 0 < y < 100:
-                y += 2000 if y <= 30 else 1900
+                y += 2000
     except ValueError:
         return bad
-    if not (1 <= m <= 12 and 1 <= d <= MONTH_DAYS[m - 1] and (y == 0 or 1900 <= y <= 2100)):
-        return bad
-    if (m, d) == (2, 29) and y and not _leap(y):
+    if not _day_ok([y, m, d]) or ((m, d) == (2, 29) and y and not _leap(y)):
         return bad
     return [y, m, d], ''
 
 
-def birthday_text(c):
-    """The saved birthday as the settings page shows it: 9/20/2001, or 9/20 without a year ('' for none)."""
-    b = birthday(c)
-    if not b:
-        return ''
-    return '%d/%d/%d' % (b['month'], b['day'], b['year']) if b['year'] else '%d/%d' % (b['month'], b['day'])
+def read_messages(fields):
+    """The messages from the settings page's boxes (msg1, msg1_from, msg1_to, msg1_yearly, msg1_fw, and so on).
+    Returns (list, '') or (None, error). A message with no words is left out; one with words needs a first day."""
+    out = []
+    for i in range(1, MOST_MESSAGES + 1):
+        k = 'msg%d' % i
+        text = message_plain(fields.get(k))
+        if not text:
+            continue
+        yearly = fields.get(k + '_yearly') == 'on'
+        first, err = read_date(fields.get(k + '_from'), 'the first day of message %d' % i)
+        if err:
+            return None, err
+        if not first:
+            return None, 'Message %d needs a first day, like 12/24.' % i
+        last, err = read_date(fields.get(k + '_to'), 'the last day of message %d' % i)
+        if err:
+            return None, err
+        last = last or list(first)
+        if yearly:
+            first, last = [0] + first[1:], [0] + last[1:]
+        else:
+            if not first[0]:
+                return None, 'Message %d: type the year too, like 12/24/2026, or tick Every year.' % i
+            if not last[0]:
+                last[0] = first[0] + (1 if (last[1], last[2]) < (first[1], first[2]) else 0)
+            if days_from_civil(*last) < days_from_civil(*first):
+                return None, 'Message %d: the last day comes before the first.' % i
+        out.append({'text': text, 'from': first, 'to': last, 'yearly': yearly, 'fireworks': fields.get(k + '_fw') == 'on'})
+    return out, ''
+
+
+def date_text(v):
+    """A saved day as the settings page shows it: 9/20, or 12/24/2026 with its year."""
+    return ('%d/%d/%d' % (v[1], v[2], v[0])) if v[0] else ('%d/%d' % (v[1], v[2]))
 
 
 # Santa (Chris, December 8: "Needs Santa"): his sleigh and reindeer fly over the tree in the Christmas scene, and
@@ -1637,13 +1701,6 @@ def read_cities(text, zip_lookup):
 
 def escape_plain(text):
     return ''.join(c for c in text if c.isalpha() or c.isdigit() or c in ' .-')
-
-
-def note_plain(text, most=BIRTHDAY_NOTE):
-    """A birthday message cleaned to what the board's lettering can draw (letters, digits and , . : - ! '), its
-    spaces tidied, and cut to most letters."""
-    text = text if isinstance(text, str) else ''
-    return ' '.join(''.join(c for c in text if c.isalpha() or c.isdigit() or c in " ,.:-!'").split())[:most]
 
 
 def city_list(config):

@@ -227,16 +227,7 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None, ta
               _cities(typed_list(typed, 'cities', logic.city_list(old))) +
               _teams(typed_list(typed, 'teams', logic.team_names(old)),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
-              '<label for="bday">Birthday to celebrate on the board (cake, fireworks, confetti and the age, all '
-              'that day)</label>'
-              '<div class="row"><div><input id="bday" name="bday" maxlength="10" placeholder="9/20/2001" '
-              'inputmode="numeric" autocomplete="off" value="' + val('bday', logic.birthday_text(old)) + '"></div>'
-              '<div><input id="bday_name" name="bday_name" maxlength="12" placeholder="Name (optional)" '
-              'autocomplete="off" value="' + val('bday_name', (logic.birthday(old) or {}).get('name', '')) +
-              '"></div></div><input id="bday_msg" name="bday_msg" maxlength="%d" placeholder="Message (optional)" '
-              'autocomplete="off" aria-label="Birthday message" value="%s">'
-              '<p class="small">Leave the date empty for none. The age, the name and the message take turns.</p>'
-              % (logic.BIRTHDAY_NOTE, val('bday_msg', (logic.birthday(old) or {}).get('message', ''))) +
+              _messages(typed, old) +
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
@@ -357,6 +348,38 @@ def zip_slots(fields):
     return fields
 
 
+def _messages(typed, old):
+    """The Messages part of the Apps tab (Chris, December 19): up to three, each its words, first and last day,
+    every year or not, and fireworks or not. They show in the holiday scenes' turn on their days."""
+    sent = bool(typed.get('apps_form'))
+    saved = logic.messages(old)
+    out = ('<input type="hidden" name="msg_form" value="1"><label>Messages on the board, shown on their days (up to ' +
+           str(logic.MOST_MESSAGES) + ')</label>')
+    for i in range(1, logic.MOST_MESSAGES + 1):
+        k = 'msg%d' % i
+        m = saved[i - 1] if i <= len(saved) else None
+        if sent:
+            text, first, last = typed.get(k, ''), typed.get(k + '_from', ''), typed.get(k + '_to', '')
+            yearly, fw = typed.get(k + '_yearly') == 'on', typed.get(k + '_fw') == 'on'
+        elif m:
+            text, first = m['text'], logic.date_text(m['from'])
+            last = logic.date_text(m['to']) if m['to'] != m['from'] else ''
+            yearly, fw = m['yearly'], m['fireworks']
+        else:
+            text, first, last, yearly, fw = '', '', '', True, True
+        out += ('<input name="%s" maxlength="%d" placeholder="Message %d, like Welcome home" autocomplete="off" '
+                'aria-label="Message %d" value="%s"><div class="row"><div><input name="%s_from" maxlength="10" '
+                'placeholder="First day 12/24" inputmode="numeric" autocomplete="off" aria-label="First day" '
+                'value="%s"></div><div><input name="%s_to" maxlength="10" placeholder="Last day (same)" '
+                'inputmode="numeric" autocomplete="off" aria-label="Last day" value="%s"></div></div>'
+                '<label class="check"><input type="checkbox" name="%s_yearly" value="on"%s>Every year</label>'
+                '<label class="check"><input type="checkbox" name="%s_fw" value="on"%s>Fireworks</label>'
+                % (k, logic.MESSAGE_LETTERS, i, i, logic.escape(text), k, logic.escape(first), k, logic.escape(last),
+                   k, ' checked' if yearly else '', k, ' checked' if fw else ''))
+    return out + ('<p class="small">Leave the words empty for none. A message with "birthday" in it gets a cake. '
+                  'More than one on the same day take turns.</p>')
+
+
 def _teams(values, mlb, old):
     """The baseball scores part of the Apps tab: the teams to follow and whether major league teams count."""
     found = logic.saved_teams(old)
@@ -425,9 +448,6 @@ def wizard_page(networks, old=None, error='', token='', typed=None):
     inner += hidden('wipes', 'on' if logic.wipes_on(old) else 'off')
     inner += hidden('routes', 'on' if logic.routes_on(old) else 'off')
     inner += hidden('flip', 'on' if logic.flip_on(old) else 'off')
-    inner += hidden('bday', logic.birthday_text(old))
-    inner += hidden('bday_name', (logic.birthday(old) or {}).get('name', ''))
-    inner += hidden('bday_msg', (logic.birthday(old) or {}).get('message', ''))
     # ---- 1: Wi-Fi ----
     picked = typed.get('pick') if isinstance(typed.get('pick'), str) else ''
     inner += ('<div class="pane q1"><p class="step">Step 1 of 4</p><h1>Your Wi-Fi</h1>'
@@ -546,9 +566,9 @@ def read_choice(fields, zip_lookup, old=None):
     teams, teams_error = logic.read_teams(fields.get('teams'))
     if teams_error:
         return None, teams_error
-    born, born_error = logic.read_birthday(fields.get('bday'))
-    if born_error and 'bday' in fields:
-        return None, born_error
+    msgs, msgs_error = logic.read_messages(fields) if fields.get('msg_form') else (None, '')
+    if msgs_error:
+        return None, msgs_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
     if 'routes' in fields:
@@ -575,12 +595,10 @@ def read_choice(fields, zip_lookup, old=None):
         for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
             if key in old:
                 choice[key] = old[key]
-    if 'bday' in fields:
-        choice['birthday'] = born
-        choice['birthday_name'] = ' '.join(logic.escape_plain(fields.get('bday_name') or '').split())[:12]
-        choice['birthday_message'] = logic.note_plain(fields.get('bday_msg'))
+    if msgs is not None:
+        choice['messages'] = msgs
     else:
-        for key in ('birthday', 'birthday_name', 'birthday_message'):
+        for key in ('messages', 'birthday', 'birthday_name'):     # the simple setup: the messages stay as they were
             if key in old:
                 choice[key] = old[key]
     if 'cities' in fields:
