@@ -38,7 +38,7 @@ gc.collect()
 from sky.screen import Screen, WHITE, GREY, AMBER   # noqa: E402
 gc.collect()
 
-VERSION = '2.0.3'          # Dec 19: new numbering from the safe build (1.x was the old line)
+VERSION = '2.0.4'          # Dec 19: new numbering from the safe build (1.x was the old line)
 FLIGHTS_EVERY = 10          # seconds between asks for flights
 WEATHER_EVERY = 15 * 60
 WEATHER_RETRY = 60          # after the local weather did not answer
@@ -192,7 +192,8 @@ def open_server():
         sock.listen(4)       # Safari opens a spare connection or two beside the one it asks on
         sock.settimeout(0)
         return sock
-    except OSError:
+    except OSError as e:
+        print('settings page: could not listen on port 80:', repr(e))   # shows in Thonny's Shell on USB
         return None
 
 
@@ -208,6 +209,8 @@ def show_address(page):
 
 
 server = open_server()
+server_tried = seconds()
+print('settings page: listening at', net.address(), 'port 80' if server is not None else '(not listening)')
 token = web.new_token(os.urandom(8))
 update_at = seconds() + 120          # the first look for an update, two minutes after start
 failures = 0
@@ -226,7 +229,13 @@ def serve_settings():
     """Answer the phones asking for the settings page, if any are (a few connections at most each time). A save is
     kept and the board restarts with it. Called each time round and before each ask of the internet, so a phone is
     answered within a few seconds even while the board is busy."""
+    global server, server_tried
     if server is None:
+        if seconds() - server_tried >= 30:      # not listening: try again every half minute (Dec 19 diagnosis)
+            server_tried = seconds()
+            server = open_server()
+            if server is not None:
+                print('settings page: listening now at', net.address())
         return
     web.route_status = logic.route_words(net.route_tries, routes_on)
     web.flight_source = net.source or ''

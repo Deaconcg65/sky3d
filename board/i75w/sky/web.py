@@ -609,6 +609,7 @@ def send_page(conn, make):
     if html is None:
         html = page('Settings', SHORT_PAGE)
     send(conn, '200 OK', html)
+    print('settings page: sent', len(html), 'letters')
 
 
 def send_bytes(conn, status, data, kind, cache='max-age=86400'):
@@ -634,6 +635,7 @@ def handle(conn, networks, old, zip_lookup, token='', home=False, hosts=()):
     carry this start's token, which only the page the board served has. On the home network (home True) only the
     names in hosts are answered."""
     req = read_request(conn)
+    print('settings page: asked', (req[0], req[1], req[3]) if req else 'nothing readable')   # Thonny's Shell on USB
     if req is None:
         send(conn, '400 Bad Request', page('Not understood', '<p>Not understood.</p>'))
         return None
