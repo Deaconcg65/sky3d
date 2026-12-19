@@ -150,8 +150,8 @@ if todo:
                 gone(t[1] + '.new')
     drop_list('update.todo')
 
-# 2. An update on trial: count this start. After three starts that each stopped before ten minutes, put the
-# earlier version back, and keep the update list that failed so the board does not fetch it again. Each step of
+# 2. An update on trial: count this start. After three starts that each stopped before ten minutes, or three
+# restarts the board made itself for memory during its first day, put the earlier version back, and keep the update list that failed so the board does not fetch it again. Each step of
 # taking it back can run again too: a file is only replaced while its ".old" copy is still there, and
 # update.trial goes only once every step is done, so a power cut here is finished at the next start.
 trial = read_list('update.trial')
@@ -163,11 +163,20 @@ if trial and trial[0] == ['worked']:
             gone(t[1] + '.old')
     drop_list('update.trial')
 elif trial:
-    try:
-        starts = int(trial[0][0]) + 1
-    except (ValueError, IndexError):
-        starts = 99
     steps = [t for t in trial[1:] if len(t) == 2 and t[0] in ('put', 'add', 'del') and plain(t[1])]
+    day = trial[0][0] == 'day'
+    if day:
+        # it ran its first ten minutes and is now on its first day (Chris, December 19: "Add it now"): sky/app.py
+        # counts each restart it makes itself for memory; a start after a power cut is not counted
+        try:
+            starts = 1 + int(trial[0][1].split()[0])
+        except (ValueError, IndexError):
+            starts = 99
+    else:
+        try:
+            starts = int(trial[0][0]) + 1
+        except (ValueError, IndexError):
+            starts = 99
     if starts > 3:
         if there('manifest.json.old') and there('manifest.json'):
             move('manifest.json', 'manifest.refused')
@@ -178,6 +187,10 @@ elif trial:
             elif there(name + '.old'):
                 gone(name)
                 rename(name + '.old', name)
+        # a note for sky/app.py, which tells the owner's phone once the board is back on the internet (Chris,
+        # December 19: "if that happens, it has to let me know"): "start" or "day", for which test it failed
+        with open('/update.taken_back', 'w') as f:
+            f.write('day\n' if day else 'start\n')
         drop_list('update.trial')
-    else:
+    elif not day:
         write_list('update.trial', '%d' % starts, steps)
