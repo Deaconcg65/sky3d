@@ -21,9 +21,10 @@ import math
 # 1.5.6 scrolls the weather cities twice as fast, up to three seconds at a time, asking only for flights meanwhile.
 # 1.5.7 sends the settings page in pieces, frees the transitions' memory when the page needs it, and says why
 # on the phone and in Thonny's Shell when it still cannot be built.
+# 1.5.8 turns the slides and wipes off for good, which gives back 64 KB.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.7'
+RELEASE = '1.5.8'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this

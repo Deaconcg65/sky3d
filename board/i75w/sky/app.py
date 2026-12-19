@@ -93,7 +93,9 @@ screen.led(0, 0, 0)
 setup_asked = screen.button('A')
 screen.waiting('Starting', 'v' + logic.RELEASE)
 config = store.load_config()
-screen.wipes = logic.wipes_on(config)
+# 1.5.8: no slides or wipes, whatever is saved: their two screen copies (64 KB) are the largest single use of the
+# board's memory, and 1.5.x ran out of it (Dec 19: "Out of Memory" again, and the settings page would not open)
+screen.wipes, screen.no_buffers = False, True
 flip = logic.flip_on(config)           # the flip clock in place of the plain one
 routes_on = logic.routes_on(config)   # where each flight is from and going, on its card
 

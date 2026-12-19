@@ -3843,6 +3843,8 @@ check('scrolling = city_from is not None' in app_src and 'and not scrolling' in 
       'ms_since(began) >= 3000' in app_src,
       'while the cities go by, only flights are asked of the internet, and the list moves for up to three seconds at a '
       'time (Dec 19: "still slow/jumpy")')
+check('screen.wipes, screen.no_buffers = False, True' in app_src and 'name="wipes" value="off"' in web.form_page([], {}),
+      '1.5.8: no slides or wipes, so their 64 KB of screen copies are never taken')
 check("hasattr(updater, 'trial_day')" in app_src and 'updater.count_restart()' in app_src and 'except TypeError' in app_src,
       'with an older updater (it only changes over USB) the program keeps the update after ten minutes, as before')
 check(app_src.count('note_restart()') == 3 and 'machine.reset()' in app_src,

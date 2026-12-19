@@ -253,7 +253,7 @@ def form_parts(networks, old=None, error='', home=False, token='', typed=None, t
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
-              _wipes(val('wipes', 'on' if logic.wipes_on(old) else 'off')) + '</div></div>')
+              '<input type="hidden" name="wipes" value="off"></div></div>')   # 1.5.8: no slides or wipes
     # ---- Wi-Fi ----
     out.append('<div class="pane p2">')
     if home and saved:
