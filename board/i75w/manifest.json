@@ -22,7 +22,7 @@
    "size": 0
   },
   "sky/app.py": {
-   "sha": "b0c588b81a9c4c854c41bc3730b1f785825b4098b691d1728ec9a6ac6ef4e9aa",
+   "sha": "12d7f8868cd8203199dc8d92b3ffb076bade64e8f741d44e414a3ab70a6632f3",
    "size": 21251
   },
   "sky/http.py": {
@@ -38,8 +38,8 @@
    "size": 28235
   },
   "sky/screen.py": {
-   "sha": "dd48b24f6bd4ba216e6b51b4affbd07ed690d2c38051005121add8c57cb3504a",
-   "size": 72446
+   "sha": "237cbbcd63bfd4db6d666155f4e868010c6befe9a9c929c5859d6205c189a7ea",
+   "size": 72350
   },
   "sky/setup.py": {
    "sha": "2612eb215b62ebb91d94ad76f0cd3329f2c7aa9bd9aadef96ed2e4ca7a23fdd7",
