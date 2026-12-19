@@ -1,4 +1,4 @@
-# Build notes: version 3.12.1 (November 20, 2026)
+# Build notes: version 3.12.3 (November 30, 2026)
 
 Written for whoever picks this up next, including a code reviewer. It records what is done, what is left in order, why some choices were made, and how to build and test. Version 3.7 is pull request https://github.com/Deaconcg65/sky3d/pull/2 (branch v3.7-watch-list into main). Version 3.6 was pull request 1, merged November 15.
 
@@ -9,6 +9,30 @@ The audience is plane geeks, and detail is key to them. For shapes, captions and
 ## What this version is
 
 A self-contained 3D web page that shows live aircraft from a home Raspberry Pi ADS-B receiver (readsb and tar1090). Two editions are built from one source: the home edition (antenna only) and the network edition (antenna plus public flight networks, through the relay in relay/relay.py). The page is shared on the internet at skypuppy3d.com through a Cloudflare tunnel, so treat every viewer as untrusted.
+
+## Version 3.12.3 (November 30, 2026): the eight fixes from the full code review
+
+Branch v3.12.3-fixes, from main after 3.12.2. Codex read the whole code once after 3.12.2 merged (pull request 13, closed unmerged) and found eight things, all in the page. Chris, November 30: "Let's fix all 8 items." No new features.
+1. Frozen antenna data. readsb stamps each aircraft.json with its own clock ("now"). If the decoder stops while the web server goes on serving its last file, every poll used to renew each aircraft, so stale aircraft never faded and the watch list said "Seen now". Now a file whose stamp has not moved is skipped (antFresh in src/main.js); any change, backwards too after a restart or a clock fix, counts as new, and a file with no stamp counts as new. After 15 seconds the status line says the receiver is answering but its aircraft list has stopped changing, instead of "stopped answering".
+2. Requests with a deadline. getJSON gives up after 30 seconds unless told otherwise (8 for the antenna's aircraft.json, so the status line catches a hang; 120 for the large tar1090 database files), and the deadline covers reading the answer too. A caller's own stop signal still works. The route services' POST now goes through getJSON, so it has one too, and the watch list's busy flag is cleared in finally.
+3. Caption lines without HTML. The route line and the aircraft line are built from parts (setParts, routeParts) and filled with textContent, so a route table entry or a type name with markup shows as text. esc and routeHtml are gone.
+4. tools/controls.js counts passes and failures, prints "checks: N passed, M failed" after its errors line, and exits with status 1 on any FAIL or page error.
+5. A saved Home center is kept while the receiver's position is on its way (the list shows "Home (finding the receiver)"), and falls back to New York only when receiver.json has no position or no receiver is found. Before, it fell back at once on every reload.
+6. Regional paint follows the partner. A regional whose partner is known from its flight number or route (RPA 4466 flies as American) wears that airline's paint, the same partner the caption names. The partner is in the paint key, so a route learned later repaints it, and it is worked out at most every 3 seconds per aircraft. A regional whose partner is not known keeps its own plain paint, as before.
+7. Trails send only their filled part to the graphics card (addUpdateRange in Segments.commit, src/scene.js), and nothing when empty. Before, all three full buffers (about 1.9 MB for 60,000 trail segments) went every frame. The ground's lines use the same class and gain the same.
+8. The route list is trimmed every 20 seconds: entries past their time go unless an aircraft in the sky still uses that callsign, and the list is held to 3,000 entries (pruneRoutes).
+- Simulator: /ctl/freeze (serve the same aircraft.json), /ctl/hangant (aircraft.json questions never answered), /ctl/site (a receiver position set or not, held until released).
+- Checks: a 3.12.3 block at the end of tools/controls.js, one check for each fix (frozen list, deadline and poll recovery, caption text, Home kept and Home falling back, RPA 4466 in American paint, trail upload range, route list trim). The existing route-caption check now reads routeParts. Run on Chris's iMac; this build machine has no browser.
+
+## Version 3.12.2 (November 23, 2026): where the followed flight is
+
+Branch v3.12.2-where, built on v3.12.1-pause (pull request 10), so it goes in after 3.12.1. Chris, November 23: "If I track a flight, I want to be able to know where the flight is on the map….closest city/etc for context if over water distance in different directions to closest city". Chris said yes to a 25 cutoff the same day and picked nautical miles.
+- While a flight is followed, its caption has one more line under the route. Near a town (within 25 nm) it names that town: "12 nm NE of Danbury, CT", or "Over Danbury, CT" under 1 nm. Farther out it names the nearest place, then the nearest place in each other direction at least 90 degrees round the compass from those already named, up to three: "291 nm S of Saint-Pierre, Saint Pierre and Miquelon · 739 nm NE of Saint George, Bermuda · 1369 nm W of Ponta Delgada, Portugal". A second or third place past 1,500 nm is left off, so far out over the Pacific it can be one place. Directions are from the place to the aircraft, in the eight compass points. The line is worked out every 5 seconds, for the followed flight only, and only while its caption shows (not while a clicked aircraft's caption is up). The progress line keeps statute miles, as before.
+- No "over water" in words: that needs a coastline test, and the three-direction line already says it. A later step if Chris wants it.
+- Places: GeoNames (CC BY 4.0) by way of the all-the-cities npm package 3.1.0 (MIT, GeoNames data of 2020), because this build environment cannot reach geonames.org. Every place of 1,000 or more in the United States and Canada with its state or province, places of 15,000 or more elsewhere with the country's name, and the three largest places of every country, so islands far out at sea show: 38,275 places. Greenland and a few empty territories are not in that package. tools/towns.py writes build/towns.txt (788 KB as text, about 380 KB compressed); tools/build.js carries it in the page as plain text, read only the first time a flight is followed. No service is asked, and the position never leaves the browser. The page grows from about 1.5 MB to 2.3 MB.
+- Speed: a plain pass over every place, about 3 ms on this build machine. No grid needed.
+- Code: src/where.js (new), src/main.js (whereLine, the caption), src/template.html (#c-where, the towns block, the credit in the Follow note), tools/build.js, tools/towns.py (new). NOTICE.md and README.md credit GeoNames.
+- Checks: tools/where.js runs here without a browser (Danbury, a point 12 nm north-east of it, three ocean points, direction from the place, speed). tools/controls.js has a 3.12.2 block (the list is read only once a flight is followed, the line shows in the right form, and goes away when Follow stops), run on Chris's iMac.
 
 ## Board features: the card, settings page, weather screens (December 4, 2026, later)
 
@@ -88,6 +112,11 @@ Branch v3.12.1-pause, built on main after 3.12 merged (8b25c87). Chris, November
 - While the wait runs, the tour does not pull back or glide to another aircraft. A locked aircraft (double click or search) now goes back to the tour after the wait too; before, it stayed until the aircraft was gone, which Never keeps.
 - A, W, N and Escape hand the camera back at once, as before. Follow is not taking over: a followed flight keeps the camera as it did, and the wait applies only to what the viewer did.
 - Code: src/main.js (tookOver, handBackDue, viewerHolds; hold() now includes the wait). Settings in src/template.html (#f-handback). Browser checks in tools/controls.js use ?handBack=60 and move the clock with __sky.tookOver.
+- Follow goes straight to the flight (Chris, November 23, testing: "when I'm tracking a plane or want to, the map first returns to the centering airport and then to the plane I'm looking to track. I expect that the tracker moves directly to the plane to be tracked. If the distance is extremely far the map pulls out and zooms in like changing airports"). Cause: asking to follow from a locked aircraft or fly mode handed the camera to the tour, which starts with a wide shot back at the center airport, and the followed flight then waited for that shot to finish before taking over (up to 9 seconds, longer if the flight had to be found on the networks first). Now:
+  - A flight that is already in the sky takes the camera the moment Follow is asked for, from the tour, a locked aircraft or fly mode, and the camera moves from where it is straight to the flight.
+  - A flight that has to be found first leaves the camera where it is for up to a minute (the tour does not move on), then takes it when found. If the viewer flies or locks on another aircraft meanwhile, the found flight waits for Escape as before.
+  - A flight more than 60 km (about 32 nm) away gets the same move as changing to a far airport: the camera rises, the view fades across, and it comes down at the flight (a fade only with Reduce motion on). Nearer flights glide as before.
+  - Code: src/main.js (setFollow, follow.claim and claiming(), followTick, startFollow, the follow case in updateCamera, hold()). Browser checks in tools/controls.js: straight from the tour, a locked aircraft and fly mode; a far flight jumps; a flight not found yet keeps the view, then takes the camera.
 
 ## Version 3.12 (November 20, 2026): the aircraft gallery, military paint, fun paint
 
@@ -384,7 +413,7 @@ Start the simulated receiver in one window, then run the checks in another. Play
 
 The simulator serves the home edition at http://localhost:8090/sky/ and the network edition at http://localhost:8090/net/ with simulated aircraft.
 
-    node tools/controls.js     version 3.6 and 3.7 checks: fly heading, key ownership, search, follow and A, watch list, find a place (prints PASS or FAIL)
+    node tools/controls.js     version 3.6 and later checks: fly heading, key ownership, search, follow and A, watch list, find a place and the rest (prints PASS or FAIL per check, then a total; exits with status 1 on any failure)
     node tools/ui.js           settings, follow, hold, reload
     node tools/shot.js         screenshots at chosen times
     node tools/live.js         the network edition with and without a receiver in reach
