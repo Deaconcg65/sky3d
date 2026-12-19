@@ -16,9 +16,10 @@ import math
 # 1.5.1 tells the owner's phone (ntfy.sh) when an update is taken back or the board restarts itself.
 # 1.5.2 has the fixes from Codex's review: the upward wipe, the overhead flight, the memory restart.
 # 1.5.3 keeps an update on trial for its first day: three restarts for memory in that day take it back.
+# 1.5.4 finishes a first day that ended while the board was off, and works with an older updater.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.3'
+RELEASE = '1.5.4'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this

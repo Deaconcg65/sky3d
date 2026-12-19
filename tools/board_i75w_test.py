@@ -580,6 +580,15 @@ with tempfile.TemporaryDirectory() as drive:
     updater.update_started()
     updater.count_restart()
     check(read(drive, 'update.trial') is None, 'with no update on trial nothing is counted')
+    # Codex, Dec 19: a first day that ended while the board was off is finished, not counted against
+    write(drive, 'sky/app.py.new', 'newest')
+    updater.write_list(updater.TODO, ['put sky/app.py'])
+    run_startup(drive)
+    updater.write_list(updater.TRIAL, ['day 2 1000', 'put sky/app.py'])
+    updater.count_restart(1000 + 90000)
+    run_startup(drive)
+    check(read(drive, 'sky/app.py') == 'newest' and read(drive, 'update.trial') is None and
+          read(drive, 'sky/app.py.old') is None, 'a restart after the first day is over keeps the update for good')
 
 with tempfile.TemporaryDirectory() as drive:
     write(drive, 'sky/app.py', 'old')
@@ -3789,6 +3798,8 @@ texts, saved, how = run_app(30, dict(cfg))
 check(not _sent, 'with no topic nothing is sent')
 netmod.Net.alert = _real_alert
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check("hasattr(updater, 'trial_day')" in app_src and "hasattr(updater, 'count_restart')" in app_src,
+      'with an older updater (it only changes over USB) the program keeps the update after ten minutes, as before')
 check(app_src.count('note_restart()') == 3 and 'machine.reset()' in app_src,
       'both of the board\'s own memory restarts are counted for the alert')
 

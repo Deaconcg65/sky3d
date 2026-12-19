@@ -330,10 +330,14 @@ def trial_day(utc):
     return utc - began >= 86400
 
 
-def count_restart():
+def count_restart(utc=None):
     """Count a restart the board makes itself for memory while an update is on its first day (startup.py takes the
-    update back at the third)."""
+    update back at the third). A first day already over (the board was off through its end) is finished instead,
+    so a restart the next day is never counted against it (Codex, December 19)."""
     try:
+        if trial_day(utc):
+            update_worked()
+            return
         lines = read_list(TRIAL)
         if lines and lines[0] and lines[0][0] == 'day':
             n, began = (lines[0][1].split() + ['0'])[:2]

@@ -189,7 +189,8 @@ def read_text(path):
 def note_restart():
     """Count a restart the board makes itself for memory, for the next alert (at most one a day), and for an update
     on its first day (updater.count_restart)."""
-    updater.count_restart()
+    if hasattr(updater, 'count_restart'):
+        updater.count_restart(net.utc())
     try:
         n, day = logic.restart_note(read_text(logic.RESTARTS))
         with open(logic.RESTARTS, 'w') as f:
@@ -512,14 +513,22 @@ while True:
             holiday_from = None
         if not on_scores:
             scores_from = None
-        if trial_open and now - started >= HEALTHY and now >= trial_at:
+        if trial_open and now >= trial_at and (now - started >= HEALTHY or net.utc() is not None):
             # past its first ten minutes, an update stays on trial for its first day: three restarts for memory in
-            # that day and startup.py takes it back (Chris, December 19: "Add it now")
+            # that day and startup.py takes it back (Chris, December 19: "Add it now"). A day already over is
+            # finished as soon as the time is known. An updater from before this (it only changes over USB) has no
+            # first day: the update is kept after ten minutes, as it was then (Codex, December 19)
             trial_at = now + 60
-            updater.update_started()
-            if updater.trial_day(net.utc()):
-                updater.update_worked()
-                trial_open = False
+            if not hasattr(updater, 'trial_day'):
+                if now - started >= HEALTHY:
+                    updater.update_worked()
+                    trial_open = False
+            else:
+                if now - started >= HEALTHY:
+                    updater.update_started()
+                if updater.trial_day(net.utc()):
+                    updater.update_worked()
+                    trial_open = False
         gc.collect()
         time.sleep(0.2)
     except MemoryError:
