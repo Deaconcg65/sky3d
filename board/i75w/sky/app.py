@@ -174,6 +174,62 @@ scores = []
 scores_from = None   # when the scores screen came up, in thousandths of a second, for its scroll
 holiday_from = None  # when the holiday scene started, in thousandths of a second
 city_from = None     # how far the cities screen has scrolled, in thousandths of a second of drawing
+topic = logic.alert_topic(config)      # the owner's ntfy.sh topic for phone alerts ('' for none)
+alerts_at = 0        # when to look next for alerts to send (an update taken back, the board's own restarts)
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def note_restart():
+    """Count a restart the board makes itself for memory, for the next alert (at most one a day)."""
+    try:
+        n, day = logic.restart_note(read_text(logic.RESTARTS))
+        with open(logic.RESTARTS, 'w') as f:
+            f.write('%d %d\n' % (n + 1, day))
+    except (OSError, MemoryError):
+        pass
+
+
+def send_alerts():
+    """Tell the owner's phone what the board did on its own: an update taken back, restarts for memory, and on a
+    new topic that alerts work. Returns True when nothing is left to send."""
+    utc = net.utc()
+    taken = read_text(logic.TAKEN_BACK) is not None
+    n, last = logic.restart_note(read_text(logic.RESTARTS))
+    if taken:
+        web.alert_status = ('An update did not start right and was taken back; the board is on v%s.' %
+                            logic.RELEASE)
+    if not topic:
+        return True
+    day = utc // 86400 if utc is not None else 0
+    restarts = logic.restarts_due(n, last, utc)     # the restarts wait for the date: one alert a day
+    tested = config.get('alert_tested') == topic
+    back = ((updater.load_manifest('/manifest.refused').get('release') or ''), logic.RELEASE) if taken else None
+    for title, words in logic.alert_words(net.wx_town or ('ZIP ' + config.get('zip', '')), back, restarts, tested):
+        if not net.alert(topic, title, words):
+            return False
+    if taken:
+        try:
+            os.remove(logic.TAKEN_BACK)
+        except OSError:
+            pass
+    if restarts:
+        with open(logic.RESTARTS, 'w') as f:
+            f.write('0 %d\n' % day)
+    if not tested:
+        config['alert_tested'] = topic
+        try:
+            store.save_config(config)
+        except OSError:
+            pass
+    web.alert_status = 'Alerts go to your phone (ntfy topic set).'
+    return not n or (restarts == n and day)
 
 
 def open_server():
@@ -342,12 +398,15 @@ while True:
                 screen.waiting('Updated', 'Restarting')
                 screen.spin_for(2)
                 machine.reset()
+        if alerts_at is not None and now >= alerts_at and not quiet and net.ok_at:   # once the internet answers
+            alerts_at = None if send_alerts() else now + 600
         if net.utc() is None:
             net.clock_from_ntp()     # no web server has answered yet: ask a time server
         quiet_for = now - net.ok_at
         if net.why in logic.MEMORY_WORDS and quiet_for > STUCK_RESTART and not quiet:
             screen.waiting('Restarting', net.why)   # the board's memory is too broken up to reach the internet
             screen.spin_for(2)
+            note_restart()
             machine.reset()
         stuck = net.why if net.why and quiet_for > STUCK_NOTE else ''
         utc = net.utc()
@@ -454,6 +513,7 @@ while True:
         gc.collect()
         time.sleep(0.2)
     except MemoryError:
+        note_restart()
         machine.reset()
     except Exception as e:   # anything unexpected: show it briefly, then carry on
         screen.page('Oops, retrying', wrap(str(e), 20, 2), AMBER)

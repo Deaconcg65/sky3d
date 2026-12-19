@@ -15,6 +15,7 @@ route_status = ''                    # how the board's last look for flights' ro
 flight_source = ''                   # the flight network the board is reading now (set by sky/app.py)
 internet_status = ''                 # how the board's asks of the internet are going (set by sky/app.py)
 city_status = ''                     # which weather cities have no reading yet, and why (set by sky/app.py)
+alert_status = ''                    # an update taken back, or that alerts go to the phone (set by sky/app.py)
 pages_shown = 0                      # how many times a phone has opened the settings page since the board started
 last_accepted = False                # whether serve_one found a phone waiting, the last time it looked
 # The data the board shows and where it comes from, under every tab of the settings page (on the board itself until
@@ -228,6 +229,12 @@ def form_page(networks, old=None, error='', home=False, token='', typed=None, ta
               _teams(typed_list(typed, 'teams', logic.team_names(old)),
                      (typed.get('mlb') == 'on') if typed.get('apps_form') else logic.mlb_on(old), old) +
               _messages(typed, old) +
+              '<label for="alert_topic">Phone alerts: your ntfy topic (optional)</label>'
+              '<input id="alert_topic" name="alert_topic" maxlength="64" autocomplete="off" autocapitalize="off" '
+              'spellcheck="false" placeholder="skypuppy3d-..." value="' + val('alert_topic', logic.alert_topic(old)) +
+              '"><p class="small">The board tells your phone, through the free ntfy app, if an update is taken back '
+              'or it has to restart itself. Subscribe to the same topic in the app.' +
+              (' ' + logic.escape(alert_status) if alert_status else '') + '</p>' +
               '<div class="row">' +
               _number('screens', 'Each app shows', val('screens', str(nums['screen_seconds'])), logic.SCREEN_LIMITS,
                       'seconds (a flight card: on the Flights tab)') +
@@ -569,6 +576,9 @@ def read_choice(fields, zip_lookup, old=None):
     msgs, msgs_error = logic.read_messages(fields) if fields.get('msg_form') else (None, '')
     if msgs_error:
         return None, msgs_error
+    topic, topic_error = logic.read_topic(fields.get('alert_topic')) if 'alert_topic' in fields else (None, '')
+    if topic_error:
+        return None, topic_error
     choice = {'ssid': ssid, 'password': password, 'zip': zipcode, 'lat': place[0], 'lon': place[1],
               'antenna': antenna, 'follow': follow, 'fresh': True}
     if 'routes' in fields:
@@ -595,6 +605,12 @@ def read_choice(fields, zip_lookup, old=None):
         for key in ('team_ids', 'teams_missed', 'teams_for'):     # found before: no need to look again
             if key in old:
                 choice[key] = old[key]
+    if topic is not None:
+        choice['alert_topic'] = topic
+    elif logic.alert_topic(old):
+        choice['alert_topic'] = old['alert_topic']
+    if choice.get('alert_topic') and old.get('alert_tested') == choice['alert_topic']:
+        choice['alert_tested'] = old['alert_tested']          # its first alert went already
     if msgs is not None:
         choice['messages'] = msgs
     else:

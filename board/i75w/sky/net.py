@@ -260,6 +260,11 @@ class Net:
     def post_json(self, url, body, timeout=8):
         return self._json('POST', url, json.dumps(body), timeout)
 
+    def alert(self, topic, title, words):
+        """Send one alert to the owner's phone through ntfy.sh (logic.ALERT_URL). True when it took it."""
+        got = self.post_json(logic.ALERT_URL, {'topic': topic, 'title': title, 'message': words}, timeout=10)
+        return isinstance(got, dict) and bool(got.get('id'))
+
     # ---------- flights ----------
 
     def planes(self, lat, lon, antenna='', miles=logic.NEARBY_MILES, most=logic.NEARBY_SHOWN):

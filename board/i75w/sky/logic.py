@@ -13,9 +13,10 @@ import math
 # 1.4.1 reads the sky from a station's own report text when the Weather Service leaves its reading empty.
 # 1.5.0 turns the birthday into Messages (up to three, with their own days and fireworks) and draws the home
 # weather in the clock's smooth lettering.
+# 1.5.1 tells the owner's phone (ntfy.sh) when an update is taken back or the board restarts itself.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.0'
+RELEASE = '1.5.1'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
@@ -1124,6 +1125,64 @@ def holiday_info(scene, utc, zone, msgs=None):
 def holidays_on(c):
     """Whether the holiday scenes show: on unless the owner turned that app off."""
     return 'holidays' not in apps_off(c)
+
+
+# Phone alerts (Chris, December 19: "Safety Net: if that happens, it has to let me know"). The board tells the
+# owner's phone through ntfy.sh, a free push service: the owner picks a hard-to-guess topic, subscribes to it in the
+# ntfy app, and types it on the settings page. Nothing else about the owner goes on the board or to the service.
+ALERT_URL = 'https://ntfy.sh/'
+TAKEN_BACK = '/update.taken_back'     # left by startup.py when it put the earlier version back
+RESTARTS = '/restart.note'            # how many times the board restarted itself, and the day it last told the phone
+
+
+def read_topic(text):
+    """The alerts topic typed on the settings page: ('', '') for none, (topic, '') or (None, error)."""
+    t = (text or '').strip()
+    if not t:
+        return '', ''
+    if not 8 <= len(t) <= 64 or any(not (c.isalpha() or c.isdigit() or c in '-_') or ord(c) > 126 for c in t):
+        return None, ('The alerts topic should be 8 to 64 letters, digits, - or _, with no spaces, exactly as in the '
+                      'ntfy app.')
+    return t, ''
+
+
+def alert_topic(c):
+    t = (c if isinstance(c, dict) else {}).get('alert_topic')
+    return t if isinstance(t, str) and read_topic(t)[0] else ''
+
+
+def restart_note(text):
+    """(restarts since the phone was last told, the day it was last told) from the restart note's text."""
+    try:
+        n, day = (text or '').split()[:2]
+        return int(n), int(day)
+    except ValueError:
+        return 0, 0
+
+
+def restarts_due(n, last, utc):
+    """How many restarts to tell the phone about now: all of them, once a day, when the date is known; else 0."""
+    return n if n and utc is not None and utc // 86400 != last else 0
+
+
+def alert_words(where, taken_back=None, restarts=0, tested=True):
+    """The alerts to send now, each (title, words): the update taken back as (refused release, release now), the
+    restarts the board made itself, and on a new topic a first message to show alerts work."""
+    out = []
+    name = 'SkyPuppy3D' + (' (' + where + ')' if where else '')
+    if taken_back is not None:
+        bad, now = taken_back
+        out.append((name + ': update taken back', 'An update%s did not start right three times, so the board went back '
+                    'to %s by itself. It is running normally and will not take that update again.' %
+                    ((' to v' + bad) if bad else '', ('v' + now) if now else 'the version before')))
+    if restarts:
+        out.append((name + ': restarted itself', 'The board ran short of memory and restarted itself %d time%s since '
+                    'the last alert. It is running again; no action needed unless this keeps happening.' %
+                    (restarts, '' if restarts == 1 else 's')))
+    if not tested:
+        out.append((name + ': alerts are on', 'This board will tell you here if an update is taken back or it has '
+                    'to restart itself.'))
+    return out
 
 
 # Messages (Chris, December 19: "changed Birthday to Message... it can be Happy Birthday or Welcome or anything and it

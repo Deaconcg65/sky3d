@@ -178,6 +178,10 @@ elif trial:
             elif there(name + '.old'):
                 gone(name)
                 rename(name + '.old', name)
+        # a note for sky/app.py, which tells the owner's phone once the board is back on the internet (Chris,
+        # December 19: "if that happens, it has to let me know")
+        with open('/update.taken_back', 'w') as f:
+            f.write('1\n')
         drop_list('update.trial')
     else:
         write_list('update.trial', '%d' % starts, steps)

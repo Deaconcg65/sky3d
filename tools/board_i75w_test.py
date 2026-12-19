@@ -26,6 +26,9 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', 'board', 'i75w'))
 sys.path.insert(0, ROOT)
 
 from sky import logic, updater, web   # noqa: E402
+ALERT_DIR = tempfile.mkdtemp()      # the board's alert notes go here during the checks, not to the computer's own /
+logic.TAKEN_BACK = os.path.join(ALERT_DIR, 'update.taken_back')
+logic.RESTARTS = os.path.join(ALERT_DIR, 'restart.note')
 
 errors = []
 
@@ -525,6 +528,7 @@ with tempfile.TemporaryDirectory() as drive:
           'on the fourth start the earlier version comes back')
     check(read(drive, 'manifest.refused') == 'new list' and read(drive, 'update.trial') is None,
           'and the failed list is kept so it is not fetched again')
+    check(read(drive, 'update.taken_back') == '1\n', 'and a note is left so the board can tell the owner\'s phone (Dec 19)')
 
 with tempfile.TemporaryDirectory() as drive:
     write(drive, 'sky/app.py', 'old')
@@ -3005,6 +3009,28 @@ _p4 = web.form_page(['Home'], {}, err4, True, TOKEN, dict(base, msg_form='1', ap
 check(ch['messages'] == _m and ch2['messages'] == _m and ch3['messages'] == [] and ch4 is None and
       'first day' in err4 and 'id="t4" checked' in _p4 and 'value="Hi"' in _p4,
       'messages are saved, kept by the simple setup, cleared, or refused with the Apps tab open and the words kept')
+# Phone alerts (Dec 19: "Safety Net: if that happens, it has to let me know")
+check(logic.read_topic('') == ('', '') and logic.read_topic(' skypuppy3d-k7Qx2mP9 ') == ('skypuppy3d-k7Qx2mP9', '') and
+      logic.read_topic('short')[0] is None and logic.read_topic('has space here')[0] is None and
+      logic.read_topic('caf\u00e9-topic-1')[0] is None and logic.alert_topic({'alert_topic': 'x'}) == '',
+      'the alerts topic is 8 to 64 letters, digits, - or _')
+check(logic.restart_note('3 20441\n') == (3, 20441) and logic.restart_note(None) == (0, 0) and
+      logic.restart_note('junk') == (0, 0), 'the restart note reads back its count and day')
+_al = logic.alert_words('Palm Harbor, FL', ('1.6.0', '1.5.0'), 2, False)
+check([a[0] for a in _al] == ['SkyPuppy3D (Palm Harbor, FL): update taken back',
+                              'SkyPuppy3D (Palm Harbor, FL): restarted itself',
+                              'SkyPuppy3D (Palm Harbor, FL): alerts are on'] and
+      'update to v1.6.0' in _al[0][1] and 'went back to v1.5.0' in _al[0][1] and '2 times' in _al[1][1] and
+      logic.alert_words('', None, 0, True) == [], 'the alerts say which board, what happened and what it went back to')
+_pa = web.form_page(['Home'], {'alert_topic': 'skypuppy3d-k7Qx2mP9'})
+_ca, _ = web.read_choice(dict(base, alert_topic='skypuppy3d-newtopic1'), lookup, {'alert_topic': 'skypuppy3d-k7Qx2mP9',
+                                                                                 'alert_tested': 'skypuppy3d-k7Qx2mP9'})
+_cb, _ = web.read_choice(dict(base), lookup, {'alert_topic': 'skypuppy3d-k7Qx2mP9', 'alert_tested': 'skypuppy3d-k7Qx2mP9'})
+_cc, _ec = web.read_choice(dict(base, alert_topic='bad topic'), lookup, {})
+check('name="alert_topic"' in _pa and 'value="skypuppy3d-k7Qx2mP9"' in _pa and
+      _ca['alert_topic'] == 'skypuppy3d-newtopic1' and 'alert_tested' not in _ca and
+      _cb['alert_topic'] == _cb['alert_tested'] == 'skypuppy3d-k7Qx2mP9' and _cc is None and 'ntfy' in _ec,
+      'the Apps tab has the alerts topic: a new one sends a first alert, the simple setup keeps it, a bad one is refused')
 app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
 check('message_moment()' in app_src and 'logic.holiday_of(utc, net.zone, msgs)' in app_src and
       "holiday_info(scene, utc, net.zone, msgs)" in app_src, 'the board program shows the saved messages')
@@ -3677,6 +3703,32 @@ _c, _e = web.read_choice(dict(_form, spot='1 Somewhere Rd, FL'), _z3.get, {})
 check(not _e and _c['look_up'] == '1 Somewhere Rd, FL', 'with no answer the address is looked up at the next start')
 web.find_address = None
 import sky.store as _store
+# the safety net tells the phone (Dec 19): an update taken back, and the board's own restarts at most once a day
+_sent = []
+_real_alert = netmod.Net.alert
+netmod.Net.alert = lambda self, topic, title, words: (_sent.append((topic, title, words)), True)[1]
+with open(logic.TAKEN_BACK, 'w') as _f:
+    _f.write('1\n')
+with open(logic.RESTARTS, 'w') as _f:
+    _f.write('2 0\n')
+texts, saved, how = run_app(60, dict(cfg, alert_topic='skypuppy3d-k7Qx2mP9'))
+_titles = [x[1].split(': ')[-1] for x in _sent]
+check(_titles == ['update taken back', 'alerts are on'] and all(x[0] == 'skypuppy3d-k7Qx2mP9' for x in _sent) and
+      not os.path.exists(logic.TAKEN_BACK) and open(logic.RESTARTS).read() == '2 0\n' and saved and
+      saved[-1].get('alert_tested') == 'skypuppy3d-k7Qx2mP9',
+      'once on the internet the board tells the phone the update was taken back and that alerts work; the restarts '
+      'wait until it knows the date')
+check(logic.restarts_due(2, 0, 20441 * 86400 + 50) == 2 and logic.restarts_due(2, 20441, 20441 * 86400 + 50) == 0 and
+      logic.restarts_due(0, 0, 20441 * 86400) == 0 and logic.restarts_due(3, 0, None) == 0,
+      'restarts are told once a day at most, once the board knows the date')
+_sent.clear()
+texts, saved, how = run_app(30, dict(cfg))
+check(not _sent, 'with no topic nothing is sent')
+netmod.Net.alert = _real_alert
+app_src = open(os.path.join(ROOT, 'sky', 'app.py')).read()
+check(app_src.count('note_restart()') == 3 and 'machine.reset()' in app_src,
+      'both of the board\'s own memory restarts are counted for the alert')
+
 check(_store.zip_nearest(28.069372, -82.701016) in ('34683', '34684') or not os.path.exists(_store.ZIPS),
       'the ZIP table finds Palm Harbor for its numbers')
 check(logic.address_found({'result': {'addressMatches': [{'coordinates': {'x': -81.37, 'y': 28.55},
