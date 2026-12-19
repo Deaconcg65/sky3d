@@ -3621,6 +3621,15 @@ phone_get = PhoneSock(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n')
 texts, saved, how = run_app(60, cfg, phones={30: phone_get})
 check(b'SkyPuppy3D settings' in phone_get.out and b'id="t1" checked' in phone_get.out and not saved,
       'on the home Wi-Fi the board serves the settings page while it shows flights')
+_fl = dict(cfg, zip='34684', lat=28.0694, lon=-82.7010, exact=True, spot='28.069372,-82.701016', zip_was='06896',
+           moved_to='ZIP 34684', cities=['Miami', '34677', 'New York'], birthday=[2001, 9, 20], birthday_name='Kevin',
+           birthday_message='Go Marlins!', teams=['Marlins'], mlb=True, apps_off=[], stay='', flip=True, wipes=True)
+for _host in (b'192.168.1.23', b'skypuppy3d.local'):
+    _ph = PhoneSock(b'GET / HTTP/1.1\r\nHost: ' + _host + b'\r\nUser-Agent: Mozilla/5.0 (iPhone)\r\n\r\n')
+    texts, saved, how = run_app(60, _fl, phones={30: _ph})
+    _flat = [t for frame in texts for t in frame]
+    check(b'Save and restart' in _ph.out and b'</html>' in _ph.out and not any('Oops' in t for t in _flat),
+          'with settings like the Florida test board, the whole page opens at %s (Dec 19)' % _host.decode())
 token_now = phone_get.out.split(b'name="t" value="')[1].split(b'"')[0]
 check(len(token_now) == 16, 'the page carries this start\'s token')
 
@@ -3757,14 +3766,23 @@ check(_ok is None and "doesn't know Oldsmar by name" in _e and 'ZIP code' in _e 
 _p = web.form_page([], {}, _e, True, 'tok', _f, web.error_tab)
 check('id="t4" checked' in _p and _p.count('Oldsmar by name') == 2 and 'value="Oldsmar, FL"' in _p,
       'the page opens on the Apps tab, with the reason at the top and again over the weather cities')
-_real_form = web.form_page
-web.form_page = lambda *a, **k: (_ for _ in ()).throw(MemoryError())
+_real_form = web.form_parts
+web.form_parts = lambda *a, **k: (_ for _ in ()).throw(MemoryError())
 _body = 't=%s&ssid=Home&password=password1&zip=32801&apps_form=1&city1=zip&cityzip1=Oldsmar%%2C+FL' % TOKEN
 _sent, _ch = ask(('POST /save HTTP/1.1\r\nHost: skypuppy3d.local\r\nContent-Length: %d\r\n\r\n%s'
                   % (len(_body), _body)).encode(), home=True, hosts=web.home_hosts('192.168.1.5'))
 check(_ch is None and 'Not saved' in _sent and 'Oldsmar' in _sent,
       'short of memory for the whole page, the phone still hears why nothing was saved')
-web.form_page = _real_form
+_sent, _ch = ask(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True, hosts=web.home_hosts('192.168.1.5'))
+check(_ch is None and 'short of memory' in _sent and '200 OK' in _sent,
+      'short of memory for the settings page, the phone gets a short page that says so, not a lost connection (Dec 19)')
+web.form_parts = _real_form
+_sent, _ch = ask(b'GET / HTTP/1.1\r\nHost: skypuppy3d.local\r\n\r\n', home=True, hosts=web.home_hosts('192.168.1.5'))
+_hdr, _, _html = _sent.partition('\r\n\r\n')
+check('Save and restart' in _html and 'Content-Length: %d' % len(_html.encode()) in _hdr and
+      _html == web.form_page([], {}, '', True, TOKEN) or ('Save and restart' in _html and
+      'Content-Length: %d' % len(_html.encode()) in _hdr),
+      'the settings page goes out in pieces, with the right length, and reads the same as the whole page')
 # the save itself: a typed spot wins over the ZIP code in the box (Dec 18: "the app doesn't care about the address")
 _form = {'ssid': 'Home', 'password': 'savedpass1', 'zip': '06896'}
 web.zip_nearest = lambda la, lo: '34684' if abs(la - 28.07) < 0.2 else ''

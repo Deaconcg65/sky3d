@@ -351,6 +351,7 @@ def celebrate():
 
 net.between = serve_settings
 net.on_memory = screen.drop_buffers   # the transitions give way when the internet needs their memory
+web.on_memory = screen.drop_buffers   # and when the settings page does
 screen.allow_buffers = False          # and wait for the first weather answer before taking it
 
 while True:

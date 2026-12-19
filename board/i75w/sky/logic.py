@@ -19,9 +19,11 @@ import math
 # 1.5.4 finishes a first day that ended while the board was off, and works with an older updater.
 # 1.5.5 keeps the flight on the overhead screen in every list, and works with the 1.5.3 updater too.
 # 1.5.6 scrolls the weather cities twice as fast, up to three seconds at a time, asking only for flights meanwhile.
+# 1.5.7 sends the settings page in pieces, frees the transitions' memory when the page needs it, and says why
+# on the phone and in Thonny's Shell when it still cannot be built.
 # tools/board_manifest.py copies it into manifest.json as "release". (The update list's own "version" is a separate,
 # ever-rising signing number that people never see.)
-RELEASE = '1.5.6'
+RELEASE = '1.5.7'
 
 OVERHEAD_MILES = 3.0      # a flight this close counts as overhead
 OVERHEAD_FEET = 12000     # and only when it is lower than this
