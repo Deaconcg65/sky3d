@@ -162,6 +162,24 @@ after = [r.frame(t, two[:1], ('weather', 'cities')) for t in range(10, 30)]
 check(early[0] == ('weather', 0) and early[-1] == ('cities', 0) and mid == ('flight', 0) and
       ('cities', 0) in after and after.count(('flight', 0)) < 6,
       'a flight that turns up mid-round takes the screen at once, then the round goes on')
+def _stint(gives):
+    r = logic.Rotation(card_seconds=5, screen_seconds=5)
+    r.city_count = 10
+    run, given = [], 0
+    for t in range(0, 200):
+        f = r.frame(t, [], ('weather', 'cities'))
+        if f == ('cities', 0):
+            if given < gives:
+                r.extend(4)             # the list stood still four seconds while the board waited on the internet
+                given += 1
+            run.append(t)
+        elif run:
+            break
+    return len(run)
+
+
+check(_stint(3) == _stint(0) + 12,
+      'the cities screen gets back the time its scroll stood still, so the last cities still go by (Codex)')
 check(logic.city_scroll(3, 60000) == 0 and logic.city_scroll(10, 2000) == 0 and logic.city_scroll(10, 4000) == 10 and
       logic.city_scroll(10, 7200) == 42 and logic.city_scroll(10, 999999) == 210 and
       logic.city_scroll(4, (logic.CITY_PAUSE + 1) * 1000) < logic.city_scroll(4, (logic.CITY_PAUSE + 2) * 1000),

@@ -174,6 +174,9 @@ scores = []
 scores_from = None   # when the scores screen came up, in thousandths of a second, for its scroll
 holiday_from = None  # when the holiday scene started, in thousandths of a second
 city_from = None     # how far the cities screen has scrolled, in thousandths of a second of drawing
+city_still = None    # when its last burst of scrolling ended, so the screen gets back the time it stood still
+city_lost = 0        # thousandths of a second still to give back
+pressed_a = False    # button A was pressed while the cities scrolled
 topic = logic.alert_topic(config)      # the owner's ntfy.sh topic for phone alerts ('' for none)
 alerts_at = 0        # when to look next for alerts to send (an update taken back, the board's own restarts)
 
@@ -371,7 +374,8 @@ while True:
             turns.restart()
             continue
         quiet = nye is not None    # just before the countdown: nothing asked of the internet, so nothing holds it up
-        if screen.button('A'):
+        if screen.button('A') or pressed_a:
+            pressed_a = False
             address_until = now + ADDRESS_SECONDS
             code_until = now + ADDRESS_CODE
         if not quiet and now - planes_at >= FLIGHTS_EVERY:
@@ -481,15 +485,23 @@ while True:
                 # scroll's own clock runs only while it is drawn, so a wait pauses the list instead of jumping it
                 on_cities = True
                 if city_from is None:
-                    city_from = 0
+                    city_from, city_still = 0, None
+                if city_still is not None and len(city_list) > logic.CITIES_SHOWN:
+                    lost = ms_since(city_still) + city_lost   # the time the list stood still since the last burst
+                    turns.extend(lost // 1000)
+                    city_lost = lost % 1000
                 began = ms()
                 while True:
                     shown_ms = city_from + ms_since(began)
                     screen.cities(city_list, logic.city_scroll(len(city_list), shown_ms))
                     if ms_since(began) >= 3000 or len(city_list) <= logic.CITIES_SHOWN:
                         break
+                    if screen.button('A'):
+                        pressed_a = True        # a press during the scroll still brings up the settings address
+                        break
                     time.sleep(0.03)
                 city_from = shown_ms
+                city_still = ms()
             elif kind == 'scores':
                 on_scores = True
                 if scores_from is None:

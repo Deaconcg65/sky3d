@@ -857,6 +857,11 @@ class Rotation:
         self.plane = None           # the flight the card now showing is for, held by itself (see frame)
         self.started = 0            # when the screen now showing went up
 
+    def extend(self, seconds):
+        """Keep the screen now showing up longer: the weather cities' scroll, whose clock stops while the board waits
+        on the internet, gets back the seconds it stood still, so the last cities still go by (Codex, Dec 19)."""
+        self.until += seconds
+
     def _plan(self, flights, followed=0, now=0, holiday=False, santa=False):
         q = [('follow', i, self.card_seconds) for i in range(followed)]
         q += [('flight', i, self.card_seconds) for i in range(len(flights))]
